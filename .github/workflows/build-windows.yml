@@ -250,12 +250,15 @@ jobs:
         run: node scripts/sync-version.js --write "$REF_NAME"
 
       # 5b. 生成构建元数据
+      # workflow_dispatch 从 main 触发时 github.ref_name 是分支名 "main"，不是版本号；
+      # 若直接传给生成器，_build_info.json 会写成 version=main，使
+      # verify_build_info.py 与 backend/version.json 的 1.18.67 不一致而中断出包。
+      # tag 触发的则已由上一“Sync version”步骤把 package.json 对齐到 tag 版本，
+      # 因此统一以 package.json 为版本源即可覆盖两条路径。
       - name: Generate build info
         shell: bash
-        env:
-          REF_NAME: ${{ github.ref_name }}
         run: |
-          VERSION_ARG="${REF_NAME:-dev}"
+          VERSION_ARG="$(node -p "require('./package.json').version")"
           python scripts/generate_build_info.py "$VERSION_ARG"
 
       # 6. 安装 Python 依赖 + PyInstaller

@@ -4,6 +4,7 @@
 """
 
 import json
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -12,15 +13,26 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = PROJECT_ROOT / "backend" / "app" / "core" / "_build_info.json"
 
+_SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+")
+
+
+def _package_version() -> str:
+    pkg = PROJECT_ROOT / "package.json"
+    if pkg.exists():
+        return json.loads(pkg.read_text(encoding="utf-8")).get("version", "0.0.0")
+    return "0.0.0"
+
+
+def _normalize_version(raw: str | None) -> str:
+    """只接受 semver；分支名（workflow_dispatch 的 ``main``）回退到 package.json。"""
+    candidate = (raw or "").strip().lstrip("v")
+    if _SEMVER_RE.match(candidate):
+        return candidate
+    return _package_version()
+
 
 def main():
-    version = sys.argv[1].lstrip("v") if len(sys.argv) > 1 else None
-    if not version:
-        pkg = PROJECT_ROOT / "package.json"
-        if pkg.exists():
-            version = json.loads(pkg.read_text(encoding="utf-8")).get("version", "0.0.0")
-        else:
-            version = "0.0.0"
+    version = _normalize_version(sys.argv[1] if len(sys.argv) > 1 else None)
 
     try:
         git_hash = (
