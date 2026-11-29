@@ -573,13 +573,12 @@ export const routes: RouteRecordRaw[] = [
         path: '/system/overview',
         name: 'SystemOverview',
         component: () => retryImport(() => import('@/views/system/SettingsOverview.vue')),
-        meta: { menuKey: 'system-overview', title: '系统总览', roles: ['admin', 'super_admin'] },
+        meta: { menuKey: 'system-overview', title: '系统健康', roles: ['admin', 'super_admin'] },
       },
       {
         path: '/system/health-check',
-        name: 'SystemHealthCheck',
-        component: () => retryImport(() => import('@/views/system/HealthCheck.vue')),
-        meta: { menuKey: 'health-check', title: '健康检查', roles: ['admin', 'super_admin'] },
+        redirect: '/system/console/ops?tab=system-overview&sub=check',
+        meta: { title: '系统健康（体检详情）' },
       },
       {
         path: '/system/about',
@@ -591,7 +590,7 @@ export const routes: RouteRecordRaw[] = [
         path: '/system/users',
         name: 'SystemUsers',
         component: () => retryImport(() => import('@/views/system/UserManagement.vue')),
-        meta: { title: '用户与角色', roles: ['admin', 'super_admin'] },
+        meta: { title: '用户与系统角色', roles: ['admin', 'super_admin'] },
       },
       {
         path: '/system/permission-packs',
@@ -599,20 +598,15 @@ export const routes: RouteRecordRaw[] = [
         component: () => retryImport(() => import('@/views/system/PermissionPacks.vue')),
         meta: {
           menuKey: 'system-permission-packs',
-          title: '权限包管理',
+          title: '权限包',
           roles: ['admin', 'super_admin'],
         },
       },
       {
         // R33：单位授权包导入（下级单位唯一的授权写入口）
         path: '/system/grant-import',
-        name: 'SystemGrantImport',
-        component: () => retryImport(() => import('@/views/system/GrantImport.vue')),
-        meta: {
-          menuKey: 'system-grant-import',
-          title: '导入授权包',
-          roles: ['admin', 'super_admin'],
-        },
+        redirect: '/system/console/org?tab=system-org-grant&sub=import',
+        meta: { title: '导入授权包' },
       },
       {
         // R33：单位授权配置（上级配置矩阵并导出授权包）
@@ -621,14 +615,14 @@ export const routes: RouteRecordRaw[] = [
         component: () => retryImport(() => import('@/views/system/OrgGrant.vue')),
         meta: {
           menuKey: 'system-org-grant',
-          title: '单位授权配置',
+          title: '单位授权',
           roles: ['admin', 'super_admin'],
         },
       },
       {
         path: '/system/roles',
-        redirect: '/system/users',
-        meta: { title: '角色管理' },
+        redirect: '/system/console/org?tab=system-permission-packs&sub=roles',
+        meta: { title: '权限包角色' },
       },
       {
         path: '/system/user-permissions',
@@ -637,9 +631,8 @@ export const routes: RouteRecordRaw[] = [
       },
       {
         path: '/system/menus',
-        name: 'SystemMenus',
-        component: () => retryImport(() => import('@/views/system/Menu.vue')),
-        meta: { title: '菜单管理', roles: ['admin', 'super_admin'] },
+        redirect: '/system/console/org?tab=system-permission-packs&sub=roles',
+        meta: { title: '菜单管理（已合并到权限包）' },
       },
       {
         path: '/system/menu-permissions',
@@ -650,7 +643,7 @@ export const routes: RouteRecordRaw[] = [
         path: '/system/audit',
         name: 'SystemAudit',
         component: () => retryImport(() => import('@/views/system/AuditManagement.vue')),
-        meta: { menuKey: 'audit', title: '安全审计', roles: ['admin', 'super_admin'] },
+        meta: { menuKey: 'audit', title: '审计日志', roles: ['admin', 'super_admin'] },
       },
       {
         path: '/system/backup',
@@ -684,9 +677,8 @@ export const routes: RouteRecordRaw[] = [
       },
       {
         path: '/system/encryption',
-        name: 'SystemEncryption',
-        component: () => retryImport(() => import('@/views/system/EncryptionSettings.vue')),
-        meta: { title: '加密设置', roles: ['admin', 'super_admin'] },
+        redirect: '/system/console/security?tab=secrets&sub=database',
+        meta: { title: '加密与密钥（数据库加密）' },
       },
       {
         path: '/system/feedback',
@@ -763,13 +755,12 @@ export const routes: RouteRecordRaw[] = [
         path: '/system/secrets',
         name: 'SystemSecrets',
         component: () => retryImport(() => import('@/views/system/SecretsManagement.vue')),
-        meta: { menuKey: 'secrets', title: '密钥管理', roles: ['admin', 'super_admin'] },
+        meta: { menuKey: 'secrets', title: '加密与密钥', roles: ['admin', 'super_admin'] },
       },
       {
         path: '/system/data-tier',
-        name: 'SystemDataTier',
-        component: () => retryImport(() => import('@/views/system/DataTier.vue')),
-        meta: { menuKey: 'data-tier', title: '数据分级', roles: ['admin', 'super_admin'] },
+        redirect: '/system/console/storage?tab=data-tier',
+        meta: { title: '数据归档' },
       },
       {
         path: '/system/error-reports',
@@ -785,9 +776,8 @@ export const routes: RouteRecordRaw[] = [
       },
       {
         path: '/system/account-packages',
-        name: 'SystemAccountPackages',
-        component: () => retryImport(() => import('@/views/system/AccountPackage.vue')),
-        meta: { menuKey: 'account-packages', title: '账号开通包', roles: ['admin', 'super_admin'] },
+        redirect: '/system/console/org?tab=account-packages',
+        meta: { title: '账号开通包' },
       },
       // ── 系统管理聚合页（v1.13.0 单一菜单源：6 个板块共用同一容器页）──
       // group ∈ org/security/ops/storage/settings/about，页内 Tab 由 query.tab 控制；

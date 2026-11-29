@@ -1,7 +1,7 @@
 <template>
-  <div class="grant-import">
+  <div class="grant-import" :class="{ 'is-embedded': embedded }">
     <el-card shadow="never">
-      <template #header>
+      <template v-if="!embedded" #header>
         <div class="card-header">
           <span>导入单位授权包</span>
           <el-tag type="info" size="small">下级单位专用</el-tag>
@@ -79,6 +79,8 @@ import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { importGrantPackage, type GrantImportResult } from '@/api/orgGrants'
 import ImportPreviewDialog from '@/components/import/ImportPreviewDialog.vue'
+
+defineProps<{ embedded?: boolean }>()
 
 const fileList = ref<any[]>([])
 const submitting = ref(false)
@@ -168,6 +170,9 @@ defineExpose({
 <style scoped>
 .grant-import {
   padding: 16px;
+}
+.grant-import.is-embedded {
+  padding: 0;
 }
 .card-header {
   display: flex;

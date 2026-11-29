@@ -77,11 +77,11 @@ cd frontend && npm install && npm run dev
 ### 测试
 
 ```bash
-cd backend && .venv/Scripts/python.exe -m pytest tests/ -q --cov=app   # 后端 16,206 用例（本地 12 段 0 skipped；CI 4 分片矩阵）+ 覆盖率门禁 100%
+cd backend && .venv/Scripts/python.exe -m pytest tests/ -q --cov=app   # 后端 16,207 用例（本地 12 段 0 skipped；CI 4 分片矩阵）+ 覆盖率门禁 100%
 # ⚠️ 单进程跑全量会在约 88% 处进程级崩溃（SQLAlchemy engine.dispose 的 Windows
 #    access violation，崩溃前无 FAILED）。本地等价 CI 请用分段执行器：
 cd .. && backend/.venv/Scripts/python.exe scripts/run_backend_tests_segmented.py
-cd frontend && npm test -- --run                                       # 前端 351 文件（用例数以输出为准）
+cd frontend && npm test -- --run                                       # 前端 352 文件（用例数以输出为准）
 # 文档数字漂移门禁（端点数 / 路由模块数 / 前端测试文件数 / 后端用例数）：
 #   python scripts/check_doc_numbers.py [--full] [--update]
 cd backend && .venv/Scripts/python.exe -m flake8 app/ --max-line-length=120 --max-complexity=16
@@ -187,16 +187,22 @@ make build-kylin-arm64                            # 麒麟 ARM64 安装包（Doc
   （`config/menu-config.ts`、`utils/systemMenu.ts` 及其测试），禁止再手写菜单段。
   导航固定 7 板块（工作台 + 帮扶业务/乡村振兴/工作协同/分析汇报/数据管理/系统管理）；
   系统管理收敛为 **6 个 console 聚合页**（组织与权限/安全与审计/运维与监控/备份与存储/系统设置/关于与反馈，
-  路由 `/system/console/:group`、页内 `?tab=<tab key>` 切换、**旧路由全部保留**、菜单 key 一个不改），
-  合计 **30 个功能 tab**。v1.15.18 起聚合页由横向 el-tabs 改为**左侧分组导航 + 右侧内容**
+  路由 `/system/console/:group`、页内 `?tab=<tab key>&sub=<subKey>` 切换、**旧路由全部保留**、菜单 key 一个不改），
+  合计 **26 个功能 tab**。v1.15.18 起聚合页由横向 el-tabs 改为**左侧分组导航 + 右侧内容**
   （`SystemConsole.vue` 的 `TAB_LAYOUT`，**纯呈现层**：不改 key/path/权限粒度/深链；
   后端新增未登记 tab 自动落「其他」组，入口不丢；窄屏 ≤992px 转横向滚动）。
-  导航增强：Ctrl+K 菜单搜索**已覆盖 console 的 30 个 tab**（`flatEntries` 带 `parentLabel`+`tabKey`，
+  v1.18.68 去重：删除只读「菜单管理」、独立「角色管理」「健康检查」「加密设置」「导入授权包」入口，
+  合并为 `system-permission-packs`（子 Tab packs/roles）、`system-overview`（overview/check）、
+  `secrets`（keys/database）、`system-org-grant`（matrix/import）四个容器页；
+  `account-packages` 从运维迁到组织与权限，`data-tier` 从安全迁到备份与存储；
+  旧 key 用 aliases 兼容（`roles`/`menus`→`system-permission-packs`、`system-grant-import`→`system-org-grant`、
+  `health-check`→`system-overview`、`encryption`→`secrets`），旧权限包用户仍能看到合并后的 Tab。
+  导航增强：Ctrl+K 菜单搜索**已覆盖 console 的 26 个 tab**（`flatEntries` 带 `parentLabel`+`tabKey`，
   跳转 `/system/console/<group>?tab=<key>`）、最近访问/收藏（localStorage `nav:recent`/`nav:favorites`，
   上限 8，记录含可选 `tabKey`）。操作说明见 `docs/02-用户手册/系统管理操作说明.md`。
   过滤优先级不变（superuser 全量 > `allowed_menus` > 启用中权限包 > 角色默认）；
-  console 可见 = `console.key` 或任一 `tab.key ∈ allowed`，勾聚合页 key 视为其全部 Tab 可见。
-  门禁：`scripts/check_menu_alignment.py` 规则 A~E（路径可解析 / `meta.menuKey` 合法 / 无孤儿 key / 路径不重复 / 板块唯一）、
+  console 可见 = `console.key` 或任一 `tab.key`（含 aliases）∈ allowed，勾聚合页 key 视为其全部 Tab 可见。
+  门禁：`scripts/check_menu_alignment.py` 规则 A~F（路径可解析 / `meta.menuKey` 合法 / 无孤儿 key / 路径不重复 / 板块唯一 / 菜单 label 与 `meta.title` 一致）、
   `scripts/check_console_tab_mapping.py`（后端 console tab key ↔ 前端 `TAB_COMPONENTS` 双向一致，
   防"有菜单无组件"功能静默消失）、`src/utils/navLinks.ts` + `nav-links.test.ts`（导航 path 必须可解析）。
 - **三层对齐门禁** (2026-10-24, R35): `scripts/check_stack_alignment.py` 比对

@@ -599,34 +599,21 @@ MENU_DEFINITIONS: list[dict[str, Any]] = [
         "tabs": [
             {
                 "key": "users-orgs",
-                "label": "用户与角色",
+                "label": "用户与系统角色",
                 "path": "/system/users",
                 "icon": "User",
                 "order": 10,
                 "roles": ["admin", "super_admin"],
             },
             {
-                "key": "roles",
-                "label": "角色管理",
-                "path": "/system/roles",
-                "icon": "UserFilled",
-                "order": 20,
-                "roles": ["admin", "super_admin"],
-            },
-            {
-                "key": "menus",
-                "label": "菜单管理",
-                "path": "/system/menus",
-                "icon": "Menu",
-                "order": 30,
-                "roles": ["admin", "super_admin"],
-            },
-            {
                 "key": "system-permission-packs",
-                "label": "权限包管理",
+                "label": "权限包",
                 "path": "/system/permission-packs",
                 "icon": "Key",
-                "order": 40,
+                "order": 20,
+                # v1.18.68：角色管理/菜单管理并入权限包；旧 key 继续生效，
+                # 保证历史 allowed_menus / 权限包无需改写。
+                "aliases": ["roles", "menus"],
                 "roles": ["admin", "super_admin"],
             },
             {
@@ -634,24 +621,25 @@ MENU_DEFINITIONS: list[dict[str, Any]] = [
                 "label": "组织机构",
                 "path": "/organization",
                 "icon": "OfficeBuilding",
-                "order": 50,
+                "order": 30,
                 "roles": ["admin", "super_admin"],
             },
-            # R34：R33 单位授权的两个页面补齐导航出口（此前只有路由无菜单，用户不可达）
             {
                 "key": "system-org-grant",
-                "label": "单位授权配置",
+                "label": "单位授权",
                 "path": "/system/org-grant",
                 "icon": "Key",
-                "order": 60,
+                "order": 40,
+                "aliases": ["system-grant-import"],
                 "roles": ["admin", "super_admin"],
             },
             {
-                "key": "system-grant-import",
-                "label": "导入授权包",
-                "path": "/system/grant-import",
-                "icon": "Upload",
-                "order": 70,
+                # 账号开通包从「运维与监控」迁入：账号开通属于组织与权限，不属于运行状态。
+                "key": "account-packages",
+                "label": "账号开通包",
+                "path": "/system/account-packages",
+                "icon": "Tickets",
+                "order": 50,
                 "roles": ["admin", "super_admin"],
             },
         ],
@@ -668,7 +656,7 @@ MENU_DEFINITIONS: list[dict[str, Any]] = [
         "tabs": [
             {
                 "key": "audit",
-                "label": "安全审计",
+                "label": "审计日志",
                 "path": "/system/audit",
                 "icon": "Document",
                 "order": 10,
@@ -683,35 +671,21 @@ MENU_DEFINITIONS: list[dict[str, Any]] = [
                 "roles": ["admin", "super_admin"],
             },
             {
-                "key": "secrets",
-                "label": "密钥管理",
-                "path": "/system/secrets",
-                "icon": "Key",
-                "order": 30,
-                "roles": ["admin", "super_admin"],
-            },
-            {
-                "key": "data-tier",
-                "label": "数据分级",
-                "path": "/system/data-tier",
-                "icon": "Coin",
-                "order": 40,
-                "roles": ["admin", "super_admin"],
-            },
-            {
-                "key": "encryption",
-                "label": "加密设置",
-                "path": "/system/encryption",
-                "icon": "Lock",
-                "order": 50,
-                "roles": ["admin", "super_admin"],
-            },
-            {
                 "key": "machine-code",
                 "label": "机器码管理",
                 "path": "/admin/machine-code/management",
                 "icon": "Cpu",
-                "order": 60,
+                "order": 30,
+                "roles": ["admin", "super_admin"],
+            },
+            {
+                "key": "secrets",
+                "label": "加密与密钥",
+                "path": "/system/secrets",
+                "icon": "Key",
+                "order": 40,
+                # 加密设置并入本页子 Tab；旧 key 继续生效。
+                "aliases": ["encryption"],
                 "roles": ["admin", "super_admin"],
             },
         ],
@@ -728,18 +702,12 @@ MENU_DEFINITIONS: list[dict[str, Any]] = [
         "tabs": [
             {
                 "key": "system-overview",
-                "label": "系统总览",
+                "label": "系统健康",
                 "path": "/system/overview",
                 "icon": "Odometer",
                 "order": 10,
-                "roles": ["admin", "super_admin"],
-            },
-            {
-                "key": "health-check",
-                "label": "健康检查",
-                "path": "/system/health-check",
-                "icon": "CircleCheck",
-                "order": 20,
+                # 健康检查并入本页子 Tab；旧 key 继续生效。
+                "aliases": ["health-check"],
                 "roles": ["admin", "super_admin"],
             },
             {
@@ -747,7 +715,7 @@ MENU_DEFINITIONS: list[dict[str, Any]] = [
                 "label": "系统监控",
                 "path": "/system/monitoring",
                 "icon": "Monitor",
-                "order": 30,
+                "order": 20,
                 "roles": ["admin", "super_admin"],
             },
             {
@@ -755,7 +723,7 @@ MENU_DEFINITIONS: list[dict[str, Any]] = [
                 "label": "缓存管理",
                 "path": "/system/cache",
                 "icon": "Refresh",
-                "order": 40,
+                "order": 30,
                 "roles": ["admin", "super_admin"],
             },
             {
@@ -763,15 +731,15 @@ MENU_DEFINITIONS: list[dict[str, Any]] = [
                 "label": "后台任务",
                 "path": "/system/tasks",
                 "icon": "Timer",
-                "order": 50,
+                "order": 40,
                 "roles": ["admin", "super_admin"],
             },
             {
-                "key": "account-packages",
-                "label": "账号开通包",
-                "path": "/system/account-packages",
-                "icon": "Tickets",
-                "order": 55,
+                "key": "error-reports",
+                "label": "错误上报",
+                "path": "/system/error-reports",
+                "icon": "Warning",
+                "order": 50,
                 "roles": ["admin", "super_admin"],
             },
             {
@@ -780,14 +748,6 @@ MENU_DEFINITIONS: list[dict[str, Any]] = [
                 "path": "/system/environment",
                 "icon": "Cpu",
                 "order": 60,
-                "roles": ["admin", "super_admin"],
-            },
-            {
-                "key": "error-reports",
-                "label": "错误上报",
-                "path": "/system/error-reports",
-                "icon": "Warning",
-                "order": 70,
                 "roles": ["admin", "super_admin"],
             },
         ],
@@ -833,6 +793,15 @@ MENU_DEFINITIONS: list[dict[str, Any]] = [
                 "path": "/system/control-package",
                 "icon": "Files",
                 "order": 40,
+                "roles": ["admin", "super_admin"],
+            },
+            {
+                # 数据分级实际是热/温/冷归档，从「安全与审计」迁入更贴切的存储板块。
+                "key": "data-tier",
+                "label": "数据归档",
+                "path": "/system/data-tier",
+                "icon": "Coin",
+                "order": 50,
                 "roles": ["admin", "super_admin"],
             },
             # config-package（系统配置）已于 2026-10-26 迁至「系统设置」聚合页：
@@ -914,6 +883,64 @@ MENU_DEFINITIONS: list[dict[str, Any]] = [
                 "roles": ["admin", "super_admin"],
             },
         ],
+    },
+    # ── v1.18.68：控制台合并后保留的历史 key（无导航出口，仅权限兼容）──
+    # 旧权限包 / 历史 allowed_menus 里可能仍有这些 key；保留定义后仍可校验通过，
+    # 且通过 canonical tab 的 aliases 让用户继续看到合并后的入口。
+    {
+        "key": "roles",
+        "label": "角色管理（已并入权限包）",
+        "path": None,
+        "icon": "UserFilled",
+        "order": 985,
+        "section": None,
+        "kind": "page",
+        "roles": ["admin", "super_admin"],
+        "legacy": True,
+    },
+    {
+        "key": "menus",
+        "label": "菜单管理（已下线）",
+        "path": None,
+        "icon": "Menu",
+        "order": 986,
+        "section": None,
+        "kind": "page",
+        "roles": ["admin", "super_admin"],
+        "legacy": True,
+    },
+    {
+        "key": "system-grant-import",
+        "label": "导入授权包（已并入单位授权）",
+        "path": None,
+        "icon": "Upload",
+        "order": 987,
+        "section": None,
+        "kind": "page",
+        "roles": ["admin", "super_admin"],
+        "legacy": True,
+    },
+    {
+        "key": "health-check",
+        "label": "健康检查（已并入系统健康）",
+        "path": None,
+        "icon": "CircleCheck",
+        "order": 988,
+        "section": None,
+        "kind": "page",
+        "roles": ["admin", "super_admin"],
+        "legacy": True,
+    },
+    {
+        "key": "encryption",
+        "label": "加密设置（已并入加密与密钥）",
+        "path": None,
+        "icon": "Lock",
+        "order": 989,
+        "section": None,
+        "kind": "page",
+        "roles": ["admin", "super_admin"],
+        "legacy": True,
     },
     # ── W22（v1.14.0）：移除导航出口的历史 key（保留定义以兼容权限包 / allowed_menus）──
     {
@@ -1203,6 +1230,15 @@ def _tab_payload(tab: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _allowed_with_aliases(
+    key: str,
+    aliases: list[str] | None,
+    allowed_keys: set[str],
+) -> bool:
+    """key 或其历史别名命中即视为可见（v1.18.68 控制台合并兼容）。"""
+    return key in allowed_keys or any(alias in allowed_keys for alias in aliases or [])
+
+
 def _filter_entry(entry: dict[str, Any], allowed_keys: set[str]) -> dict[str, Any] | None:
     """按用户可见 key 过滤单个条目；不可见返回 None。
 
@@ -1210,6 +1246,8 @@ def _filter_entry(entry: dict[str, Any], allowed_keys: set[str]) -> dict[str, An
     - group 可见 = 任一 child 可见；children 裁掉不可见项，children 为空则不出现；
     - console 可见 = console.key ∈ allowed 或任一 tab.key ∈ allowed；
       console.key 被勾选时其全部 tabs 可见，否则仅下发 tab.key ∈ allowed 的 tabs。
+    - v1.18.68：tab 的旧 key 可写在 aliases 中，命中 alias 时下发 canonical tab；
+      aliases 仅参与服务端过滤，不进入响应。
     """
     kind = entry["kind"]
     if kind == "group":
@@ -1221,7 +1259,8 @@ def _filter_entry(entry: dict[str, Any], allowed_keys: set[str]) -> dict[str, An
         console_allowed = entry["key"] in allowed_keys
         tabs = [
             tab for tab in entry.get("tabs") or []
-            if console_allowed or tab["key"] in allowed_keys
+            if console_allowed
+            or _allowed_with_aliases(tab["key"], tab.get("aliases"), allowed_keys)
         ]
         if not tabs:
             return None

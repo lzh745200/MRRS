@@ -37,13 +37,10 @@ CONTRACT_CONSOLES = {
         "/system/console/org",
         [
             ("users-orgs", "/system/users"),
-            ("roles", "/system/roles"),
-            ("menus", "/system/menus"),
             ("system-permission-packs", "/system/permission-packs"),
             ("organizations", "/organization"),
-            # R34：R33 单位授权的两个页面补齐导航出口
             ("system-org-grant", "/system/org-grant"),
-            ("system-grant-import", "/system/grant-import"),
+            ("account-packages", "/system/account-packages"),
         ],
     ),
     "system-console-security": (
@@ -51,23 +48,19 @@ CONTRACT_CONSOLES = {
         [
             ("audit", "/system/audit"),
             ("zero-trust", "/system/zero-trust"),
-            ("secrets", "/system/secrets"),
-            ("data-tier", "/system/data-tier"),
-            ("encryption", "/system/encryption"),
             ("machine-code", "/admin/machine-code/management"),
+            ("secrets", "/system/secrets"),
         ],
     ),
     "system-console-ops": (
         "/system/console/ops",
         [
             ("system-overview", "/system/overview"),
-            ("health-check", "/system/health-check"),
             ("monitor", "/system/monitoring"),
             ("cache", "/system/cache"),
             ("tasks", "/system/tasks"),
-            ("account-packages", "/system/account-packages"),
-            ("environment", "/system/environment"),
             ("error-reports", "/system/error-reports"),
+            ("environment", "/system/environment"),
         ],
     ),
     "system-console-storage": (
@@ -77,6 +70,7 @@ CONTRACT_CONSOLES = {
             ("chunked-upload", "/system/chunked-upload"),
             ("map-tiles", "/system/map-tiles"),
             ("control-package", "/system/control-package"),
+            ("data-tier", "/system/data-tier"),
         ],
     ),
     "system-console-settings": (
@@ -123,10 +117,9 @@ OLD_MENU_KEYS = {
 # 契约 §4 中新增的 tab key（旧前端 menu-config 已有、旧后端 MENU_DEFINITIONS 没有；
 # 其余 tab key 必须沿用旧 key 以保持权限包兼容）
 NEW_TAB_KEYS = {
-    "roles", "menus", "organizations", "encryption",
-    "chunked-upload", "control-package", "config-package", "email",
-    # R34：R33 单位授权两个 tab（新增 key，无旧 key 可沿用）
-    "system-org-grant", "system-grant-import",
+    "organizations", "chunked-upload", "control-package", "config-package", "email",
+    # R34：R33 单位授权 tab（新增 key，无旧 key 可沿用）
+    "system-org-grant",
 }
 
 # 契约明确删除的死项 / 重复路径项
@@ -424,8 +417,8 @@ class TestAccessibleMenus:
         console = _find_item(body["data"]["sections"], "system-console-ops")
         assert console is not None
         assert {tab["key"] for tab in console["tabs"]} == {
-            "system-overview", "health-check", "monitor", "cache", "tasks",
-            "account-packages", "environment", "error-reports",
+            "system-overview", "monitor", "cache", "tasks",
+            "error-reports", "environment",
         }
 
     def test_console_visible_when_only_tab_key_allowed(self, menus_app, client):
@@ -438,6 +431,25 @@ class TestAccessibleMenus:
         flat = set(body["data"]["flat_keys"])
         assert "cache" in flat
         assert "system-console-ops" in flat
+
+    def test_legacy_tab_alias_keeps_merged_entry_visible(self, menus_app, client):
+        """v1.18.68：旧 key 命中别名时，合并后的 canonical tab 仍下发。"""
+        cases = [
+            ("roles", "system-console-org", "system-permission-packs"),
+            ("menus", "system-console-org", "system-permission-packs"),
+            ("system-grant-import", "system-console-org", "system-org-grant"),
+            ("health-check", "system-console-ops", "system-overview"),
+            ("encryption", "system-console-security", "secrets"),
+        ]
+        for legacy_key, console_key, canonical_key in cases:
+            _set_user(menus_app, _make_user(role="viewer", allowed_menus=f'["{legacy_key}"]'))
+            body = client.get("/menus/accessible").json()
+            console = _find_item(body["data"]["sections"], console_key)
+            assert console is not None, legacy_key
+            assert [tab["key"] for tab in console["tabs"]] == [canonical_key], legacy_key
+            flat = set(body["data"]["flat_keys"])
+            assert canonical_key in flat
+            assert legacy_key not in _sections_keys(body["data"]["sections"])
 
     def test_console_hidden_when_no_tab_allowed(self, menus_app, client):
         _set_user(menus_app, _make_user(role="viewer", allowed_menus='["dashboard"]'))
@@ -486,7 +498,7 @@ class TestAllMenus:
         # 完整 roles：admin console 带 roles 下发，tabs 完整
         console = _find_item(data["sections"], "system-console-org")
         assert console["roles"] == ["admin", "super_admin"]
-        assert len(console["tabs"]) == 7
+        assert len(console["tabs"]) == 5
         # 不做用户级过滤：非管理员专属条目也在
         assert "users-orgs" in keys
         # /all 的 sections 覆盖所有 section 归属的顶层条目（dashboard/legacy 不在 sections）

@@ -1,3 +1,46 @@
+## [1.18.68] - 2026-11-29 — 系统管理信息架构收敛：6 聚合页 / 26 个 Tab
+
+### Changed
+
+- **合并重复入口**：系统管理从 31 个 Tab 收敛为 **26 个**，能力不删、只合并入口：
+  - 「角色管理」并入「权限包」，改名「权限包角色」（子 Tab `packs` / `roles`）；
+  - 「菜单管理」只读页下线，旧 key/地址保留兼容；
+  - 「单位授权配置」+「导入授权包」合并为「单位授权」（子 Tab `matrix` / `import`）；
+  - 「系统总览」+「健康检查」合并为「系统健康」（子 Tab `overview` / `check`）；
+  - 「密钥管理」+「加密设置」合并为「加密与密钥」（子 Tab `keys` / `database`）。
+- **修正错位分组**：账号开通包从「运维与监控 → 其他」迁到「组织与权限 → 账号开通」；
+  数据分级（实为热/温/冷归档）从「安全与审计」迁到「备份与存储 → 数据归档」并改名。
+- **旧权限包与旧深链兼容**：`roles` / `menus` → `system-permission-packs`，
+  `system-grant-import` → `system-org-grant`，`health-check` → `system-overview`，
+  `encryption` → `secrets`；旧 key 作为 legacy 定义保留，`_filter_entry` 按 aliases 下发 canonical Tab，
+  旧权限包用户不会因合并丢入口。旧路由（`/system/roles`、`/system/menus`、`/system/grant-import`、
+  `/system/health-check`、`/system/encryption`、`/system/data-tier`、`/system/account-packages`）
+  全部重定向到新位置。
+- **单位授权空态**：组织树为空时不再报“加载失败”，改为「尚未创建组织」并提供「去创建组织」直达；
+  请求异常仍保留错误提示。
+- **审计统计口径**：审计页“失败操作”卡片改名“业务失败”，与登录失败/安全告警口径分开。
+
+### Added
+
+- 新增 `ConsoleTabs.vue` 通用子 Tab 容器，以及 `PermissionCenter.vue` / `OrgGrantCenter.vue` /
+  `HealthCenter.vue` / `CryptoCenter.vue` 四个容器页；子 Tab 通过 `?sub=` 深链保持，
+  子页面以 `embedded` 模式复用，不复制实现。
+- 菜单门禁升级为 A~F：新增「菜单 label 与路由 `meta.title` 一致」校验。
+
+### Docs
+
+- 重写 `docs/02-用户手册/系统管理操作说明.md`（6 聚合页 / 26 个功能、子 Tab、旧地址兼容），
+  同步 `权限与组织管理操作说明.md`、`docs/02-用户手册/README.md`、`CLAUDE.md`、`README.md`。
+
+### Verification
+
+- 全量：后端 **16,207 用例**、前端 **352 文件 / 7,616 用例**、Electron **23 用例** 全绿；
+  API 端点 864、路由模块 53。
+- 后端 `test_menus_v2.py` + `test_effective_grant_service_r33.py` **79 passed**；
+  前端 SystemConsole / 4 个容器 / OrgGrant / GrantImport / PermissionPacks / RoleCov /
+  SecretsManagement / EncryptionSettings / router 共 **210 passed**。
+- `check_menu_alignment.py`（A~F）与 `check_console_tab_mapping.py`（6 console / 26 tab）均 exit 0。
+
 ## [1.18.67] - 2026-11-28 — 角色收敛为四类、下线自助注册、RBAC 边界澄清
 
 ### Fixed

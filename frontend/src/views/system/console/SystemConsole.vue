@@ -78,19 +78,19 @@ defineOptions({ name: 'SystemConsole' })
 const GROUP_META: Record<string, { label: string; description: string }> = {
   org: {
     label: '组织与权限',
-    description: '用户、角色、菜单、权限包与组织架构的集中配置入口。',
+    description: '用户、系统角色、权限包、组织架构与账号开通的集中配置入口。',
   },
   security: {
     label: '安全与审计',
-    description: '审计日志、零信任、密钥、数据分级与机器码等安全能力。',
+    description: '审计日志、零信任、机器码、加密与密钥等安全能力。',
   },
   ops: {
     label: '运维与监控',
-    description: '系统总览、健康检查、实时监控、缓存与后台任务的运维入口。',
+    description: '系统健康、实时监控、缓存与后台任务的运维入口。',
   },
   storage: {
     label: '备份与存储',
-    description: '备份恢复、分片上传、地图瓦片与管控配置包管理。',
+    description: '备份恢复、分片上传、地图瓦片、管控配置包与数据归档。',
   },
   settings: {
     label: '系统设置',
@@ -113,25 +113,19 @@ const EMPTY_HINT = '当前板块不存在、无访问权限或暂无可渲染的
  */
 const TAB_COMPONENTS: Record<string, Component> = {
   'users-orgs': defineAsyncComponent(() => import('@/views/system/UserManagement.vue')),
-  roles: defineAsyncComponent(() => import('@/views/system/Role.vue')),
-  menus: defineAsyncComponent(() => import('@/views/system/Menu.vue')),
   'system-permission-packs': defineAsyncComponent(
-    () => import('@/views/system/PermissionPacks.vue')
+    () => import('@/views/system/consoles/PermissionCenter.vue')
   ),
   organizations: defineAsyncComponent(() => import('@/views/organization/List.vue')),
-  // R33 单位授权（v1.15.17 修复）：两个 tab 早已在后端菜单下发，但此前漏加组件映射，
-  // 会被 renderableTabs 过滤掉 → 聚合页不可见（只能手输 URL）。新增 tab 必须同步此处。
-  'system-org-grant': defineAsyncComponent(() => import('@/views/system/OrgGrant.vue')),
-  'system-grant-import': defineAsyncComponent(() => import('@/views/system/GrantImport.vue')),
+  'system-org-grant': defineAsyncComponent(
+    () => import('@/views/system/consoles/OrgGrantCenter.vue')
+  ),
   'account-packages': defineAsyncComponent(() => import('@/views/system/AccountPackage.vue')),
   audit: defineAsyncComponent(() => import('@/views/system/AuditManagement.vue')),
   'zero-trust': defineAsyncComponent(() => import('@/views/system/ZeroTrust.vue')),
-  secrets: defineAsyncComponent(() => import('@/views/system/SecretsManagement.vue')),
-  'data-tier': defineAsyncComponent(() => import('@/views/system/DataTier.vue')),
-  encryption: defineAsyncComponent(() => import('@/views/system/EncryptionSettings.vue')),
   'machine-code': defineAsyncComponent(() => import('@/views/admin/MachineCodeManagement.vue')),
-  'system-overview': defineAsyncComponent(() => import('@/views/system/SettingsOverview.vue')),
-  'health-check': defineAsyncComponent(() => import('@/views/system/HealthCheck.vue')),
+  secrets: defineAsyncComponent(() => import('@/views/system/consoles/CryptoCenter.vue')),
+  'system-overview': defineAsyncComponent(() => import('@/views/system/consoles/HealthCenter.vue')),
   monitor: defineAsyncComponent(() => import('@/views/system/MonitoringDashboard.vue')),
   cache: defineAsyncComponent(() => import('@/views/system/CacheManagement.vue')),
   tasks: defineAsyncComponent(() => import('@/views/system/TaskManager.vue')),
@@ -141,6 +135,7 @@ const TAB_COMPONENTS: Record<string, Component> = {
   'chunked-upload': defineAsyncComponent(() => import('@/views/system/ChunkedUploadManager.vue')),
   'map-tiles': defineAsyncComponent(() => import('@/views/system/MapTileManager.vue')),
   'control-package': defineAsyncComponent(() => import('@/views/system/ControlPackage.vue')),
+  'data-tier': defineAsyncComponent(() => import('@/views/system/DataTier.vue')),
   'config-package': defineAsyncComponent(() => import('@/views/system/ConfigPackage.vue')),
   'update-logs': defineAsyncComponent(() => import('@/views/system/UpdateLogs.vue')),
   about: defineAsyncComponent(() => import('@/views/system/About.vue')),
@@ -161,19 +156,19 @@ const { pushSafe } = useRouterSafe()
  */
 const TAB_LAYOUT: Record<string, { label: string; keys: string[] }[]> = {
   org: [
-    { label: '账号与组织', keys: ['users-orgs'] },
-    { label: '权限配置', keys: ['roles', 'menus', 'system-permission-packs'] },
-    { label: '组织与单位', keys: ['organizations', 'system-org-grant', 'system-grant-import'] },
+    { label: '账号与组织', keys: ['users-orgs', 'organizations'] },
+    { label: '权限与授权', keys: ['system-permission-packs', 'system-org-grant'] },
+    { label: '账号开通', keys: ['account-packages'] },
   ],
   security: [
     { label: '审计', keys: ['audit'] },
     { label: '访问控制', keys: ['zero-trust', 'machine-code'] },
-    { label: '密钥与加密', keys: ['secrets', 'data-tier', 'encryption'] },
+    { label: '密钥与加密', keys: ['secrets'] },
   ],
   ops: [
     {
       label: '运行状态',
-      keys: ['system-overview', 'health-check', 'monitor', 'cache', 'environment'],
+      keys: ['system-overview', 'monitor', 'cache', 'environment'],
     },
     { label: '任务与日志', keys: ['tasks', 'error-reports'] },
   ],
@@ -183,6 +178,7 @@ const TAB_LAYOUT: Record<string, { label: string; keys: string[] }[]> = {
       label: '数据包与存储',
       keys: ['chunked-upload', 'map-tiles', 'control-package'],
     },
+    { label: '归档', keys: ['data-tier'] },
   ],
   // 2026-10-26：「系统配置」从「备份与存储」归位到本页 —— 它是基础系统配置，
   // 与介质/备份无关。分两组呈现，避免"系统设置"只剩一个页签。
@@ -251,6 +247,15 @@ const boardDescription = computed(
   () => GROUP_META[group.value]?.description || '该板块不存在或已下线，请从左侧菜单重新选择。'
 )
 
+/** 旧 tab key → 合并后的 canonical tab（书签/历史深链兼容；后端别名负责菜单可见性） */
+const TAB_ALIASES: Record<string, string> = {
+  roles: 'system-permission-packs',
+  menus: 'system-permission-packs',
+  'system-grant-import': 'system-org-grant',
+  'health-check': 'system-overview',
+  encryption: 'secrets',
+}
+
 /**
  * 当前 Tab：query.tab 是唯一来源，非法/缺失时回退首个可渲染 Tab。
  * setter 通过 router.replace 同步 query —— 页内切换不新增历史记录，
@@ -259,7 +264,8 @@ const boardDescription = computed(
 const currentTab = computed<string>({
   get() {
     const keys = renderableTabs.value.map((tab) => tab.key)
-    const queryTab = (route.query.tab as string | undefined) || ''
+    const rawTab = (route.query.tab as string | undefined) || ''
+    const queryTab = TAB_ALIASES[rawTab] || rawTab
     return keys.includes(queryTab) ? queryTab : keys[0]
   },
   set(key: string) {

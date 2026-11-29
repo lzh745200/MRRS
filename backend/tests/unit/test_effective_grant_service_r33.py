@@ -295,7 +295,7 @@ class TestMatrixRoleNarrowing:
         assert "data-logs" not in keys
         assert "system-console-org" not in keys
         # 控制台的 admin 子页签也不得借整页勾选漏给普通用户
-        assert "users-orgs" not in keys and "roles" not in keys
+        assert "users-orgs" not in keys and "system-permission-packs" not in keys
 
     def test_viewer_narrowed_same_as_user(self):
         assert self._keys("viewer") == self._keys("user")
@@ -304,7 +304,7 @@ class TestMatrixRoleNarrowing:
         keys = self._keys("admin")
         assert {"audit", "data-logs", "system-console-org"} <= keys
         # 控制台整页勾选 → 全部子页签可见（既有语义不变）
-        assert "users-orgs" in keys and "roles" in keys
+        assert "users-orgs" in keys and "system-permission-packs" in keys
 
     def test_legacy_role_values_normalized(self):
         # manager/approval_leader → admin；operator → user（normalize_role 口径）

@@ -205,6 +205,8 @@ import { useDesensitize } from '@/composables/useDesensitize'
 import { getErrorMessage } from '@/utils/getErrorMessage'
 import { get, post, put, del } from '@/api/request'
 
+defineProps<{ embedded?: boolean }>()
+
 /** el-table 插槽的 row 是宽泛的 DefaultRow，统一在此收窄（避免模板里 4 处宽松断言） */
 
 interface RoleItem {

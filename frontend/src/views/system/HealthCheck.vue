@@ -154,6 +154,8 @@ import { chartColor } from '@/utils/chartColors'
 
 import { format } from '@/utils'
 import { safeGetItem, safeSetItem } from '@/utils/safeStorage'
+
+defineProps<{ embedded?: boolean }>()
 // ── 类型定义 ──
 
 type CheckStatus = 'pending' | 'running' | 'success' | 'warning' | 'error'

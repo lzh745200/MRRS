@@ -364,7 +364,7 @@ describe('辅助函数', () => {
     const wrapper = mountComp()
     expect((wrapper.vm as any).canIssuePackage).toBe(true)
     ;(wrapper.vm as any).goIssuePackage()
-    expect(mockPushSafe).toHaveBeenCalledWith('/system/account-packages')
+    expect(mockPushSafe).toHaveBeenCalledWith('/system/console/org?tab=account-packages')
     wrapper.unmount()
     authBox.user = null
   })

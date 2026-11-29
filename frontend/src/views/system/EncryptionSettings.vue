@@ -1,6 +1,6 @@
 <template>
   <div class="encryption-settings">
-    <PageHeader title="数据库加密设置" subtitle="管理数据库加密功能" />
+    <PageHeader v-if="!embedded" title="数据库加密设置" subtitle="管理数据库加密功能" />
 
     <!-- 加密状态 -->
     <el-card class="encryption-status">
@@ -133,6 +133,8 @@ import type { FormInstance, FormRules } from 'element-plus'
 import { get, post } from '@/api/request'
 
 import PageHeader from '@/components/common/PageHeader.vue'
+
+defineProps<{ embedded?: boolean }>()
 const encryptionStatus = ref({
   /** 后端 `is_enabled`（布尔）映射；旧实现直接读 `enabled` → 恒 undefined → 恒“未启用” */
   enabled: false,

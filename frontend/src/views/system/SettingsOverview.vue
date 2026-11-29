@@ -1,6 +1,10 @@
 <template>
   <div class="settings-overview-page">
-    <PageHeader title="系统设置总览" subtitle="掌握系统健康状态，快速进入各项设置功能">
+    <PageHeader
+      v-if="!embedded"
+      title="系统设置总览"
+      subtitle="掌握系统健康状态，快速进入各项设置功能"
+    >
       <template #extra>
         <div class="header-right">
           <span v-if="lastUpdated" class="last-updated">
@@ -149,6 +153,9 @@ import { getSecretsStatus } from '@/api/secrets'
 import { SYSTEM_VERSION } from '@/config/constants'
 
 import { format } from '@/utils'
+
+defineProps<{ embedded?: boolean }>()
+
 const systemVersion = SYSTEM_VERSION
 
 // ── 类型定义 ──

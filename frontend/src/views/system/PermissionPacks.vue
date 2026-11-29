@@ -1,7 +1,8 @@
 <template>
-  <div class="permission-packs-page">
+  <div class="permission-packs-page" :class="{ 'is-embedded': embedded }">
     <el-card>
       <PageHeader
+        v-if="!embedded"
         title="权限包管理"
         subtitle="配置菜单权限套餐，绑定给普通用户后可批量控制其可见功能板块"
       >
@@ -422,6 +423,8 @@ async function loadMenuTree() {
 const formatDateTime = (v?: string | null): string =>
   format.formatDateTime(v, 'YYYY-MM-DD HH:mm', '-')
 
+defineProps<{ embedded?: boolean }>()
+
 onMounted(() => {
   loadPacks()
   loadMenuTree()
@@ -431,6 +434,10 @@ onMounted(() => {
 <style lang="scss" scoped>
 .permission-packs-page {
   padding: 20px;
+}
+
+.permission-packs-page.is-embedded {
+  padding: 0;
 }
 
 .page-header {

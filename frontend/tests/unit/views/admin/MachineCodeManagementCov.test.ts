@@ -183,7 +183,10 @@ describe('批次 3 设备与授权中心增强', () => {
     expect(pushSafeMock).toHaveBeenCalledWith('/system/org-grant', '单位授权配置')
 
     vm.goGrantImport()
-    expect(pushSafeMock).toHaveBeenCalledWith('/system/grant-import', '导入授权包')
+    expect(pushSafeMock).toHaveBeenCalledWith(
+      '/system/console/org?tab=system-org-grant&sub=import',
+      '导入授权包',
+    )
   })
 })
 describe('权限与挂载', () => {

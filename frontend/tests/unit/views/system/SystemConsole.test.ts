@@ -156,31 +156,44 @@ vi.mock('@/views/admin/AdminDashboard.vue', () => {
   hoisted.loadedModules.push('AdminDashboard')
   return { __esModule: true, default: hoisted.makeStub('AdminDashboard') }
 })
+// v1.18.68：合并入口用容器页承载（子 Tab 在其内部切换），这里只替换容器本身
+vi.mock('@/views/system/AccountPackage.vue', () => {
+  hoisted.loadedModules.push('AccountPackage')
+  return { __esModule: true, default: hoisted.makeStub('AccountPackage') }
+})
+vi.mock('@/views/system/consoles/PermissionCenter.vue', () => {
+  hoisted.loadedModules.push('PermissionCenter')
+  return { __esModule: true, default: hoisted.makeStub('PermissionCenter') }
+})
+vi.mock('@/views/system/consoles/OrgGrantCenter.vue', () => {
+  hoisted.loadedModules.push('OrgGrantCenter')
+  return { __esModule: true, default: hoisted.makeStub('OrgGrantCenter') }
+})
+vi.mock('@/views/system/consoles/HealthCenter.vue', () => {
+  hoisted.loadedModules.push('HealthCenter')
+  return { __esModule: true, default: hoisted.makeStub('HealthCenter') }
+})
+vi.mock('@/views/system/consoles/CryptoCenter.vue', () => {
+  hoisted.loadedModules.push('CryptoCenter')
+  return { __esModule: true, default: hoisted.makeStub('CryptoCenter') }
+})
 
 import SystemConsole from '@/views/system/console/SystemConsole.vue'
 
 // ── 契约 §4/§5 测试夹具：6 个板块的 console 节点与 tabs（key 与组件映射一一对应）──
+// v1.18.68 信息架构：31→26 tab；roles/menus/system-grant-import/health-check/encryption
+// 五个旧 key 已合并为 canonical tab，由 aliases + legacy 定义保证旧权限包仍可见。
 const GROUP_TABS: Record<string, string[]> = {
   org: [
     'users-orgs',
-    'roles',
-    'menus',
     'system-permission-packs',
     'organizations',
     'system-org-grant',
-    'system-grant-import',
+    'account-packages',
   ],
-  security: ['audit', 'zero-trust', 'secrets', 'data-tier', 'encryption', 'machine-code'],
-  ops: [
-    'system-overview',
-    'health-check',
-    'monitor',
-    'cache',
-    'tasks',
-    'environment',
-    'error-reports',
-  ],
-  storage: ['backup', 'chunked-upload', 'map-tiles', 'control-package'],
+  security: ['audit', 'zero-trust', 'machine-code', 'secrets'],
+  ops: ['system-overview', 'monitor', 'cache', 'tasks', 'environment', 'error-reports'],
+  storage: ['backup', 'chunked-upload', 'map-tiles', 'control-package', 'data-tier'],
   // 2026-10-26：「系统配置」归位到「系统设置」（tab key/path 未变，只换父聚合页）
   settings: ['config-package', 'update-logs'],
   about: ['about', 'feedback', 'help', 'admin-dashboard'],
@@ -339,9 +352,9 @@ describe('Tab 懒加载与切换（query.tab 同步）', () => {
     await flushPromises()
     await flushPromises()
 
-    // 默认第一个 Tab（system-overview），只加载其对应模块
+    // 默认第一个 Tab（system-overview），只加载其对应模块（v1.18.68：系统健康容器页）
     expect(pane(wrapper, 'system-overview').exists()).toBe(true)
-    expect(hoisted.loadedModules).toEqual(['SettingsOverview'])
+    expect(hoisted.loadedModules).toEqual(['HealthCenter'])
     // 其余 Tab 模块不得被提前加载（避免一次性加载全部系统页）
     expect(hoisted.loadedModules).not.toContain('MonitoringDashboard')
     expect(hoisted.loadedModules).not.toContain('BackupManagement')
@@ -374,18 +387,24 @@ describe('group 解析与可见 Tab', () => {
 
     expect(wrapper.find('[data-testid="system-console-title"]').text()).toBe('组织与权限')
     expect(wrapper.find('[data-testid="system-console-description"]').text()).toContain(
-      '用户、角色、菜单、权限包与组织架构'
+      '用户、系统角色、权限包、组织架构与账号开通'
     )
-    // 可见 tabs = 后端下发的 5 个（全部有组件映射）
+    // 可见 tabs = 后端下发的 5 个（全部有组件映射），导航按 TAB_LAYOUT 分组顺序呈现
     expect(wrapper.findAll('.nav-item').map((n) => n.text())).toEqual(
-      GROUP_TABS.org.map((key) => `${key}页签`)
+      [
+        'users-orgs',
+        'organizations',
+        'system-permission-packs',
+        'system-org-grant',
+        'account-packages',
+      ].map((key) => `${key}页签`)
     )
     expect((wrapper.vm as any).currentTab).toBe('users-orgs')
     expect(pane(wrapper, 'users-orgs').exists()).toBe(true)
-    expect(pane(wrapper, 'roles').exists()).toBe(false)
+    expect(pane(wrapper, 'system-permission-packs').exists()).toBe(false)
   })
 
-  it('query.tab 指定合法 Tab 时直接选中对应 Tab（不 replace）', async () => {
+  it('旧 tab key（menus）按别名解析到合并后的 canonical Tab（不 replace）', async () => {
     const router = makeRouter()
     await router.push('/system/console/org?tab=menus')
     await router.isReady()
@@ -397,8 +416,9 @@ describe('group 解析与可见 Tab', () => {
     await flushPromises()
     await flushPromises()
 
-    expect(pane(wrapper, 'menus').exists()).toBe(true)
+    expect(pane(wrapper, 'system-permission-packs').exists()).toBe(true)
     expect(pane(wrapper, 'users-orgs').exists()).toBe(false)
+    expect((wrapper.vm as any).currentTab).toBe('system-permission-packs')
     expect(replaceSpy).not.toHaveBeenCalled()
   })
 
@@ -407,7 +427,7 @@ describe('group 解析与可见 Tab', () => {
     const invalid = await mountAt('/system/console/org?tab=not-exist')
     expect((invalid.wrapper.vm as any).currentTab).toBe('users-orgs')
 
-    // 后端下发了前端无映射的 key：不渲染该 tab，数量仍为 7（ops 真实 tab 数）
+    // 后端下发了前端无映射的 key：不渲染该 tab，数量仍为 6（ops 真实 tab 数）
     const unmapped = await mountAt(`/system/console/ops?tab=${UNMAPPED_TAB}`)
     expect(unmapped.wrapper.findAll('.nav-item')).toHaveLength(GROUP_TABS.ops.length)
     expect(unmapped.wrapper.text()).not.toContain('未映射页签')
@@ -421,12 +441,12 @@ describe('group 解析与可见 Tab', () => {
   })
 
   it('canAccessMenu 兜底过滤无权限 Tab；全部无权限 → 空态', async () => {
-    // 部分无权限：roles 被 canAccessMenu 拒绝，其余 org 板块 Tab 全部保留
+    // 部分无权限：organizations 被 canAccessMenu 拒绝，其余 org 板块 Tab 全部保留
     const partial = makeStore()
-    partial.canAccessMenu.mockImplementation((key: string) => key !== 'roles')
+    partial.canAccessMenu.mockImplementation((key: string) => key !== 'organizations')
     const hidden = await mountAt('/system/console/org', partial)
     expect(hidden.wrapper.findAll('.nav-item')).toHaveLength(GROUP_TABS.org.length - 1)
-    expect(hidden.wrapper.text()).not.toContain('roles页签')
+    expect(hidden.wrapper.text()).not.toContain('organizations页签')
 
     // 全部无权限：console 节点存在但无可见 Tab → 空态（标题仍取节点 label）
     const denied = makeStore()
@@ -593,7 +613,7 @@ describe('R35 左侧分组导航', () => {
   it('当前分组导航项高亮（aria-current 与 is-active）', async () => {
     const { wrapper } = await mountAt('/system/console/org?tab=roles')
 
-    const active = wrapper.find('[data-testid="system-console-nav-roles"]')
+    const active = wrapper.find('[data-testid="system-console-nav-system-permission-packs"]')
     expect(active.classes()).toContain('is-active')
     expect(active.attributes('aria-current')).toBe('page')
     const inactive = wrapper.find('[data-testid="system-console-nav-users-orgs"]')
@@ -603,7 +623,7 @@ describe('R35 左侧分组导航', () => {
 })
 
 describe('契约 §5 组件映射完整性', () => {
-  it('30 个 Tab key 全部懒加载并渲染对应组件（每个异步 loader 均被执行）', async () => {
+  it('26 个 Tab key 全部懒加载并渲染对应组件（每个异步 loader 均被执行）', async () => {
     for (const [group, tabs] of Object.entries(GROUP_TABS)) {
       for (const tabKey of tabs) {
         const { wrapper, router } = await mountAt(`/system/console/${group}?tab=${tabKey}`)
@@ -612,9 +632,9 @@ describe('契约 §5 组件映射完整性', () => {
         wrapper.unmount()
       }
     }
-    // 30 个 mock 模块工厂各被执行且仅被执行一次（每个 defineAsyncComponent loader 都跑过）
-    expect(ALL_TAB_KEYS).toHaveLength(30)
-    expect(hoisted.loadedModules).toHaveLength(30)
-    expect(new Set(hoisted.loadedModules).size).toBe(30)
+    // 26 个 mock 模块工厂各被执行且仅被执行一次（每个 defineAsyncComponent loader 都跑过）
+    expect(ALL_TAB_KEYS).toHaveLength(26)
+    expect(hoisted.loadedModules).toHaveLength(26)
+    expect(new Set(hoisted.loadedModules).size).toBe(26)
   })
 })

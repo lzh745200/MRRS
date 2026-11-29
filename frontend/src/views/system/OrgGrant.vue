@@ -1,7 +1,7 @@
 <template>
-  <div class="org-grant">
+  <div class="org-grant" :class="{ 'is-embedded': embedded }">
     <el-card shadow="never">
-      <template #header>
+      <template v-if="!embedded" #header>
         <div class="card-header">
           <span>单位授权配置</span>
           <el-tag type="info" size="small">上级单位</el-tag>
@@ -64,6 +64,21 @@
         title="未能加载组织树，可点「手工输入 ID」后直接填写数字 ID"
         data-testid="org-grant-org-load-failed"
       />
+
+      <el-alert
+        v-else-if="treeEmpty"
+        class="feedback"
+        type="info"
+        :closable="false"
+        show-icon
+        title="尚未创建组织，组织树为空"
+        data-testid="org-grant-org-empty"
+      >
+        请先在「组织机构」创建单位，再回来配置单位授权。
+        <el-button link type="primary" data-testid="org-grant-create-org" @click="goCreateOrg">
+          去创建组织
+        </el-button>
+      </el-alert>
 
       <el-alert
         v-if="errorMsg"
@@ -129,6 +144,9 @@ import {
   type OrgGrantTreeNode,
 } from '@/api/orgGrants'
 import { useMenuStore } from '@/stores/menu'
+import { useRouterSafe } from '@/composables/useRouterSafe'
+
+defineProps<{ embedded?: boolean }>()
 
 /** 行状态：inherit=沿用上级；其余为显式覆盖 */
 type RowState = 'inherit' | GrantLevel
@@ -148,12 +166,14 @@ interface TreeItem {
 }
 
 const menuStore = useMenuStore()
+const { pushSafe } = useRouterSafe()
 
 const treeProps = { label: 'label', children: 'children' }
 const searchText = ref('')
 const treeRootId = ref(0)
 const treeData = ref<TreeItem[]>([])
 const treeLoadFailed = ref(false)
+const treeEmpty = ref(false)
 const orgIdText = ref('')
 const manualMode = ref(false)
 const loading = ref(false)
@@ -196,16 +216,23 @@ async function loadTree(): Promise<void> {
     const data = await getOrgGrantTree()
     if (!data || !data.node) {
       treeData.value = []
-      treeLoadFailed.value = true
+      treeEmpty.value = true
+      treeLoadFailed.value = false
       return
     }
     treeRootId.value = Number(data.root_id) || 0
     treeData.value = [buildTreeItem(data.node)]
+    treeEmpty.value = false
     treeLoadFailed.value = false
   } catch {
     treeData.value = []
+    treeEmpty.value = false
     treeLoadFailed.value = true
   }
+}
+
+function goCreateOrg(): void {
+  void pushSafe('/organization')
 }
 
 onMounted(() => {
@@ -384,6 +411,7 @@ defineExpose({
   rows,
   treeData,
   treeLoadFailed,
+  treeEmpty,
   visibleTree,
   searchText,
   treeRootId,
@@ -393,6 +421,9 @@ defineExpose({
 <style scoped>
 .org-grant {
   padding: 16px;
+}
+.org-grant.is-embedded {
+  padding: 0;
 }
 .card-header {
   display: flex;

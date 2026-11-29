@@ -297,7 +297,7 @@ function goOrgGrant() {
 
 /** 导入授权包（下级单位执行上级授权） */
 function goGrantImport() {
-  pushSafe('/system/grant-import', '导入授权包')
+  pushSafe('/system/console/org?tab=system-org-grant&sub=import', '导入授权包')
 }
 const submitting = ref(false)
 const createDialogVisible = ref(false)

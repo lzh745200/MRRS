@@ -305,7 +305,7 @@ const goManageMembers = () => {
 }
 
 const goIssuePackage = () => {
-  pushSafe('/system/account-packages')
+  pushSafe('/system/console/org?tab=account-packages')
 }
 
 onMounted(() => {

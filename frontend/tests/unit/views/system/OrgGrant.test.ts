@@ -157,12 +157,14 @@ describe('views/system/OrgGrant', () => {
     expect(mockGet).toHaveBeenCalledWith(7)
   })
 
-  it('组织树返回空节点：按加载失败处理', async () => {
+  it('组织树返回空节点：区分空态与加载失败，并给出建组织入口', async () => {
     mockTree.mockResolvedValue({ root_id: 0, node: null })
     const wrapper = factory()
     await flushPromises()
     expect(wrapper.vm.treeData).toEqual([])
-    expect(wrapper.vm.treeLoadFailed).toBe(true)
+    expect(wrapper.vm.treeLoadFailed).toBe(false)
+    expect(wrapper.vm.treeEmpty).toBe(true)
+    expect(wrapper.text()).toContain('尚未创建组织')
   })
 
   it('选中树节点：写入 ID、清空旧矩阵并立即加载', async () => {

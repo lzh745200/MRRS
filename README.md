@@ -1,14 +1,27 @@
 # 帮扶管理信息系统
 
-> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.18.67
+> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.18.68
 
-![Version](https://img.shields.io/badge/version-1.18.67-blue)
+![Version](https://img.shields.io/badge/version-1.18.68-blue)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20ARM64-orange)
-![Tests](https://img.shields.io/badge/tests-23%2C781-brightgreen)
+![Tests](https://img.shields.io/badge/tests-23%2C823-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
 
-## 本版亮点（v1.18.67）
+## 本版亮点（v1.18.68）
+
+- 🗂 **系统管理信息架构收敛**：6 个聚合页、**26 个功能 Tab**（原 31 个）；删除只读「菜单管理」，
+  把独立「角色管理」「健康检查」「加密设置」「导入授权包」分别并入权限包、系统健康、加密与密钥、
+  单位授权四个容器页，页内用子 Tab 切换。
+- 📦 **错位入口归位**：「账号开通包」从运维迁到组织与权限，「数据分级」从安全迁到备份与存储并改名
+  「数据归档」。
+- 🔗 **旧入口零破坏**：旧路由全部重定向到新 Tab/子 Tab；旧权限 key（`roles`/`menus`/
+  `system-grant-import`/`health-check`/`encryption`）用 aliases 兼容，旧权限包用户仍能看到合并后的 Tab。
+- 🧭 **空态与口径修正**：单位授权区分「未建组织」与「加载失败」并提供去创建入口；审计统计卡
+  改称「业务失败」，登录失败单列说明。
+- 🧪 后端 **16,207** / 前端 **352 files / 7,616 tests** / Electron **23** 全绿。
+
+## 历史亮点（v1.18.67）
 
 - 🔑 **账号开通包开箱即用（v1.18.66 起）**：`ACCOUNT_PACKAGE_ENABLED` 默认开启；首次签发自动生成并
   持久化 Ed25519 密钥，不再要求配置 `ACCOUNT_PACKAGE_SIGNING_KEY`；包内嵌签发公钥，导入端首次
@@ -379,8 +392,8 @@
 
 | 指标 | 结果 |
 |------|------|
-| 后端测试 | **16,206 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
-| 前端测试 | **7,607 passed**（351 个 `.test.ts`），0 失败 |
+| 后端测试 | **16,207 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
+| 前端测试 | **7,616 passed**（352 个 `.test.ts`），0 失败 |
 | 后端覆盖率 | **100%**（可覆盖集口径，门禁 `backend/.coveragerc` fail_under=100） |
 | 分支覆盖 | **100%**（`.coveragerc` `branch=True` 严格门禁 + 棘轮基线 100.0） |
 | 前端覆盖率 | **100%**（门禁 `vitest.config.ts` 12 组 glob 阈值 ×100） |
@@ -400,8 +413,8 @@
 | 深审台账 | OCR 2026-09-17 全量审查的 358 条 critical/high 已逐条复核（LIVE 337 条），本轮处置与遗留见 `deliverables/ocr-findings-ledger-2026-09-30.md` |
 | 真实 HTTP 探测 | 11 个探针脚本（`backend/tests/probe/`，覆盖认证/帮扶村/学校/经费/项目/政策/组织/报表/备份/审批/数据包），**与运行时刻/时区无关**（v1.12.11 起 `probe_r10` 的 `next_send_at` 断言按本地语义解析带偏移的 ISO） |
 
-> **上次全量验证**: 2026-11-28（v1.18.67）— 后端 **16,206** 用例（12 段串行 **16,206 passed / 0 skipped**；
-> CI 4 分片矩阵为最终口径）、前端 **351 个 `.test.ts` / 7,607 用例**、
+> **上次全量验证**: 2026-11-29（v1.18.68）— 后端 **16,207** 用例（12 段串行 **16,207 passed / 0 skipped**；
+> CI 4 分片矩阵为最终口径）、前端 **352 个 `.test.ts` / 7,616 用例**、
 > Electron 外壳 **23 用例**；质量门禁脚本 **42/42 PASS**。
 > 覆盖率语句 **100.00%**（50,046/50,046）；分支 **100.00%**（12,784/12,784，0 partial）。
 > flake8 app 0 / vue-tsc 0 / 源码 eslint 0；Alembic 单 head（73 版本）；
@@ -490,12 +503,12 @@ cd frontend && npm install && npm run dev
 
 | 测试类型 | 工具 | 数量 | 覆盖范围 |
 |---------|------|------|---------|
-| 后端测试（全量） | pytest | 16,206（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
+| 后端测试（全量） | pytest | 16,207（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
 | 后端集成测试 | pytest | 8 套 | Auth/Users/Policies/Search/Audit/API |
 | 后端安全测试 | pytest | 3 套 | Data Isolation/Audit/Retry |
-| 前端单元测试 | Vitest | 7,607（351 文件） | API/Store/Component/Composable/Utils |
+| 前端单元测试 | Vitest | 7,616（352 文件） | API/Store/Component/Composable/Utils |
 | E2E 测试 | Playwright | 154+ 流程（17 个 spec） | Login/Dashboard/Projects/Approval/Funds/导航正确性/响应时间 |
-| 视觉回归 | Playwright | 44 个关键页面（DOM 结构快照，非像素；含 30 个 tab 与 4 个表单） | 工作台/帮扶村/项目/经费/一户一档/影像库/消费帮扶/系统管理/数据校验/大屏 等 |
+| 视觉回归 | Playwright | 44 个关键页面（DOM 结构快照，非像素；含 26 个 tab 与 4 个表单） | 工作台/帮扶村/项目/经费/一户一档/影像库/消费帮扶/系统管理/数据校验/大屏 等 |
 | UI Token 契约 | Vitest | `tests/unit/ui/ui-tokens.test.ts` | 主题 3 套/字号缩放/密度/高对比/简化/大屏字号档/全局类 |
 | 性能测试 | Locust | 配置可用 | 负载测试 |
 | 属性测试 | fast-check | 多组 | 组件属性验证 |
@@ -734,7 +747,7 @@ Copyright © 2025-2026 贵州省乡村振兴项目组
 
 ### 2026-10-21（v1.16.0）系统管理梳理 + 危险操作硬化 + 离线瓦片地图 + PII 密钥迁移
 
-- 🧭 **系统管理左侧分组导航**：6 个聚合页由横向 tab 平铺改为「左分组 + 右内容」，**30 个 tab** 按语义归组；
+- 🧭 **系统管理左侧分组导航**：6 个聚合页由横向 tab 平铺改为「左分组 + 右内容」，**26 个 tab** 按语义归组；
   分组是**纯呈现层**（`TAB_LAYOUT`），不改后端菜单 key / tab path / 权限粒度 / `?tab=` 深链，
   未登记的新 tab 自动落「其他」组，窄屏 ≤992px 转横向滚动。
 - 🔒 **危险操作硬化**：新增 `useDangerConfirm`（普通确认 / 高危录入两档）；管理员**重置他人密码必须手工输入目标用户名**；
