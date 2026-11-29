@@ -1188,4 +1188,20 @@ describe('ReceivePackage · P2 重复包确认', () => {
     await vm.onDuplicateConfirm()
     expect(mockPost.mock.calls.length).toBe(callsBefore)
   })
+
+  it('本地导入预览步：提供「返回上一步」，回到选择文件并清空已上传状态', async () => {
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.showLocalImport = true
+    vm.localImportStep = 1
+    vm.localImportInfo.fileName = 'pkg.zip'
+    vm.localImportInfo.packageId = '42'
+    await nextTick()
+
+    await clickBtn(wrapper, '返回上一步')
+    expect(vm.localImportStep).toBe(0)
+    expect(vm.localImportInfo).toEqual({ fileName: '', packageId: '' })
+    expect(vm.showLocalImport).toBe(true)
+  })
 })

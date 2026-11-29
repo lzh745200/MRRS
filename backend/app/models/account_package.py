@@ -29,7 +29,7 @@ class AccountPackageExport(BaseModel):
     key_id = Column(String(64), nullable=True)
     issued_at = Column(UtcDateTime(), server_default=func.now(), nullable=False)
     not_before = Column(UtcDateTime(), nullable=True)
-    expires_at = Column(UtcDateTime(), nullable=False)
+    expires_at = Column(UtcDateTime(), nullable=True, comment="NULL 表示长期有效")
     state = Column(String(16), nullable=False, default="active", server_default="active", index=True)
     revoked_at = Column(UtcDateTime(), nullable=True)
     revoke_reason = Column(Text, nullable=True)

@@ -155,7 +155,9 @@ def build_manifest(
     其余字段原样保留，由导入端做白名单校验，不在此处信任。
     """
     created = created_at or _utcnow()
-    expires = created + timedelta(days=max(1, int(valid_days)))
+    # valid_days <= 0 表示长期有效：不写 expires_at，导入端据此跳过过期检查。
+    total_days = int(valid_days)
+    expires_at = _iso(created + timedelta(days=total_days)) if total_days > 0 else None
     prepared = []
     for item in items:
         if not isinstance(item, dict):
@@ -174,7 +176,7 @@ def build_manifest(
         "policy": {"credential_valid_days": max(1, int(credential_valid_days))},
         "target_machine_code": target_machine_code,
         "created_at": _iso(created),
-        "expires_at": _iso(expires),
+        "expires_at": expires_at,
         "items": prepared,
     }
 
@@ -365,9 +367,11 @@ def open_package(
     ):
         raise AccountPackageBadSignature("账号包密文校验失败（密文被替换或截断）")
 
-    expires_at = _parse_iso(header.get("expires_at"), "expires_at")
-    if (now or _utcnow()) > expires_at:
-        raise AccountPackageExpired("账号包已过期，请让源机管理员重新导出")
+    expires_raw = header.get("expires_at")
+    if expires_raw:
+        expires_at = _parse_iso(expires_raw, "expires_at")
+        if (now or _utcnow()) > expires_at:
+            raise AccountPackageExpired("账号包已过期，请让源机管理员重新导出")
 
     kdf = header.get("kdf")
     iterations = _validate_kdf(kdf)

@@ -69,6 +69,13 @@
               {{ localImportStep === 2 ? '关闭' : '取消' }}
             </el-button>
             <el-button
+              v-if="localImportStep === 1"
+              data-testid="back-to-local-upload"
+              @click="clearLocalImport"
+            >
+              返回上一步
+            </el-button>
+            <el-button
               v-if="localImportStep === 1 && isAdmin"
               type="primary"
               :loading="localImporting"

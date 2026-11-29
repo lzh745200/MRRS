@@ -603,6 +603,8 @@ async def recover_admin_factory_password(
     安全边界（与 reset-password-with-machine-code 同源的四重边界）：
     限流真实生效；仅限 loopback（TCP 对端地址）；机器码+校验码双验证；
     write_work_log 审计留痕；敏感参数走请求体不入 URL。
+    响应**不回显**出厂口令（2026-11-29）：口令只随部署文档交付，接口仅返回
+    ``password_source=deployment_doc``，防止一般管理员经接口取得超管初始密码。
     """
     username = data.username
     machine_code = data.machine_code
@@ -684,14 +686,17 @@ async def recover_admin_factory_password(
             logger.debug("记录出厂恢复审计日志失败", exc_info=True)
 
         logger.warning(
-            "管理员账号 %s 已通过本机出厂恢复通道重置为出厂密码（从未激活状态，首登强制改密）",
+            "管理员账号 %s 已通过本机出厂恢复通道重置为出厂口令（从未激活状态，首登强制改密）",
             username,
         )
+        # 安全要求（2026-11-29）：接口不得回显超级管理员初始口令。
+        # 出厂口令属部署交付信息，只随部署文档由部署负责人保管；此处仅确认"已恢复"，
+        # 避免任何登录用户（含一般管理员）通过接口直接取得超管初始密码。
         return {
             "code": 200,
             "success": True,
-            "data": {"username": username, "factory_password": FACTORY_ADMIN_PASSWORD},
-            "message": "已恢复出厂密码，请立即登录并修改",
+            "data": {"username": username, "password_source": "deployment_doc"},
+            "message": "已恢复为出厂口令，请使用部署文档中的出厂口令登录并立即修改",
         }
     except HTTPException:
         raise

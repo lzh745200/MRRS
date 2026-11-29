@@ -638,7 +638,7 @@ describe('LoginEnhanced.vue', () => {
     vm.permissionFile = { name: 'pkg.zip' }
     await vm.handlePermissionImport()
     expect(ElMessage.error).toHaveBeenCalledWith(
-      '本机已有账号，权限包需由管理员登录后导入；请让管理员在「系统管理 → 用户与角色」中先为您创建账号。'
+      '本机已有账号，权限包需由管理员登录后导入；请让管理员在「系统管理 → 组织与权限 → 用户与系统角色」中先为您创建账号。'
     )
   })
 
@@ -808,7 +808,8 @@ describe('LoginEnhanced.vue', () => {
       vm.firstUseOpen = true
       await nextTick()
       expect(w.text()).toContain('账号由管理员开通')
-      expect(w.text()).toContain('账号只能由管理员在「系统管理 → 用户与角色」中创建')
+      expect(w.text()).toContain('本系统不提供自助注册')
+      expect(w.text()).toContain('组织与权限 → 用户与系统角色')
       expect(w.findAll('button').some((b) => b.text().includes('注册'))).toBe(false)
       expect(mockGet).toHaveBeenCalledWith('/auth/public-config')
     })

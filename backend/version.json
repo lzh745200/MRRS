@@ -2,7 +2,7 @@
   "version": "1.19.0",
   "build": "20261129",
   "release_date": "2026-11-29",
-  "description": "系统管理信息架构收敛（合并 v1.18.66–v1.18.68）",
+  "description": "系统管理信息架构收敛（合并 v1.18.66–v1.18.68；含密码找回与账号包规则校准）",
   "features": [
     "安装 TEMP 兜底：Helper 同目录查找 + Install-MRRS.cmd；",
     "刷新令牌统一为 30 天长期会话；",

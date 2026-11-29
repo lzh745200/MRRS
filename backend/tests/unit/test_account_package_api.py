@@ -83,6 +83,31 @@ def test_export_download_list_revoke(client, api_env):
         app.dependency_overrides.clear()
 
 
+def test_export_long_term_validity(client, api_env):
+    source = _db()
+    root = _org(source)
+    _org(source, "520100", "市局", root, "2")
+    admin = SimpleNamespace(id=1, username="root", role="super_admin", is_superuser=True, organization_id=root.id)
+    _use_db(source, admin)
+    try:
+        body = {
+            "organization_code": "520100", "organization_name": "市局", "parent_code": "520000",
+            "admin_username": "long_admin", "admin_full_name": "长期管理员",
+            "target_machine_code": "MC-API-123", "package_password": "passw0rd-pass",
+            "grants": {"projects": "view"}, "valid_days": 0,
+        }
+        r = client.post("/api/v1/account-packages/export", json=body)
+        assert r.status_code == 200, r.text
+        data = r.json()["data"]
+        assert data["expires_at"] is None
+
+        listed = client.get("/api/v1/account-packages")
+        assert listed.status_code == 200
+        assert listed.json()["data"]["items"][0]["expires_at"] is None
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_pristine_preview_confirm(client, api_env):
     source = _db()
     root = _org(source)
@@ -318,6 +343,71 @@ def test_can_issue_reports_signing_key_error(client, api_env, monkeypatch):
         assert "写入权限" in data["reason"]
     finally:
         app.dependency_overrides.clear()
+
+
+def test_confirm_ignores_legacy_factory_password_field(client, api_env):
+    """旧客户端仍可能提交 factory_admin_password；服务端必须忽略且不动本机超管。
+
+    2026-11-29 规则调整：导入只建包内账号，不再要求/接受本机超管新密码，
+    也不会让出厂口令失效（升级兼容：旧前端提交该字段仍返回成功）。
+    """
+    from app.core.constants import FACTORY_ADMIN_PASSWORD, FACTORY_ADMIN_USERNAME
+    from app.core.security import get_password_hash, verify_password
+    from app.models.user import User
+
+    source = _db()
+    root = _org(source)
+    _org(source, "520100", "市局", root, "2")
+    admin = SimpleNamespace(id=1, username="root", role="super_admin", is_superuser=True, organization_id=root.id)
+    _use_db(source, admin)
+    exported = client.post("/api/v1/account-packages/export", json={
+        "organization_code": "520100", "organization_name": "市局", "parent_code": "520000",
+        "admin_username": "legacy_admin", "admin_full_name": "管理员",
+        "target_machine_code": "MC-API-123", "package_password": "passw0rd-pass",
+        "grants": {"projects": "view"},
+    })
+    assert exported.status_code == 200, exported.text
+    pid = exported.json()["data"]["package_id"]
+
+    target = _db()
+    _org(target, "520000")
+    factory_admin = User(
+        username=FACTORY_ADMIN_USERNAME,
+        hashed_password=get_password_hash(FACTORY_ADMIN_PASSWORD),
+        role="super_admin",
+        is_superuser=True,
+        is_active=True,
+        must_change_password=True,
+    )
+    target.add(factory_admin)
+    target.commit()
+
+    app.dependency_overrides[get_db] = lambda: target
+    app.dependency_overrides.pop(get_current_user, None)
+    try:
+        raw = (api_env / f"account-package-{pid}.apkg").read_bytes()
+        files = {"file": ("pkg.apkg", raw, "application/octet-stream")}
+        confirmed = client.post(
+            "/api/v1/account-packages/confirm",
+            files=files,
+            data={
+                "password": "passw0rd-pass",
+                # 旧前端字段：服务端已无此参数，FastAPI 会忽略未声明的表单字段
+                "factory_admin_password": "Legacy#Pass2026",
+            },
+        )
+        assert confirmed.status_code == 200, confirmed.text
+        body = confirmed.json()["data"]
+        assert "factory_admin_rotated" not in body
+        assert "factory_admin_password" not in confirmed.text
+        assert FACTORY_ADMIN_PASSWORD not in confirmed.text
+    finally:
+        app.dependency_overrides.clear()
+
+    target.refresh(factory_admin)
+    assert verify_password(FACTORY_ADMIN_PASSWORD, factory_admin.hashed_password) is True
+    assert verify_password("Legacy#Pass2026", factory_admin.hashed_password) is False
+    assert factory_admin.must_change_password is True
 
 
 def test_export_authorization_error_maps_to_400(client, api_env):

@@ -13,9 +13,8 @@
         </div>
 
         <el-steps :active="currentStep" align-center finish-status="success">
-          <el-step title="输入信息" />
-          <el-step title="验证机器码" />
-          <el-step title="重置成功" />
+          <el-step title="填写信息" />
+          <el-step title="重置结果" />
         </el-steps>
 
         <!-- 步骤1: 输入用户信息 -->
@@ -48,20 +47,22 @@
             <el-form-item label="恢复码">
               <el-input
                 v-model="resetForm.verification_code"
-                placeholder="请输入4位数字恢复码"
-                maxlength="4"
+                placeholder="请输入8位数字恢复码"
+                maxlength="8"
                 clearable
               />
-              <div class="form-hint">恢复码可在"获取机器码"页面查看</div>
+              <div class="form-hint">
+                8 位数字，点下方「使用当前机器码」可自动获取；10 分钟内有效
+              </div>
             </el-form-item>
 
             <el-form-item label="账号类型">
               <el-radio-group v-model="accountMode">
                 <el-radio value="user">普通账号（重置为新密码）</el-radio>
-                <el-radio value="admin">管理员账号（恢复出厂密码）</el-radio>
+                <el-radio value="admin">管理员账号（恢复出厂口令）</el-radio>
               </el-radio-group>
               <div v-if="accountMode === 'admin'" class="form-hint">
-                仅适用于从未登录过的管理员账号：恢复为出厂密码后请立即登录并修改
+                仅适用于从未登录过的管理员账号：恢复后使用部署文档中的出厂口令登录，并立即修改
               </div>
             </el-form-item>
           </el-form>
@@ -83,24 +84,30 @@
         <div v-if="currentStep === 1" class="step-content success-content">
           <div class="reset-result">
             <el-icon class="result-icon-success"><CircleCheckFilled /></el-icon>
-            <h3>{{ accountMode === 'admin' ? '出厂密码已恢复' : '密码重置成功' }}</h3>
-            <p class="result-subtitle">
-              {{ accountMode === 'admin' ? '出厂密码是：' : '您的新密码是：' }}
-            </p>
-            <div class="password-box">
-              <span class="password-text">{{ newPassword }}</span>
-              <el-button type="primary" @click="copyPassword"> 复制密码 </el-button>
-            </div>
-            <el-alert type="warning" :closable="false" class="password-tip">
-              <template #title>
-                <strong>{{
-                  accountMode === 'admin'
-                    ? '登录后请立即修改出厂密码'
-                    : '重要提示：此密码仅显示一次，请立即复制保存'
-                }}</strong>
-              </template>
-              <div>登录后请尽快修改密码</div>
-            </el-alert>
+            <h3>{{ accountMode === 'admin' ? '出厂口令已恢复' : '密码重置成功' }}</h3>
+            <template v-if="accountMode === 'admin'">
+              <el-alert type="warning" :closable="false" class="password-tip">
+                <template #title>
+                  <strong>请使用部署文档中的出厂口令登录</strong>
+                </template>
+                <div>
+                  为保护超级管理员账号，系统不在页面或接口回显该口令。若部署文档遗失，请联系部署负责人。
+                </div>
+              </el-alert>
+            </template>
+            <template v-else>
+              <p class="result-subtitle">您的新密码是：</p>
+              <div class="password-box">
+                <span class="password-text">{{ newPassword }}</span>
+                <el-button type="primary" @click="copyPassword"> 复制密码 </el-button>
+              </div>
+              <el-alert type="warning" :closable="false" class="password-tip">
+                <template #title>
+                  <strong>重要提示：此密码仅显示一次，请立即复制保存</strong>
+                </template>
+                <div>登录后请尽快修改密码</div>
+              </el-alert>
+            </template>
             <el-button type="primary" size="large" class="goto-login" @click="goToLogin">
               前往登录
             </el-button>
@@ -204,19 +211,26 @@ const handleResetPassword = async () => {
     const response = await post(url, resetForm.value)
 
     const payload = response?.data ?? response
-    if (response?.code === 200 && (payload?.new_password || payload?.factory_password)) {
-      newPassword.value = payload.new_password ?? payload.factory_password
-      currentStep.value = 1
-      ElMessage.success(isAdminMode ? '出厂密码已恢复' : '密码重置成功')
-    } else if (response?.code === 200) {
-      // 后端返回成功但未携带密码（兼容旧版）
-      currentStep.value = 1
-      newPassword.value = '(请查看系统临时文件)'
-      ElMessage.success(response?.message || '密码重置成功')
-    } else {
+    if (response?.code !== 200) {
       const errMsg = response?.message || response?.detail || '重置密码失败，请检查填写信息'
       ElMessage.error(errMsg)
+      return
     }
+    if (isAdminMode) {
+      // 出厂恢复不回显口令：只确认状态，口令由部署文档交付。
+      currentStep.value = 1
+      newPassword.value = ''
+      ElMessage.success('出厂口令已恢复')
+      return
+    }
+    if (payload?.new_password) {
+      newPassword.value = payload.new_password
+      currentStep.value = 1
+      ElMessage.success('密码重置成功')
+      return
+    }
+    // 200 但缺新密码属于契约异常：不能假装成功（历史文案"请查看系统临时文件"早已失效）
+    ElMessage.error('服务端未返回新密码，请重试或联系管理员')
   } catch (error: any) {
     logger.error('[ForgotPassword] 重置密码失败', error)
     let msg =
@@ -226,7 +240,7 @@ const handleResetPassword = async () => {
       '重置密码失败，请检查网络连接'
     // 管理员在普通通道被拒时，引导切换到出厂恢复模式
     if (accountMode.value === 'user' && String(msg).includes('管理员')) {
-      msg = `${msg}（若是管理员账号，请将账号类型切换为「管理员账号（恢复出厂密码）」）`
+      msg = `${msg}（若是管理员账号，请将账号类型切换为「管理员账号（恢复出厂口令）」）`
     }
     ElMessage.error(msg)
   } finally {

@@ -128,7 +128,7 @@
           <template #default="{ row }">{{ formatDateTimeLocale(row.issued_at) }}</template>
         </el-table-column>
         <el-table-column prop="expires_at" label="过期时间" min-width="170">
-          <template #default="{ row }">{{ formatDateTimeLocale(row.expires_at) }}</template>
+          <template #default="{ row }">{{ formatExpiry(row.expires_at) }}</template>
         </el-table-column>
         <el-table-column label="状态" width="90">
           <template #default="{ row }">
@@ -206,8 +206,15 @@
               placeholder="至少 12 位，包含字母和数字"
             />
           </el-form-item>
-          <el-form-item label="有效期（天）" required>
-            <el-input-number v-model="exportForm.valid_days" :min="1" :max="30" />
+          <el-form-item label="有效期" required>
+            <el-select v-model="exportForm.valid_days" style="width: 180px">
+              <el-option
+                v-for="option in validityOptions"
+                :key="option.value"
+                :label="option.label"
+                :value="option.value"
+              />
+            </el-select>
           </el-form-item>
         </div>
         <el-form-item label="页面授权">
@@ -430,7 +437,7 @@
             <dt>包 ID</dt>
             <dd>{{ importPreview.package_id }}</dd>
             <dt>过期时间</dt>
-            <dd>{{ formatDateTimeLocale(importPreview.expires_at) }}</dd>
+            <dd>{{ formatExpiry(importPreview.expires_at) }}</dd>
             <dt>授权范围</dt>
             <dd>
               <template v-if="importPreview.authorization">
@@ -483,14 +490,23 @@
               </el-checkbox>
             </template>
           </div>
-          <el-button
-            type="danger"
-            data-testid="confirm-import"
-            :loading="confirming"
-            @click="confirmImport"
-          >
-            确认导入并开通账号
-          </el-button>
+          <div class="import-preview-actions">
+            <el-button
+              data-testid="back-to-import-upload"
+              :disabled="confirming"
+              @click="backToImportUpload"
+            >
+              返回上一步
+            </el-button>
+            <el-button
+              type="danger"
+              data-testid="confirm-import"
+              :loading="confirming"
+              @click="confirmImport"
+            >
+              确认导入并开通账号
+            </el-button>
+          </div>
         </div>
       </template>
       <div v-else class="import-result" data-testid="import-result">
@@ -499,7 +515,7 @@
           type="warning"
           :closable="false"
           show-icon
-          title="请使用本机管理员账号登录后立即修改出厂管理员密码；跨机账号首次登录也须修改一次性口令。"
+          title="导入只创建包内账号，不会修改本机超级管理员口令；包内账号首次登录须修改一次性口令。"
         />
         <p>组织编码：{{ importResult.organization_code }}</p>
         <div v-for="user in importResult.users" :key="user.user_id" class="imported-user">
@@ -593,7 +609,7 @@ interface PackageRow {
   package_id: string
   target_org_code?: string
   issued_at?: string
-  expires_at?: string
+  expires_at?: string | null
   state?: string
   file_name?: string
 }
@@ -631,7 +647,7 @@ interface ImportPreview {
   package_id: string
   organization_code: string
   organization_name: string
-  expires_at: string
+  expires_at: string | null
   admin?: PreviewAccount
   accounts?: PreviewAccount[]
   signer_public_key?: string
@@ -673,6 +689,8 @@ const signingKeys = ref<SigningKeyInfo | null>(null)
 const trustKeyPublicKey = ref('')
 const trusting = ref(false)
 const importTrustAcknowledged = ref(false)
+// 预览请求序号：返回上一步/换文件后，迟到的响应不得把预览态又写回来
+let importPreviewSeq = 0
 const grantSelections = reactive<Record<string, string>>({})
 
 const menuOptions = computed(() =>
@@ -738,6 +756,16 @@ function newAccount(role: 'admin' | 'user' | 'viewer' = 'admin'): AccountDraft {
 /** 账号开通包可选角色：与后端 ACCOUNT_PACKAGE_ROLES 一致（admin/user/viewer，不发放超管） */
 const ACCOUNT_ROLE_OPTIONS = SYSTEM_ROLE_OPTIONS.filter((option) => option.value !== 'super_admin')
 
+/** 账号包有效期：0 = 长期有效（后端 valid_days 允许 0） */
+const validityOptions = [
+  { label: '1 天', value: 1 },
+  { label: '3 天', value: 3 },
+  { label: '7 天（默认）', value: 7 },
+  { label: '15 天', value: 15 },
+  { label: '30 天', value: 30 },
+  { label: '长期有效', value: 0 },
+]
+
 const exportForm = reactive({
   organization_code: '',
   organization_name: '',
@@ -759,6 +787,11 @@ function errorText(error: unknown, fallback: string): string {
 
 function stateLabel(state?: string): string {
   return state === 'active' ? '有效' : state === 'revoked' ? '已撤销' : state || '未知'
+}
+
+/** 长期包 expires_at 为 null；历史空串也按长期展示，避免出现“-”误导 */
+function formatExpiry(value?: string | null): string {
+  return value ? formatDateTimeLocale(value) : '长期有效'
 }
 
 async function loadPackages(): Promise<void> {
@@ -884,7 +917,7 @@ function downloadCredentialSheet(): void {
     a.generated_password === false ? '管理员指定' : '系统生成',
     a.role || '',
     a.data_scope || '',
-    r.expires_at || '',
+    formatExpiry(r.expires_at),
     '首次登录必须修改密码；密码与包口令分渠道交付',
   ])
   const csv = [header, ...rows]
@@ -947,14 +980,17 @@ function openImportDialog(): void {
 }
 
 function resetImport(): void {
+  importPreviewSeq += 1
   importFile.value = null
   importPassword.value = ''
   importPreview.value = null
   importResult.value = null
   importTrustAcknowledged.value = false
+  previewing.value = false
 }
 
 function onImportFileChange(file: UploadFile): void {
+  importPreviewSeq += 1
   importFile.value = file.raw || null
   importPreview.value = null
   importResult.value = null
@@ -962,6 +998,7 @@ function onImportFileChange(file: UploadFile): void {
 }
 
 function onImportFileRemove(): void {
+  importPreviewSeq += 1
   importFile.value = null
   importPreview.value = null
   importTrustAcknowledged.value = false
@@ -982,17 +1019,30 @@ async function previewImport(): Promise<void> {
     ElMessage.warning('请先选择账号包并输入包口令')
     return
   }
+  const seq = ++importPreviewSeq
   previewing.value = true
   try {
-    importPreview.value = await post<ImportPreview>('/account-packages/preview', importFormData())
+    const data = await post<ImportPreview>('/account-packages/preview', importFormData())
+    if (seq !== importPreviewSeq) return
+    importPreview.value = data
     importResult.value = null
     importTrustAcknowledged.value = false
   } catch (error) {
+    if (seq !== importPreviewSeq) return
     importPreview.value = null
     ElMessage.error(errorText(error, '账号包预览失败'))
   } finally {
-    previewing.value = false
+    if (seq === importPreviewSeq) previewing.value = false
   }
+}
+
+/** 从预览返回上传步：保留已选文件与包口令，可改选文件或修改口令后重新预览 */
+function backToImportUpload(): void {
+  if (confirming.value) return
+  importPreviewSeq += 1
+  importPreview.value = null
+  importTrustAcknowledged.value = false
+  previewing.value = false
 }
 
 async function confirmImport(): Promise<void> {
@@ -1276,6 +1326,12 @@ defineExpose({
 .import-preview dd {
   margin: 0;
   word-break: break-all;
+}
+.import-preview-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
 }
 .imported-user {
   padding: 6px 0;

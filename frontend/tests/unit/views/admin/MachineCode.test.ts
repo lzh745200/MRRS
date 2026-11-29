@@ -1,6 +1,6 @@
 /**
  * views/admin/MachineCode.vue 覆盖率攻坚（四指标 100%）
- * 覆盖：isAdmin 管理员/非管理员/超管三分支、getMachineCode 成败、
+ * 覆盖：isSuperAdmin 超管/部门级管理员/非管理员三分支、getMachineCode 成败、
  * generatePassword/resetPassword 三个校验分支与成功/异常、复制按钮与「使用当前机器码」、
  * 六个表单 v-model、机器码/生成密码/重置结果三处模板渲染。
  */
@@ -100,7 +100,7 @@ const findBtn = (wrapper: any, text: string) => {
 
 beforeEach(() => {
   vi.resetAllMocks()
-  userStoreMock.currentUser = { role: 'admin' }
+  userStoreMock.currentUser = { role: 'super_admin' }
   mockFetchMachineCode.mockResolvedValue(machineData)
   mockGeneratePassword.mockResolvedValue({ username: 'u1', initial_password: 'P@ss1234' })
   mockResetPassword.mockResolvedValue({ username: 'u1', new_password: 'N3w@Pass' })
@@ -115,7 +115,7 @@ describe('挂载与机器码', () => {
     expect(vm.machineData).toEqual(machineData)
     expect(vm.loading).toBe(false)
     expect(ElMessage.success).toHaveBeenCalledWith('机器码获取成功')
-    expect(vm.isAdmin).toBe(true)
+    expect(vm.isSuperAdmin).toBe(true)
     const text = wrapper.text()
     expect(text).toContain('机器码管理')
     expect(text).toContain('MC-ABCD-1234')
@@ -127,19 +127,29 @@ describe('挂载与机器码', () => {
     expect(wrapper.find('.generate-password-card').exists()).toBe(true)
   })
 
-  it('非管理员：生成密码卡片隐藏（isAdmin=false）', async () => {
+  it('非管理员：生成密码卡片隐藏（isSuperAdmin=false）', async () => {
     userStoreMock.currentUser = { role: 'guest' }
     const wrapper = mountComp()
     await flushPromises()
-    expect((wrapper.vm as any).isAdmin).toBe(false)
+    expect((wrapper.vm as any).isSuperAdmin).toBe(false)
     expect(wrapper.find('.generate-password-card').exists()).toBe(false)
   })
 
-  it('超管角色 isAdmin=true（super_admin）', async () => {
+  it('部门级管理员：仍不是超管，生成密码卡片隐藏', async () => {
+    // 2026-11-29：生成初始密码是超管专属；一般管理员既看不到入口，接口也返回 403
+    userStoreMock.currentUser = { role: 'admin', is_superuser: false }
+    const wrapper = mountComp()
+    await flushPromises()
+    expect((wrapper.vm as any).isSuperAdmin).toBe(false)
+    expect(wrapper.find('.generate-password-card').exists()).toBe(false)
+  })
+
+  it('超管角色 isSuperAdmin=true（super_admin）', async () => {
     userStoreMock.currentUser = { role: 'super_admin' }
     const wrapper = mountComp()
     await flushPromises()
-    expect((wrapper.vm as any).isAdmin).toBe(true)
+    expect((wrapper.vm as any).isSuperAdmin).toBe(true)
+    expect(wrapper.find('.generate-password-card').exists()).toBe(true)
   })
 
   it('获取机器码失败：message 与默认文案；「获取机器码」按钮重试', async () => {

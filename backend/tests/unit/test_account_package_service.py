@@ -9,6 +9,7 @@ from sqlalchemy.pool import StaticPool
 from app.core.account_package import AccountPackageError
 from app.core.config import settings
 from app.core.grant_signing import generate_keypair
+from app.models.account_package import AccountPackageExport
 from app.models.base import Base
 from app.models.organization import Organization
 from app.models.org_grant import OrgGrant
@@ -96,6 +97,41 @@ def test_export_preview_confirm_and_receipt_unique(env, tmp_path):
     with pytest.raises(AccountPackageBusinessError) as exc:
         target_service.confirm(raw, password="passw0rd-pass", machine_code="mc-1")
     assert exc.value.code == "AP_ALREADY_IMPORTED"
+
+
+def test_export_long_term_has_no_expiry(env, tmp_path):
+    """valid_days=0：导出记录与预览都返回 expires_at=None，表示长期有效。"""
+    source = _db()
+    root = _org(source)
+    _org(source, "520100", "贵阳", root, "2")
+    service = AccountPackageService(source)
+    out = service.export_package(
+        package_id="44444444-4444-4444-4444-444444444444",
+        organization_code="520100",
+        organization_name="贵阳市局",
+        parent_code="520000",
+        admin_username="gy_long",
+        admin_full_name="长期管理员",
+        target_machine_code="MC-LONG",
+        grants={"projects": "view"},
+        password="passw0rd-pass",
+        issued_by=SimpleNamespace(id=1, organization_id=root.id),
+        valid_days=0,
+    )
+    assert out["expires_at"] is None
+    record = (
+        source.query(AccountPackageExport)
+        .filter(AccountPackageExport.package_id == out["package_id"])
+        .first()
+    )
+    assert record is not None
+    assert record.expires_at is None
+
+    raw = (tmp_path / out["file_name"]).read_bytes()
+    preview = AccountPackageService(_db()).preview(
+        raw, password="passw0rd-pass", machine_code="MC-LONG"
+    )
+    assert preview["expires_at"] is None
 
 
 def test_preview_rejects_wrong_machine(env, tmp_path):

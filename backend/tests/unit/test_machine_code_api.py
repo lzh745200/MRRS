@@ -76,6 +76,23 @@ def client_regular(mock_db, regular_user):
 
 
 @pytest.fixture
+def client_dept_admin(mock_db):
+    """部门级管理员：role=admin 但非 superuser，任何"超管专属"接口都必须拒绝。"""
+    u = MagicMock()
+    u.id = 3
+    u.username = "dept_admin"
+    u.role = "admin"
+    u.is_superuser = False
+    u.organization_id = 1
+    u.is_active = True
+    _original_overrides = app.dependency_overrides.copy()
+    app.dependency_overrides[get_db] = lambda: mock_db
+    app.dependency_overrides[get_current_user] = lambda: u
+    yield TestClient(app, raise_server_exceptions=False)
+    app.dependency_overrides = _original_overrides
+
+
+@pytest.fixture
 def mock_machine_code():
     mc = MagicMock()
     mc.id = 1
@@ -324,6 +341,19 @@ class TestGenerateInitialPassword:
             "username": "user", "verification_code": "VC001"
         })
         assert resp.status_code == 403
+
+    def test_dept_admin_cannot_generate_for_super_admin(self, client_dept_admin):
+        """一般管理员（role=admin、非 superuser）不得生成任何初始密码。
+
+        2026-11-29 安全要求：超管初始密码只能由超管本人获取；本接口对
+        部门级管理员恒 403，且响应体不含任何口令线索。
+        """
+        resp = client_dept_admin.post("/api/v1/machine-code/generate-initial-password", json={
+            "username": "admin", "verification_code": "VC001"
+        })
+        assert resp.status_code == 403
+        assert "initial_password" not in resp.text
+        assert "zgcZGC733035" not in resp.text
 
     def test_user_not_found(self, client_admin, mock_db):
         q = mock_db.query.return_value

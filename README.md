@@ -19,7 +19,7 @@
   `system-grant-import`/`health-check`/`encryption`）用 aliases 兼容，旧权限包用户仍能看到合并后的 Tab。
 - 🧭 **空态与口径修正**：单位授权区分「未建组织」与「加载失败」并提供去创建入口；审计统计卡
   改称「业务失败」，登录失败单列说明。
-- 🧪 后端 **16,207** / 前端 **353 files / 7,637 tests** / Electron **23** 全绿。
+- 🧪 后端 **16,219** / 前端 **353 files / 7,652 tests** / Electron **23** 全绿。
 
 ## 历史亮点（v1.18.67）
 
@@ -392,8 +392,8 @@
 
 | 指标 | 结果 |
 |------|------|
-| 后端测试 | **16,207 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
-| 前端测试 | **7,637 passed**（353 个 `.test.ts`），0 失败 |
+| 后端测试 | **16,219 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
+| 前端测试 | **7,652 passed**（353 个 `.test.ts`），0 失败 |
 | 后端覆盖率 | **100%**（可覆盖集口径，门禁 `backend/.coveragerc` fail_under=100） |
 | 分支覆盖 | **100%**（`.coveragerc` `branch=True` 严格门禁 + 棘轮基线 100.0） |
 | 前端覆盖率 | **100%**（门禁 `vitest.config.ts` 12 组 glob 阈值 ×100） |
@@ -503,10 +503,10 @@ cd frontend && npm install && npm run dev
 
 | 测试类型 | 工具 | 数量 | 覆盖范围 |
 |---------|------|------|---------|
-| 后端测试（全量） | pytest | 16,207（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
+| 后端测试（全量） | pytest | 16,219（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
 | 后端集成测试 | pytest | 8 套 | Auth/Users/Policies/Search/Audit/API |
 | 后端安全测试 | pytest | 3 套 | Data Isolation/Audit/Retry |
-| 前端单元测试 | Vitest | 7,637（353 文件） | API/Store/Component/Composable/Utils |
+| 前端单元测试 | Vitest | 7,652（353 文件） | API/Store/Component/Composable/Utils |
 | E2E 测试 | Playwright | 154+ 流程（17 个 spec） | Login/Dashboard/Projects/Approval/Funds/导航正确性/响应时间 |
 | 视觉回归 | Playwright | 44 个关键页面（DOM 结构快照，非像素；含 26 个 tab 与 4 个表单） | 工作台/帮扶村/项目/经费/一户一档/影像库/消费帮扶/系统管理/数据校验/大屏 等 |
 | UI Token 契约 | Vitest | `tests/unit/ui/ui-tokens.test.ts` | 主题 3 套/字号缩放/密度/高对比/简化/大屏字号档/全局类 |

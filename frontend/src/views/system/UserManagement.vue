@@ -1,7 +1,7 @@
 <template>
   <div class="user-management">
     <PageHeader
-      title="用户与角色"
+      title="用户与系统角色"
       subtitle="管理系统用户、系统角色（users.role）与 RBAC 权限配置包"
     />
     <!-- 用户/角色 Tab 切换 -->

@@ -273,7 +273,7 @@ describe('ForgotPassword.vue', () => {
     expect(ElMessage.success).toHaveBeenCalledWith('密码重置成功')
   })
 
-  it('重置密码：code 200 但无新密码 → 兼容旧版', async () => {
+  it('重置密码：code 200 但无新密码 → 不谎报成功（旧临时文件提示已失效）', async () => {
     mockPost.mockResolvedValue({ code: 200, message: '已重置' })
     const w = await mountComp()
     const vm = w.vm as any
@@ -281,13 +281,13 @@ describe('ForgotPassword.vue', () => {
     vm.resetForm.machine_code = 'mc'
     vm.resetForm.verification_code = '12345678'
     await vm.handleResetPassword()
-    expect(vm.currentStep).toBe(1)
-    expect(vm.newPassword).toBe('(请查看系统临时文件)')
-    expect(ElMessage.success).toHaveBeenCalledWith('已重置')
+    expect(vm.currentStep).toBe(0)
+    expect(vm.newPassword).toBe('')
+    expect(ElMessage.error).toHaveBeenCalledWith('服务端未返回新密码，请重试或联系管理员')
   })
 
-  it('重置密码：code 200 无 message → 默认成功文案', async () => {
-    mockPost.mockResolvedValue({ code: 200 })
+  it('重置密码：成功响应无 message → 默认成功文案', async () => {
+    mockPost.mockResolvedValue({ code: 200, data: { new_password: 'New#Pass1' } })
     const w = await mountComp()
     const vm = w.vm as any
     vm.resetForm.username = 'u'
@@ -397,8 +397,12 @@ describe('ForgotPassword.vue', () => {
     expect(w.text()).not.toContain('仅适用于从未登录过的管理员账号')
   })
 
-  it('管理员出厂恢复：切换模式后请求新端点并展示出厂密码', async () => {
-    mockPost.mockResolvedValue({ code: 200, data: { factory_password: 'zgcZGC733035#' } })
+  it('管理员出厂恢复：不回显口令，引导查阅部署文档', async () => {
+    mockPost.mockResolvedValue({
+      code: 200,
+      data: { username: 'admin', password_source: 'deployment_doc' },
+      message: '已恢复为出厂口令，请使用部署文档中的出厂口令登录并立即修改',
+    })
     const w = await mountComp()
     const vm = w.vm as any
     vm.accountMode = 'admin'
@@ -410,9 +414,11 @@ describe('ForgotPassword.vue', () => {
       '/machine-code/recover-admin-factory-password',
       vm.resetForm
     )
-    expect(vm.newPassword).toBe('zgcZGC733035#')
+    expect(vm.newPassword).toBe('')
     expect(vm.currentStep).toBe(1)
-    expect(ElMessage.success).toHaveBeenCalledWith('出厂密码已恢复')
+    expect(ElMessage.success).toHaveBeenCalledWith('出厂口令已恢复')
+    expect(w.text()).toContain('部署文档')
+    expect(w.text()).not.toContain('zgcZGC733035')
   })
 
   it('管理员出厂恢复：请求失败 → 不附加切换提示', async () => {
@@ -437,6 +443,6 @@ describe('ForgotPassword.vue', () => {
     vm.resetForm.machine_code = 'mc'
     vm.resetForm.verification_code = '12345678'
     await vm.handleResetPassword()
-    expect(ElMessage.error).toHaveBeenCalledWith(expect.stringContaining('恢复出厂密码'))
+    expect(ElMessage.error).toHaveBeenCalledWith(expect.stringContaining('恢复出厂口令'))
   })
 })

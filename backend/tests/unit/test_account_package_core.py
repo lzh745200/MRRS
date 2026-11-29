@@ -81,6 +81,22 @@ def test_roundtrip_returns_manifest(keypair):
     assert opened["items"][0]["credential_hash"] == FAKE_HASH
 
 
+def test_long_term_package_has_no_expiry(keypair):
+    """valid_days=0 表示长期有效：包头/清单不写 expires_at，未来任意时间仍可导入。"""
+    manifest = _manifest(valid_days=0)
+    assert manifest["expires_at"] is None
+
+    raw = _seal(keypair, manifest)
+    assert inspect_package(raw)["expires_at"] is None
+    opened = open_package(
+        raw,
+        password=PASSWORD,
+        public_key_hex=keypair[1],
+        now=datetime.now(timezone.utc) + timedelta(days=3650),
+    )
+    assert opened["package_id"] == "pkg-1"
+
+
 def test_inspect_works_without_password(keypair):
     raw = _seal(keypair, _manifest())
     head = inspect_package(raw)

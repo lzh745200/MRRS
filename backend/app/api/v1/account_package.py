@@ -57,7 +57,12 @@ class ExportAccountPackageRequest(BaseModel):
     target_machine_code: str = Field(..., min_length=8, max_length=64)
     package_password: str = Field(..., min_length=12, max_length=128)
     grants: dict[str, str] = Field(default_factory=dict)
-    valid_days: int = Field(7, ge=1, le=30)
+    valid_days: int = Field(
+        7,
+        ge=0,
+        le=30,
+        description="有效期天数（1-30）；0 表示长期有效，不设过期时间",
+    )
 
 
 class RevokeAccountPackageRequest(BaseModel):
@@ -187,7 +192,7 @@ def list_account_packages(
         ).first()
         issuer_org = getattr(org, "code", None) or "__none__"
     rows = AccountPackageService(db).list_exports(issuer_org, limit=limit)
-    return success_response(data={"items": [row.to_dict() for row in rows], "total": len(rows)})
+    return success_response(data={"items": [row.to_dict(camel_case=False) for row in rows], "total": len(rows)})
 
 
 @router.get("/receipts")
@@ -196,7 +201,7 @@ def list_account_package_receipts(
     db: Session = Depends(get_db),
 ):
     rows = AccountPackageService(db).list_receipts()
-    return success_response(data={"items": [row.to_dict() for row in rows], "total": len(rows)})
+    return success_response(data={"items": [row.to_dict(camel_case=False) for row in rows], "total": len(rows)})
 
 
 @router.get("/authorization-catalog")
@@ -370,7 +375,6 @@ async def confirm_account_package(
     request: Request,
     file: UploadFile = File(...),
     password: str = Form(...),
-    factory_admin_password: str = Form(""),
     confirmed_fingerprint: str = Form(""),
     current_user: Optional[User] = Depends(_optional_current_user),
     confirm_password: str = Header("", alias="X-Confirm-Password"),
@@ -388,14 +392,11 @@ async def confirm_account_package(
     except AccountPackageBusinessError as exc:
         _raise_http_error(exc)
     try:
-        # 只有登录前（匿名）导入才接管出厂超管；已登录管理员的导入不改动任何超管密码。
-        anonymous_import = current_user is None
+        # 导入只创建包内账号：不再改动本机超级管理员密码（2026-11-29 规则调整）。
         data = service.confirm(
             raw,
             password=password,
             machine_code=machine_code,
-            factory_admin_password=(factory_admin_password or None) if anonymous_import else None,
-            require_factory_rotation=anonymous_import,
             confirmed_fingerprint=confirmed_fingerprint or None,
         )
     except (AccountPackageBusinessError, AccountPackageError) as exc:
@@ -420,7 +421,6 @@ async def confirm_account_package(
             "usernames": [u["username"] for u in data.get("users", [])],
             "account_count": len(data.get("users") or []),
             "target_machine_code": machine_code,
-            "factory_admin_rotated": bool(data.get("factory_admin_rotated")),
             "signer_fingerprint": data.get("signer_fingerprint", ""),
             "signer_trusted": bool(data.get("signer_trusted")),
             **(data.get("authorization") or {}),

@@ -3,8 +3,22 @@
     <el-card class="import-card" shadow="always">
       <template #header>
         <div class="import-header">
+          <div class="import-header-nav">
+            <el-button
+              link
+              type="primary"
+              :icon="ArrowLeft"
+              data-testid="back-to-login"
+              @click="goLogin"
+            >
+              返回登录
+            </el-button>
+          </div>
           <h2>导入账号开通包</h2>
-          <p>仅全新机器（尚无账号）可在登录前导入；已初始化机器请登录管理员后在系统管理中导入。</p>
+          <p>
+            仅全新机器（除出厂管理员外尚无账号）可在登录前导入；已初始化机器请登录管理员后在「组织与权限
+            → 账号开通包」导入。
+          </p>
         </div>
       </template>
 
@@ -12,7 +26,7 @@
         type="warning"
         :closable="false"
         show-icon
-        title="账号包与包口令必须来自不同渠道。首次登录必须修改初始密码。"
+        title="账号包与包口令必须来自不同渠道。首次登录必须修改初始密码。导入不会修改本机超级管理员口令。"
       />
 
       <template v-if="!result">
@@ -37,34 +51,10 @@
         />
         <el-button type="primary" :loading="previewing" @click="preview">校验并预览</el-button>
 
-        <div class="takeover-block">
-          <p class="takeover-hint">
-            全新机器导入时，必须同时为本机的出厂管理员设置新密码；导入成功后出厂密码立即失效。
-          </p>
-          <el-input
-            v-model="factoryPassword"
-            type="password"
-            show-password
-            autocomplete="new-password"
-            placeholder="本机超级管理员新密码"
-            class="password-input"
-            data-testid="factory-password"
-          />
-          <el-input
-            v-model="factoryPasswordConfirm"
-            type="password"
-            show-password
-            autocomplete="new-password"
-            placeholder="再次输入新密码"
-            class="password-input"
-            data-testid="factory-password-confirm"
-          />
-        </div>
-
         <div v-if="previewData" class="preview" data-testid="account-import-preview">
           <h3>包内容预览</h3>
           <p>组织：{{ previewData.organization_name }}（{{ previewData.organization_code }}）</p>
-          <p>过期时间：{{ formatDateTimeLocale(previewData.expires_at) }}</p>
+          <p>过期时间：{{ formatExpiry(previewData.expires_at) }}</p>
           <div
             v-if="previewData.signer_fingerprint"
             class="signer-trust"
@@ -106,9 +96,14 @@
               {{ account.role || '-' }} / {{ account.data_scope || '-' }}）
             </li>
           </ul>
-          <el-button type="danger" :loading="confirming" @click="confirm">
-            确认导入并创建账号
-          </el-button>
+          <div class="preview-actions">
+            <el-button data-testid="back-to-upload" :disabled="confirming" @click="backToUpload">
+              返回上一步
+            </el-button>
+            <el-button type="danger" :loading="confirming" @click="confirm">
+              确认导入并创建账号
+            </el-button>
+          </div>
         </div>
       </template>
 
@@ -119,7 +114,7 @@
           type="warning"
           :closable="false"
           show-icon
-          title="本机的出厂管理员仍是出厂密码，请现在登录修改。"
+          title="导入只创建包内账号，不会修改本机超级管理员口令；若本机仍是出厂口令，请登录后立即修改。"
         />
         <p v-for="user in result.users" :key="user.user_id">
           {{ user.username }}（首次登录须修改密码）
@@ -133,6 +128,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { ElMessage, type UploadFile } from 'element-plus'
+import { ArrowLeft } from '@element-plus/icons-vue'
 import { post } from '@/api/request'
 import { getErrorMessage } from '@/utils/getErrorMessage'
 import { formatDateTimeLocale } from '@/utils/datetime'
@@ -148,7 +144,7 @@ interface PreviewAccount {
 interface PreviewData {
   organization_code: string
   organization_name: string
-  expires_at: string
+  expires_at: string | null
   accounts?: PreviewAccount[]
   signer_public_key?: string
   signer_fingerprint?: string
@@ -160,7 +156,6 @@ interface PreviewData {
     view_page_count: number
     module_count: number
   }
-  factory_admin_rotation_required?: boolean
 }
 
 interface ImportResult {
@@ -171,13 +166,17 @@ interface ImportResult {
 const { pushSafe } = useRouterSafe()
 const file = ref<File | null>(null)
 const password = ref('')
-const factoryPassword = ref('')
-const factoryPasswordConfirm = ref('')
 const previewing = ref(false)
 const confirming = ref(false)
 const previewData = ref<PreviewData | null>(null)
 const result = ref<ImportResult | null>(null)
 const trustAcknowledged = ref(false)
+// 预览请求序号：返回上一步/换文件后，迟到的响应不得把预览态又写回来
+let previewSeq = 0
+
+function formatExpiry(value?: string | null): string {
+  return value ? formatDateTimeLocale(value) : '长期有效'
+}
 
 function errorText(error: unknown, fallback: string): string {
   const detail = (error as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
@@ -188,24 +187,33 @@ function errorText(error: unknown, fallback: string): string {
   return getErrorMessage(error, fallback)
 }
 
-function onFileChange(uploadFile: UploadFile): void {
-  file.value = uploadFile.raw || null
+function invalidatePreview(): void {
+  previewSeq += 1
   previewData.value = null
   trustAcknowledged.value = false
+  previewing.value = false
+}
+
+function onFileChange(uploadFile: UploadFile): void {
+  file.value = uploadFile.raw || null
+  invalidatePreview()
 }
 
 function onFileRemove(): void {
   file.value = null
-  previewData.value = null
-  trustAcknowledged.value = false
+  invalidatePreview()
+}
+
+/** 从预览返回上传步：保留已选文件与包口令，方便直接再次预览或修改 */
+function backToUpload(): void {
+  if (confirming.value) return
+  invalidatePreview()
 }
 
 function formData(): FormData {
   const form = new FormData()
   form.append('file', file.value as File)
   form.append('password', password.value)
-  // 登录前导入专用：本机出厂管理员的新密码；服务端只在确有未改密的出厂超管时使用
-  form.append('factory_admin_password', factoryPassword.value)
   if (trustAcknowledged.value && previewData.value?.signer_fingerprint) {
     form.append('confirmed_fingerprint', previewData.value.signer_fingerprint)
   }
@@ -217,15 +225,19 @@ async function preview(): Promise<void> {
     ElMessage.warning('请选择账号包并输入包口令')
     return
   }
+  const seq = ++previewSeq
   previewing.value = true
   try {
-    previewData.value = await post<PreviewData>('/account-packages/preview', formData())
+    const data = await post<PreviewData>('/account-packages/preview', formData())
+    if (seq !== previewSeq) return
+    previewData.value = data
     trustAcknowledged.value = false
   } catch (error) {
+    if (seq !== previewSeq) return
     previewData.value = null
     ElMessage.error(errorText(error, '账号包预览失败'))
   } finally {
-    previewing.value = false
+    if (seq === previewSeq) previewing.value = false
   }
 }
 
@@ -236,10 +248,6 @@ async function confirm(): Promise<void> {
   }
   if (previewData.value.trust_required && !trustAcknowledged.value) {
     ElMessage.warning('请先通过独立渠道核对签发机指纹并勾选确认')
-    return
-  }
-  if (factoryPassword.value !== factoryPasswordConfirm.value) {
-    ElMessage.warning('两次输入的超级管理员新密码不一致')
     return
   }
   confirming.value = true
@@ -273,6 +281,10 @@ function goLogin(): void {
 .import-header h2 {
   margin: 0 0 8px;
 }
+.import-header-nav {
+  margin-bottom: 4px;
+  margin-left: -8px;
+}
 .import-header p {
   margin: 0;
   color: var(--el-text-color-secondary);
@@ -285,13 +297,13 @@ function goLogin(): void {
 .password-input {
   margin: 16px 0;
 }
-.takeover-hint {
-  margin: 12px 0 0;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
-}
 .preview {
   margin-top: 20px;
+}
+.preview-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
 }
 .signer-trust {
   margin: 12px 0;

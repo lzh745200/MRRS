@@ -384,6 +384,24 @@ describe('AccountPackage.vue', () => {
     expect(ElMessage.success).toHaveBeenCalled()
   })
 
+  it('长期有效期提交 valid_days=0', async () => {
+    post.mockResolvedValue({
+      package_id: 'p-long',
+      file_name: 'p-long.apkg',
+      expires_at: null,
+      accounts: [{ username: 'alice', one_time_password: 'otp123' }],
+    })
+    const { vm } = await mountAndOpen()
+    fillExport(vm, { valid_days: 0 })
+    vm.selectGrant(vm.authzCatalog.pages[0], 'edit')
+    await vm.exportPackage()
+    await flushPromises()
+    expect(post.mock.calls[0][1].valid_days).toBe(0)
+    expect(vm.exportResult.expires_at).toBeNull()
+    expect(vm.validityOptions.some((o: any) => o.value === 0 && o.label === '长期有效')).toBe(true)
+    expect(vm.formatExpiry(null)).toBe('长期有效')
+  })
+
   it('未勾选授权时阻止导出', async () => {
     const { vm } = await mountAndOpen()
     fillExport(vm)
@@ -700,5 +718,89 @@ describe('AccountPackage extra', () => {
     vm.exportResult = null
     vm.downloadCredentialSheet()
     expect(downloadBlob).toHaveBeenCalledTimes(2)
+  })
+
+  it('导入预览可返回上一步：清空预览与指纹确认，保留文件/口令且不关闭弹窗', async () => {
+    post.mockResolvedValue({
+      package_id: 'p1',
+      organization_code: '520100',
+      organization_name: '市局',
+      expires_at: '2030-01-01',
+      accounts: [],
+    })
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.openImportDialog()
+    vm.importFile = new File(['x'], 'p.apkg')
+    vm.importPassword = 'passw0rd-pass'
+    await vm.previewImport()
+    await flushPromises()
+    expect(vm.importPreview.package_id).toBe('p1')
+    vm.importTrustAcknowledged = true
+
+    vm.backToImportUpload()
+    expect(vm.importPreview).toBeNull()
+    expect(vm.importTrustAcknowledged).toBe(false)
+    expect(vm.importFile).not.toBeNull()
+    expect(vm.importPassword).toBe('passw0rd-pass')
+    expect(vm.importVisible).toBe(true)
+  })
+
+  it('返回上一步后，迟到的导入预览响应被丢弃', async () => {
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.openImportDialog()
+    vm.importFile = new File(['x'], 'p.apkg')
+    vm.importPassword = 'passw0rd-pass'
+    let resolvePreview: (v: unknown) => void = () => {}
+    post.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolvePreview = resolve
+      })
+    )
+    const pending = vm.previewImport()
+    expect(vm.previewing).toBe(true)
+    vm.backToImportUpload()
+    expect(vm.importPreview).toBeNull()
+    expect(vm.previewing).toBe(false)
+    resolvePreview({ package_id: 'late', organization_code: '520100' })
+    await pending
+    await flushPromises()
+    expect(vm.importPreview).toBeNull()
+  })
+
+  it('返回上一步后，迟到的预览失败也不再提示', async () => {
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.openImportDialog()
+    vm.importFile = new File(['x'], 'p.apkg')
+    vm.importPassword = 'passw0rd-pass'
+    let rejectPreview: (e: unknown) => void = () => {}
+    post.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        rejectPreview = reject
+      })
+    )
+    const pending = vm.previewImport()
+    vm.backToImportUpload()
+    rejectPreview({ response: { data: { detail: { message: 'late-error' } } } })
+    await pending
+    await flushPromises()
+    expect(vm.importPreview).toBeNull()
+    expect(ElMessage.error).not.toHaveBeenCalledWith('late-error')
+  })
+
+  it('确认导入进行中禁止返回上一步', async () => {
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.openImportDialog()
+    vm.importPreview = { package_id: 'p1' } as any
+    vm.confirming = true
+    vm.backToImportUpload()
+    expect(vm.importPreview).not.toBeNull()
   })
 })

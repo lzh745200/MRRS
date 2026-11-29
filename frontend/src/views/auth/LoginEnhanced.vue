@@ -206,7 +206,7 @@
               <div class="step-body">
                 <p class="step-title">账号由管理员开通</p>
                 <p class="step-note">
-                  本系统不提供自助注册，账号只能由管理员在「系统管理 → 用户与角色」中创建。
+                  本系统不提供自助注册，账号由超级管理员在「组织与权限 → 用户与系统角色」创建。
                 </p>
                 <p class="step-note">把第 1 步的机器码报给管理员，用于设备绑定与换机重置。</p>
                 <p class="step-note">
@@ -216,8 +216,8 @@
                   导入账号开通包（.apkg）
                 </button>
                 <p class="step-note">
-                  仅全新机器、尚无账号时可登录前导入；已初始化机器请登录管理员后在「系统管理 →
-                  账号开通包」导入。
+                  仅全新机器（除出厂管理员外尚无账号）可登录前导入；已初始化机器请登录管理员后在
+                  「系统管理 → 组织与权限 → 账号开通包」导入。导入不会修改本机超级管理员口令。
                 </p>
               </div>
             </li>
@@ -628,7 +628,7 @@ async function handlePermissionImport() {
     const detail = err?.response?.data?.detail || err?.message || ''
     if (/系统已存在账号|已存在账号/.test(String(detail))) {
       ElMessage.error(
-        '本机已有账号，权限包需由管理员登录后导入；请让管理员在「系统管理 → 用户与角色」中先为您创建账号。'
+        '本机已有账号，权限包需由管理员登录后导入；请让管理员在「系统管理 → 组织与权限 → 用户与系统角色」中先为您创建账号。'
       )
     } else {
       ElMessage.error(detail || '导入权限包失败,请检查文件')

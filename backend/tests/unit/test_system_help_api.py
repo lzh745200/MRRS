@@ -116,6 +116,43 @@ class TestHelpContentConsistency:
             ])
             assert "注册" not in text, f"帮助文章仍含注册说明: {article['id']} {article['title']}"
 
+    def test_help_never_exposes_factory_admin_password(self):
+        """帮助中心是登录后所有角色都能打开的页面，不得出现超级管理员初始口令。"""
+        from app.api.v1.system.help import _HELP_ARTICLES
+        from app.core.constants import FACTORY_ADMIN_PASSWORD
+
+        for article in _HELP_ARTICLES:
+            text = article.get("content", "") + article.get("title", "")
+            assert FACTORY_ADMIN_PASSWORD not in text, article["id"]
+
+    def test_no_stale_four_digit_verification_code(self):
+        """恢复码自 v1.18.48 起为 8 位随机数，帮助中心不得再出现 4 位校验码口径。"""
+        from app.api.v1.system.help import _HELP_ARTICLES
+
+        for article in _HELP_ARTICLES:
+            text = article.get("content", "")
+            assert "4 位校验码" not in text and "4位校验码" not in text, article["id"]
+            assert "校验码" not in text, f"旧称「校验码」已统一为「恢复码」: {article['id']}"
+
+    def test_console_paths_use_current_group_names(self):
+        """菜单路径必须落在 v1.18.68 收敛后的 6 个聚合页上。
+
+        历史文案大量引用「系统管理 → 用户与角色」等已不存在的层级，
+        本用例把 6 个聚合页名作为白名单，防止再次漂移。
+        """
+        import re
+
+        from app.api.v1.system.help import _HELP_ARTICLES
+
+        groups = {"组织与权限", "安全与审计", "运维与监控", "备份与存储", "系统设置", "关于与反馈"}
+        pattern = re.compile(r"系统管理\s*→\s*([^」\n，；。]+)")
+        for article in _HELP_ARTICLES:
+            for match in pattern.finditer(article.get("content", "")):
+                first = match.group(1).split("→")[0].strip()
+                assert first in groups, (
+                    f"帮助文章 {article['id']} 使用了过时菜单层级: {match.group(0)}"
+                )
+
 
 class TestSystemInfo:
     def test_returns_info(self, auth_client):

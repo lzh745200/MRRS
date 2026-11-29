@@ -1,8 +1,15 @@
-"""账号包导入时的出厂超管接管（登录前导入路径）。
+"""账号包导入与本机超级管理员密码的关系（2026-11-29 规则调整）。
 
-背景（已实测）：导入账号包后，目标机的出厂超管仍可用出厂密码登录并完成"强制改密"，
-等于留着一个谁都知道的超管入口。接管只在"登录前导入 + 仍处出厂状态的超管"时发生，
-并且与建号、授权处于同一个事务；任何一步失败，超管密码也不变。
+历史规则（v1.18.66-v1.18.68）：登录前导入必须同时为本机出厂超管设置新密码，
+导入成功后出厂密码立即失效。该规则带来两个现场问题：
+
+1. 执行导入的往往是普通管理员或现场操作员，却被迫设置并因此知晓本机超管口令；
+2. 升级后的老机器重新导入账号包时超管口令被无预期改掉，与"账号密码在新旧机器
+   通用"的交付方式冲突。
+
+现行规则：导入只创建包内账号，**任何情况下都不读写本机超级管理员密码**。
+超管口令仍由出厂种子/部署方掌握，首登强制改密（``must_change_password``）不变，
+因此不会出现"导入把超管锁死"或"导入把超管口令交给现场操作员"两种情况。
 """
 
 from __future__ import annotations
@@ -29,7 +36,6 @@ from app.services.account_package_service import (
 from app.services.effective_grant_service import clear_cache
 
 PASSWORD = "Package#Pass2026"
-NEW_PASSWORD = "Local#Pass2026"
 MACHINE_CODE = "MC-TAKEOVER-0001"
 ORG_CODE = "522701"
 
@@ -101,94 +107,97 @@ def _factory_admin(db) -> User:
     return db.query(User).filter(User.username == FACTORY_ADMIN_USERNAME).first()
 
 
-def test_pristine_import_rotates_factory_admin(tmp_path):
+def test_pristine_import_keeps_factory_admin_untouched(tmp_path):
+    """登录前导入不再强制改超管密码：出厂口令、首登改密标记、会话版本全部原样。"""
     db = _fresh_db(tmp_path / "target.db", with_factory_admin=True)
     raw = _sealed_package()
     service = AccountPackageService(db)
+
     preview = service.preview(raw, password=PASSWORD, machine_code=MACHINE_CODE)
-    assert preview["factory_admin_rotation_required"] is True
+    assert "factory_admin_rotation_required" not in preview
 
-    result = service.confirm(
-        raw,
-        password=PASSWORD,
-        machine_code=MACHINE_CODE,
-        factory_admin_password=NEW_PASSWORD,
-        require_factory_rotation=True,
-    )
+    result = service.confirm(raw, password=PASSWORD, machine_code=MACHINE_CODE)
 
     admin = _factory_admin(db)
-    assert result["factory_admin_rotated"] is True
-    assert verify_password(NEW_PASSWORD, admin.hashed_password) is True
-    # 出厂密码立即失效；旧会话随之作废；目标机仍保留超管
-    assert verify_password(FACTORY_ADMIN_PASSWORD, admin.hashed_password) is False
-    assert admin.must_change_password is False
-    assert admin.token_version == 4
+    assert "factory_admin_rotated" not in result
+    assert verify_password(FACTORY_ADMIN_PASSWORD, admin.hashed_password) is True
+    assert admin.must_change_password is True, "首登仍须强制改密"
+    assert admin.token_version == 3, "不得踢掉超管已有会话"
     assert admin.is_superuser is True
-    assert db.query(User).filter(User.username == "unit_admin").count() == 1
+    # 包内账号正常创建
+    created = db.query(User).filter(User.username == "unit_admin").one()
+    assert created.organization_id == result["organization_id"]
+    assert created.must_change_password is True
+    assert verify_password("Initial#Pass2026", created.hashed_password) is True
     db.close()
 
 
-def test_factory_password_required_on_pristine_import(tmp_path):
-    db = _fresh_db(tmp_path / "required.db", with_factory_admin=True)
-    raw = _sealed_package()
-    with pytest.raises(AccountPackageBusinessError) as exc:
-        AccountPackageService(db).confirm(
-            raw, password=PASSWORD, machine_code=MACHINE_CODE, require_factory_rotation=True
-        )
-    assert exc.value.code == "AP_FACTORY_PASSWORD_REQUIRED"
-    # 在建单位之前就拒绝：没有半成品，出厂超管原样不动
-    assert db.query(Organization).count() == 0
-    admin = _factory_admin(db)
-    assert admin.must_change_password is True
-    assert admin.token_version == 3
-    db.close()
-
-
-@pytest.mark.parametrize("bad_password", [FACTORY_ADMIN_PASSWORD, "short"])
-def test_factory_password_rejects_factory_and_weak(tmp_path, bad_password):
-    db = _fresh_db(tmp_path / "weak.db", with_factory_admin=True)
-    raw = _sealed_package()
-    with pytest.raises(AccountPackageBusinessError) as exc:
-        AccountPackageService(db).confirm(
-            raw,
-            password=PASSWORD,
-            machine_code=MACHINE_CODE,
-            factory_admin_password=bad_password,
-            require_factory_rotation=True,
-        )
-    assert exc.value.code == "AP_FACTORY_PASSWORD_WEAK"
-    assert db.query(Organization).count() == 0
-    db.close()
-
-
-def test_logged_in_import_never_touches_factory_admin(tmp_path):
-    db = _fresh_db(tmp_path / "logged_in.db", with_factory_admin=True)
+def test_import_does_not_create_or_promote_super_admin(tmp_path):
+    """没有任何超管时，导入也不会凭空造出超管（包内角色不含 super_admin）。"""
+    db = _fresh_db(tmp_path / "empty.db", with_factory_admin=False)
     raw = _sealed_package()
     result = AccountPackageService(db).confirm(raw, password=PASSWORD, machine_code=MACHINE_CODE)
 
-    admin = _factory_admin(db)
-    assert result["factory_admin_rotated"] is False
-    assert verify_password(FACTORY_ADMIN_PASSWORD, admin.hashed_password) is True
-    assert admin.must_change_password is True
-    assert admin.token_version == 3
+    assert db.query(User).filter(User.is_superuser.is_(True)).count() == 0
+    assert result["users"][0]["username"] == "unit_admin"
     db.close()
 
 
-def test_password_is_ignored_without_unrotated_factory_admin(tmp_path):
-    db = _fresh_db(tmp_path / "empty.db", with_factory_admin=False)
+def test_import_keeps_activated_super_admin_password(tmp_path):
+    """已激活的超管（自定义密码 + 无需改密）同样不受导入影响。"""
+    db = _fresh_db(tmp_path / "activated.db", with_factory_admin=True)
+    admin = _factory_admin(db)
+    admin.hashed_password = get_password_hash("Custom#Pass2026")
+    admin.must_change_password = False
+    admin.token_version = 9
+    db.commit()
+
+    AccountPackageService(db).confirm(_sealed_package(), password=PASSWORD, machine_code=MACHINE_CODE)
+
+    db.refresh(admin)
+    assert verify_password("Custom#Pass2026", admin.hashed_password) is True
+    assert verify_password(FACTORY_ADMIN_PASSWORD, admin.hashed_password) is False
+    assert admin.must_change_password is False
+    assert admin.token_version == 9
+    db.close()
+
+
+def test_preview_and_confirm_never_return_password_material(tmp_path):
+    """响应里不得出现任何口令字段（含历史 factory_admin_* 字段）。"""
+    db = _fresh_db(tmp_path / "fields.db", with_factory_admin=True)
     raw = _sealed_package()
     service = AccountPackageService(db)
     preview = service.preview(raw, password=PASSWORD, machine_code=MACHINE_CODE)
-    assert preview["factory_admin_rotation_required"] is False
+    result = service.confirm(raw, password=PASSWORD, machine_code=MACHINE_CODE)
 
-    result = service.confirm(
-        raw,
-        password=PASSWORD,
-        machine_code=MACHINE_CODE,
-        factory_admin_password=NEW_PASSWORD,
-        require_factory_rotation=True,
-    )
-    assert result["factory_admin_rotated"] is False
-    # 不会凭空造出一个超管
-    assert db.query(User).filter(User.is_superuser.is_(True)).count() == 0
+    for payload in (preview, result):
+        text = repr(payload)
+        assert FACTORY_ADMIN_PASSWORD not in text
+        for forbidden in (
+            "factory_admin_password",
+            "factory_admin_rotated",
+            "one_time_password",
+            "initial_password",
+            "new_password",
+        ):
+            assert forbidden not in text
+    db.close()
+
+
+def test_failed_import_leaves_no_half_built_org(tmp_path):
+    """目标组织已存在时整笔回滚：不会留下空组织，也不会动超管。"""
+    db = _fresh_db(tmp_path / "conflict.db", with_factory_admin=True)
+    db.add(Organization(code=ORG_CODE, name="已存在", level="1", is_active=True))
+    db.commit()
+    admin = _factory_admin(db)
+
+    with pytest.raises(AccountPackageBusinessError) as exc:
+        AccountPackageService(db).confirm(
+            _sealed_package(), password=PASSWORD, machine_code=MACHINE_CODE
+        )
+    assert exc.value.code == "AP_ORG_CONFLICT"
+    db.rollback()
+    assert db.query(Organization).filter(Organization.code == ORG_CODE).count() == 1
+    assert verify_password(FACTORY_ADMIN_PASSWORD, admin.hashed_password) is True
+    assert admin.token_version == 3
     db.close()

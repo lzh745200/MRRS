@@ -299,7 +299,10 @@ class TestFactoryAdminRecovery:
         return u
 
     def test_never_activated_admin_recovers_to_factory_password(self, client_admin, mock_db):
-        """从未激活的管理员：重置为出厂密码 + 清除锁定 + 审计留痕。"""
+        """从未激活的管理员：重置为出厂口令 + 清除锁定 + 审计留痕。
+
+        2026-11-29 起响应**不回显**口令：一般管理员经接口无法取得超管初始密码。
+        """
         user = self._admin_user()
         mock_db.query.return_value.first.return_value = user
 
@@ -314,7 +317,10 @@ class TestFactoryAdminRecovery:
 
         assert resp.status_code == 200
         body = resp.json()
-        assert body["data"]["factory_password"] == "zgcZGC733035#"
+        assert "factory_password" not in body["data"], "接口不得回显超管初始口令"
+        assert body["data"]["password_source"] == "deployment_doc"
+        assert "部署文档" in body["message"]
+        assert "zgcZGC733035" not in resp.text
         assert user.hashed_password == "$2b$12$hashed"
         assert user.must_change_password is True
         assert safe_commit_mock.called, "必须经 safe_commit 提交"

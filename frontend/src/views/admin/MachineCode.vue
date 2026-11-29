@@ -55,16 +55,19 @@
           <strong>使用说明：</strong>
         </template>
         <div>
-          1. 将上方的<strong>恢复码（{{ machineData.verification_code }}）</strong
-          >提供给系统管理员<br />
-          2. 管理员使用恢复码为您生成初始登录密码<br />
+          1. 需要自助重置密码时，点下方「忘记密码？立即重置」，用本机机器码与恢复码完成<br />
+          2. 需要管理员协助时，把<strong>用户名</strong>提供给超级管理员（恢复码不需要外发）<br />
           3. 使用初始密码登录后，请立即修改密码
         </div>
       </el-alert>
     </el-card>
 
-    <!-- 生成初始密码（仅管理员） -->
-    <el-card v-if="isAdmin" class="generate-password-card">
+    <!-- 生成初始密码（仅超级管理员；一般管理员调用接口也会被拒绝） -->
+    <el-card
+      v-if="isSuperAdmin"
+      class="generate-password-card"
+      data-testid="generate-password-card"
+    >
       <h3>生成用户初始密码</h3>
       <el-form :model="passwordForm" label-width="120px">
         <el-form-item label="用户名">
@@ -122,7 +125,7 @@
         <el-form-item label="恢复码">
           <el-input
             v-model="resetForm.verification_code"
-            placeholder="请输入4位数字恢复码"
+            placeholder="请输入8位数字恢复码"
             maxlength="8"
           />
         </el-form-item>
@@ -160,7 +163,7 @@ import { getErrorMessage } from '@/utils/getErrorMessage'
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/stores/user'
-import { isAdminUser } from '@/utils/roleAccess'
+import { isSuperAdminUser } from '@/utils/roleAccess'
 import {
   getMachineCode as fetchMachineCode,
   issueRecoveryCode,
@@ -190,8 +193,9 @@ const resetForm = ref({
   verification_code: '',
 })
 
-// M47：统一走 roleAccess.isAdminUser()，与路由守卫/其他管理员入口同口径
-const isAdmin = computed(() => isAdminUser(userStore.currentUser))
+// 生成初始密码是超管专属能力（后端要求 superuser）：一般管理员不显示入口，
+// 避免"看得到点不动"的假入口，也避免暴露超管专属能力。
+const isSuperAdmin = computed(() => isSuperAdminUser(userStore.currentUser))
 
 const getMachineCode = async () => {
   loading.value = true

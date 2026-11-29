@@ -53,7 +53,9 @@
                   复制
                 </el-button>
               </div>
-              <p class="hint">这是一个4位数字，用于生成密码或重置密码</p>
+              <p class="hint">
+                这是一个 8 位数字，仅用于本机自助重置密码或管理员账号出厂恢复，10 分钟内有效
+              </p>
             </div>
 
             <!-- 机器码 -->
@@ -107,21 +109,29 @@
                 <strong>使用说明</strong>
               </template>
               <div class="usage-guide">
-                <p><strong>方式一：生成初始密码</strong></p>
+                <p><strong>方式一：本机自助重置密码（推荐）</strong></p>
                 <ol>
-                  <li>将上方的<strong>恢复码</strong>提供给系统管理员</li>
-                  <li>管理员使用恢复码为您生成初始登录密码</li>
+                  <li>点击下方「忘记密码？立即重置」</li>
+                  <li>输入用户名，点「使用当前机器码」自动填入机器码和恢复码</li>
+                  <li>重置后新密码只显示一次，请立即保存</li>
+                  <li>使用新密码登录后，请立即修改密码</li>
+                </ol>
+
+                <p style="margin-top: 15px">
+                  <strong>方式二：请超级管理员生成初始密码</strong>
+                </p>
+                <ol>
+                  <li>把您的<strong>用户名</strong>告知超级管理员（此方式不需要恢复码）</li>
+                  <li>超级管理员在「安全与审计 → 机器码管理 → 生成用户初始密码」中生成</li>
                   <li>使用初始密码登录后，请立即修改密码</li>
                 </ol>
 
                 <p style="margin-top: 15px">
-                  <strong>方式二：重置密码</strong>
+                  <strong>设备绑定</strong>
                 </p>
                 <ol>
-                  <li>点击下方"忘记密码"按钮</li>
-                  <li>输入您的用户名</li>
-                  <li>使用当前机器码和恢复码重置密码</li>
-                  <li>使用新密码登录后，请立即修改密码</li>
+                  <li>把<strong>机器码</strong>告知管理员登记，即可完成账号与设备绑定</li>
+                  <li>恢复码仅限本机使用，不需要发给管理员</li>
                 </ol>
               </div>
             </el-alert>
