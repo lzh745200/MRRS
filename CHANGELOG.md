@@ -1,3 +1,64 @@
+## [1.19.0] - 2026-11-29 — 系统管理信息架构收敛（合并 v1.18.66–v1.18.68）
+
+> 上一次正式发布为 **v1.18.65**。本版一次性发布 v1.18.66（账号开通包开箱即用）、
+> v1.18.67（角色收敛与自助注册下线）、v1.18.68（系统管理收敛为 6 聚合页 / 26 Tab）
+> 的全部改动，并修复发布门禁与前端覆盖率缺口。
+
+### Changed
+
+- **系统管理入口收敛，能力不删**：系统管理由 31 个 Tab 收敛为 **26 个**，重复入口改为
+  「一个入口 + 页内子 Tab」：「角色管理」并入「权限包 → 权限包角色」（`packs` / `roles`）；
+  只读「菜单管理」页下线（菜单唯一源仍为后端 `menus.py`）；「单位授权配置」+「导入授权包」
+  合并为「单位授权」（`matrix` / `import`）；「系统总览」+「健康检查」合并为「系统健康」
+  （`overview` / `check`）；「密钥管理」+「加密设置」合并为「加密与密钥」（`keys` / `database`）。
+- **修正错位分组**：账号开通包从「运维与监控 → 其他」迁到「组织与权限 → 账号开通」；
+  数据分级（实为热/温/冷归档）从「安全与审计」迁到「备份与存储 → 数据归档」并改名。
+- **系统角色收敛为四类**：`super_admin` / `admin` / `user` / `viewer`，中文标签、描述与
+  数据范围统一由 `backend/app/core/constants.py` 派生；`GET /users/form-options` 与前端同源。
+- **下线自助注册**：删除 `POST /auth/register` 及其 helper、`SELF_REGISTER_MODE`、
+  `public-config.self_register_enabled` 与相关白名单；登录页引导改为“机器码 → 权限包 →
+  管理员开通账号”，通行码只用于机器码绑定/激活。
+
+### Added
+
+- **账号开通包开箱即用**：`ACCOUNT_PACKAGE_ENABLED` 默认 `true`；首次打开页面或签到时自动生成
+  Ed25519 签发密钥并持久化到本机 `runtime_secrets.json`，不再要求手工配置环境变量与私钥。
+- **包内嵌签发公钥与指纹确认**：签名头新增 `signer_public_key`（参与签名）；导入预览返回签发机
+  指纹与 `trust_required`，目标机核对指纹并确认后才写入本机信任列表，同签发机后续复用。
+- 新增密钥/信任管理接口（查询本机签发密钥、增删信任签发机）与系统页面「本机签发密钥 /
+  信任签发机」面板。
+
+### Fixed
+
+- **权限闭环**：单位授权矩阵在单位内再按角色收窄（普通用户不再看到管理员专属入口）；
+  数据范围统一（仅超管可跨组织，部门管理员的“全部数据”收敛为本组织及子树）；
+  界面建号强制首次登录改密；登录前导入账号包在同一事务内接管出厂超管密码。
+- **聚合页子页重复页头**：`HealthCheck`、`Role` 声明了 `embedded` 却未使用，导致在
+  「系统健康 → 体检详情」「权限包 → 权限包角色」中重复标题与双份内边距。
+- **发布门禁不同步**：应用内更新日志 `version_history_data.py` 与 `backend/version.json`
+  未随 CHANGELOG 更新，使 `static-analysis` 与后端测试分片同时失败；现由
+  `scripts/sync_update_log.py` 单源生成。
+- **账号包可见菜单回归用例断言过宽**：矩阵 `levels` 同时保存页面 key 与后端模块 key，
+  个别模块名与历史菜单 key（如 `roles`）同名，被误判为“越权可见”；断言改为只放行
+  已授权控制台的页签与 legacy key，并保留“未勾选页面一个都不可见”的强约束。
+
+### Compatibility
+
+- 本版**不改数据库结构、不新增迁移**；只调整菜单定义、路由、前端容器与文案。
+- 菜单 v2 新增 `aliases`：`roles` / `menus` → `system-permission-packs`，
+  `system-grant-import` → `system-org-grant`，`health-check` → `system-overview`，
+  `encryption` → `secrets`；旧权限包用户不会因合并丢入口。
+- 7 条旧深链（`/system/roles`、`/system/menus`、`/system/grant-import`、`/system/health-check`、
+  `/system/encryption`、`/system/data-tier`、`/system/account-packages`）全部 302 重定向到新位置。
+
+### Verification
+
+- 后端 **16,207 用例**、前端 **353 文件 / 7,637 用例**、Electron **23 用例** 全绿；
+  API 端点 **864**、路由模块 **53**。
+- CI：**15 项成功 / 2 项按设计跳过**（`backend-test-single`、`verify`）；`npm run build` 成功。
+- 文档数字门禁、菜单对齐门禁（104 key / 80 带 path 入口 / 67 `meta.menuKey`）、
+  控制台页签映射（6 console / 26 tab）全部通过。
+
 ## [1.18.68] - 2026-11-29 — 系统管理信息架构收敛：6 聚合页 / 26 个 Tab
 
 ### Changed

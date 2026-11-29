@@ -1,8 +1,8 @@
 {
-  "version": "1.18.68",
+  "version": "1.19.0",
   "build": "20261129",
   "release_date": "2026-11-29",
-  "description": "系统管理信息架构收敛：6 聚合页 / 26 个 Tab",
+  "description": "系统管理信息架构收敛（合并 v1.18.66–v1.18.68）",
   "features": [
     "安装 TEMP 兜底：Helper 同目录查找 + Install-MRRS.cmd；",
     "刷新令牌统一为 30 天长期会话；",
