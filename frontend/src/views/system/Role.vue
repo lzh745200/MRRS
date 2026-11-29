@@ -1,5 +1,5 @@
 <template>
-  <div class="role-management">
+  <div class="role-management" :class="{ 'is-embedded': embedded }">
     <!-- 系统固定角色提示 -->
     <el-alert
       title="系统角色说明"
@@ -637,6 +637,11 @@ onMounted(() => {
 <style lang="scss" scoped>
 .role-management {
   padding: 20px;
+}
+
+/* 作为「权限包角色」子 Tab 复用时不再叠加外层留白（ConsoleTabs 统一传 embedded=true） */
+.role-management.is-embedded {
+  padding: 0;
 }
 
 .search-card,

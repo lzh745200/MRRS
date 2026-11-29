@@ -1,8 +1,8 @@
 {
   "version": "1.18.68",
-  "build": "20261128",
-  "release_date": "2026-11-28",
-  "description": "角色收敛为四类、下线自助注册、RBAC 边界澄清",
+  "build": "20261129",
+  "release_date": "2026-11-29",
+  "description": "系统管理信息架构收敛：6 聚合页 / 26 个 Tab",
   "features": [
     "安装 TEMP 兜底：Helper 同目录查找 + Install-MRRS.cmd；",
     "刷新令牌统一为 30 天长期会话；",

@@ -1,5 +1,5 @@
 <template>
-  <div class="health-check-page">
+  <div class="health-check-page" :class="{ 'is-embedded': embedded }">
     <!-- 头部：体检单 -->
     <el-card class="header-card" shadow="never">
       <div class="header-inner">
@@ -10,7 +10,7 @@
             </span>
             <h2 class="page-title">系统体检</h2>
           </div>
-          <p class="page-desc">
+          <p v-if="!embedded" class="page-desc">
             一键检测数据库连接、磁盘空间、内存使用、备份状态、运行环境与安全配置，共 6
             项核心指标，快速掌握系统健康状态。
           </p>
@@ -33,7 +33,7 @@
         </div>
       </div>
       <!-- 心电图装饰线 -->
-      <div class="ecg-monitor" aria-hidden="true">
+      <div v-if="!embedded" class="ecg-monitor" aria-hidden="true">
         <svg viewBox="0 0 260 60" preserveAspectRatio="none">
           <polyline
             class="ecg-line ecg-line--ghost"
@@ -514,6 +514,14 @@ function exportReport(): void {
   flex-direction: column;
   gap: 20px;
   padding: 20px;
+}
+
+/* 作为控制台子 Tab 复用时不重复外层留白（ConsoleTabs 统一传 embedded=true） */
+.health-check-page.is-embedded {
+  padding: 0;
+}
+.health-check-page.is-embedded .header-card :deep(.el-card__body) {
+  padding: 18px 20px;
 }
 
 /* ── 头部体检单 ── */

@@ -108,8 +108,9 @@ const rowB = {
   is_active: false,
 }
 
-function mountComp() {
+function mountComp(props: Record<string, unknown> = {}) {
   return mount(Role, {
+    props,
     global: {
       renderStubDefaultSlot: true,
       stubs: {
@@ -342,6 +343,20 @@ describe('挂载与数据加载', () => {
     const vm = wrapper.vm as any
     expect(vm.menuTreeData).toEqual([])
     expect(ElMessage.error).not.toHaveBeenCalled()
+  })
+})
+
+describe('嵌入模式', () => {
+  it('embedded=true（权限包角色子 Tab）不再叠加外层留白', async () => {
+    const w = mountComp({ embedded: true })
+    await flushPromises()
+    expect(w.classes()).toContain('is-embedded')
+  })
+
+  it('默认全页形态不带嵌入类', async () => {
+    const w = mountComp()
+    await flushPromises()
+    expect(w.classes()).not.toContain('is-embedded')
   })
 })
 

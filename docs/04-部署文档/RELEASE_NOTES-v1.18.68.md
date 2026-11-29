@@ -34,8 +34,10 @@
 
 ## 验证
 
-- 全量：后端 **16,207 用例**、前端 **352 文件 / 7,616 用例**、Electron **23 用例** 全绿；
+- 全量：后端 **16,207 用例**、前端 **353 文件 / 7,637 用例**、Electron **23 用例** 全绿；
   API 端点 864、路由模块 53。
+- CI 修复：应用内更新日志数据重新生成（156 个版本段）；账号包可见菜单用例显式承认 legacy key；
+  补齐嵌入模式与单位授权空态按钮的前端覆盖。
 - 后端 `test_menus_v2.py` + `test_effective_grant_service_r33.py` **79 passed**。
 - 前端 SystemConsole（16）、ConsoleCenters（7）、OrgGrant（26）、GrantImport（13）、
   PermissionPacks（24）、RoleCov、SecretsManagement（30）、EncryptionSettings（24）、

@@ -9,6 +9,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
 const {
+  mockPushSafe,
   mockGet,
   mockSet,
   mockExport,
@@ -17,6 +18,7 @@ const {
   ElMessage,
   flatEntries,
 } = vi.hoisted(() => ({
+  mockPushSafe: vi.fn(),
   mockGet: vi.fn(),
   mockSet: vi.fn(),
   mockExport: vi.fn(),
@@ -30,6 +32,9 @@ const {
 }))
 
 vi.mock('element-plus', () => ({ ElMessage }))
+vi.mock('@/composables/useRouterSafe', () => ({
+  useRouterSafe: () => ({ pushSafe: mockPushSafe, replaceSafe: vi.fn() }),
+}))
 vi.mock('@/api/orgGrants', () => ({
   getOrgGrants: mockGet,
   setOrgGrants: mockSet,
@@ -52,7 +57,10 @@ const STUBS = {
       '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
   },
   'el-button': { template: '<button @click="$emit(\'click\')"><slot /></button>' },
-  'el-alert': { props: ['title'], template: '<div class="alert">{{ title }}</div>' },
+  'el-alert': {
+    props: ['title'],
+    template: '<div class="alert">{{ title }}<slot /></div>',
+  },
   'el-descriptions': { template: '<div class="descriptions"><slot /></div>' },
   'el-descriptions-item': {
     props: ['label'],
@@ -165,6 +173,12 @@ describe('views/system/OrgGrant', () => {
     expect(wrapper.vm.treeLoadFailed).toBe(false)
     expect(wrapper.vm.treeEmpty).toBe(true)
     expect(wrapper.text()).toContain('尚未创建组织')
+
+    // 空态不是死路：按钮直达组织机构页（覆盖 goCreateOrg）
+    const createBtn = wrapper.find('[data-testid="org-grant-create-org"]')
+    expect(createBtn.exists()).toBe(true)
+    await createBtn.trigger('click')
+    expect(mockPushSafe).toHaveBeenCalledWith('/organization')
   })
 
   it('选中树节点：写入 ID、清空旧矩阵并立即加载', async () => {

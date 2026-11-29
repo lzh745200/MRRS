@@ -46,8 +46,9 @@ const ElFormStub = defineComponent({
   },
 })
 
-async function mountComp() {
+async function mountComp(props: Record<string, unknown> = {}) {
   const w = mount(EncryptionSettings, {
+    props,
     global: {
       renderStubDefaultSlot: true,
       stubs: {
@@ -120,6 +121,18 @@ describe('EncryptionSettings.vue', () => {
     expect(w.text()).toContain('已生成')
     expect(w.text()).toContain('修改加密密码')
     expect(w.text()).toContain('禁用数据库加密')
+  })
+
+  it('embedded=true 由子 Tab 复用时不再渲染页头', async () => {
+    const w = await mountComp({ embedded: true })
+    expect(w.findComponent({ name: 'PageHeader' }).exists()).toBe(false)
+    // 主体内容不受影响
+    expect(w.text()).toContain('加密状态')
+  })
+
+  it('embedded=false 时渲染页头（默认全页形态）', async () => {
+    const w = await mountComp()
+    expect(w.findComponent({ name: 'PageHeader' }).exists()).toBe(true)
   })
 
   it('状态字段缺失时按未启用处理（不渲染真值）', async () => {

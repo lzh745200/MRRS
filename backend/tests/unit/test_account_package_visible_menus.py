@@ -124,6 +124,17 @@ def test_checked_pages_decide_imported_account_menus(tmp_path):
 
     granted_pages = set(selection)
     ungranted_pages = set(pages) - granted_pages
+    # 已授权控制台的页签属于该控制台整页授权的一部分；未授权控制台的页签不放行。
+    granted_tab_keys = {
+        tab["key"]
+        for entry in MENU_DEFINITIONS
+        if entry.get("kind") == "console" and entry["key"] in granted_pages
+        for tab in entry.get("tabs") or []
+    }
+    # 历史兼容 key（section=None + legacy=True，无导航出口）：仅用于旧权限包校验，
+    # 不会渲染成菜单。矩阵的 levels 同时保存“页面 key”和“后端模块 key”，
+    # 个别模块名（如 roles）与历史 key 同名，会被并入可见集合，这里显式排除。
+    legacy_keys = {entry["key"] for entry in MENU_DEFINITIONS if entry.get("legacy")}
     for username in ("unit_admin", "staff"):
         user = target.query(User).filter(User.username == username).first()
         keys = _get_user_accessible_menu_keys(user, target)
@@ -133,11 +144,8 @@ def test_checked_pages_decide_imported_account_menus(tmp_path):
         expected_pages = {k for k in granted_pages if k in role_keys or k == "dashboard"}
         assert expected_pages <= keys
         assert not keys & ungranted_pages
-        assert not (keys - granted_pages - {"dashboard"} - {
-            t["key"]
-            for e in MENU_DEFINITIONS
-            for t in (e.get("tabs") or []) + (e.get("children") or [])
-        })
+        unexpected = keys - granted_pages - {"dashboard"} - granted_tab_keys - legacy_keys
+        assert not unexpected, f"出现未勾选且非页签/非历史 key 的可见项: {sorted(unexpected)}"
         # 组装后的导航结构里确实带着该角色可见的勾选页面（工作台恒定可见）
         assert (expected_pages - {"dashboard"}) <= set(
             _visible_keys(_build_sections(keys))

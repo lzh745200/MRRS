@@ -519,3 +519,6 @@ backend/.pytest-segmented.lock
 /_*.py
 /_*.txt
 /_blog.txt
+
+# 本地分段测试日志（scripts/run_backend_tests_segmented.py 调试输出）
+logs_local_*.txt
