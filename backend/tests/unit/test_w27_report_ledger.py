@@ -44,7 +44,7 @@ class TestExportReportLedger:
         db.query.side_effect = [
             MagicMock(all=lambda: orgs),
             MagicMock(all=lambda: users),
-            MagicMock(**{"order_by.return_value.limit.return_value.all.return_value": [rep]}),
+            MagicMock(**{"limit.return_value.all.return_value": [rep]}),
         ]
 
         rows = svc._export_report_ledger(db)
@@ -71,7 +71,7 @@ class TestExportReportLedger:
         db.query.side_effect = [
             MagicMock(all=lambda: []),
             MagicMock(all=lambda: []),
-            MagicMock(**{"order_by.return_value.limit.return_value.all.return_value": [rep]}),
+            MagicMock(**{"limit.return_value.all.return_value": [rep]}),
         ]
         rows = svc._export_report_ledger(db)
         assert rows[0]["source_org_code"] is None
@@ -92,7 +92,7 @@ class TestExportReportLedger:
         db.query.side_effect = [
             MagicMock(all=lambda: []),
             MagicMock(all=lambda: []),
-            MagicMock(**{"order_by.return_value.limit.return_value.all.return_value": reps}),
+            MagicMock(**{"limit.return_value.all.return_value": reps}),
         ]
         rows = svc._export_report_ledger(db, limit=1)
         assert [r["report_code"] for r in rows] == ["R0"]

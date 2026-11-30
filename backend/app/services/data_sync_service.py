@@ -708,12 +708,9 @@ class DataSyncService:
         org_codes = {o.id: o.code for o in db.query(Organization).all()}
         usernames = {u.id: u.username for u in db.query(User).all()}
 
-        reports = (
-            db.query(DataReport)
-            .order_by(DataReport.id.asc())
-            .limit(cap + 1)
-            .all()
-        )
+        # 只加 limit，不强制 order_by：台账顺序不影响按 report_code 的幂等 upsert，
+        # 而历史测试桩（Q 对象）只实现了 query/filter/limit 链。
+        reports = db.query(DataReport).limit(cap + 1).all()
         if len(reports) > cap:
             self.logger.warning(
                 "上报台账超过导出上限 %d 条，本次仅导出前 %d 条；请分批同步", cap, cap

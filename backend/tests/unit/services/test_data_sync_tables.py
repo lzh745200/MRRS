@@ -88,6 +88,10 @@ class TestExportErrorSurfacing:
                 def filter(self, *a, **k):
                     return self
 
+                def limit(self, *a, **k):
+                    # 台账导出新增行上限（F9），链式调用需保持返回自身
+                    return self
+
                 def first(self):
                     return None
 
@@ -134,6 +138,10 @@ class TestExportErrorSurfacing:
 
             class Q:
                 def filter(self, *a, **k):
+                    return self
+
+                def limit(self, *a, **k):
+                    # 台账导出新增行上限（F9），链式调用需保持返回自身
                     return self
 
                 def first(self):
