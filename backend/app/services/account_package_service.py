@@ -641,6 +641,11 @@ class AccountPackageService:
         ).first()
         if record is None:
             raise AccountPackageBusinessError("账号包不存在", code="AP_NOT_FOUND", status=404)
+        if record.state == "revoked":
+            # 重复撤销曾覆盖首次撤销时间与原因，审计链被改写成"最后一次操作"。
+            raise AccountPackageBusinessError(
+                "该账号包已撤销", code="AP_ALREADY_REVOKED", status=409
+            )
         record.state = "revoked"
         record.revoked_at = utcnow()
         record.revoke_reason = reason[:500]

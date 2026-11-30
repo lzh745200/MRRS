@@ -156,6 +156,16 @@ class TestUserServiceCreateUserGuards:
         mock_db.add.assert_called_once_with(user)
         mock_db.commit.assert_called_once()
 
+    def test_get_users_caps_limit_to_bounds(self, user_service, mock_db):
+        """limit=-1 在 SQLite 下等同全表，必须收敛到 1..500。"""
+        limit_mock = mock_db.query.return_value.offset.return_value.limit
+        user_service.get_users(limit=-1)
+        limit_mock.assert_called_with(1)
+        user_service.get_users(limit=0)
+        limit_mock.assert_called_with(1)
+        user_service.get_users(limit=9999)
+        limit_mock.assert_called_with(500)
+
 
 class TestUserServiceAsyncCompat:
     def test_get_user_async_returns_none(self):

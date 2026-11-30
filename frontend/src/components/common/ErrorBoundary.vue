@@ -122,8 +122,7 @@ onErrorCaptured((err: unknown, _instance, info: string) => {
 /** 重试：清除错误状态，Vue 会自动重新渲染子组件 */
 function handleRetry() {
   isRetrying.value = true
-  hasError.value = false
-  showDetail.value = false
+  resetErrorState()
   if (retryTimer) clearTimeout(retryTimer)
   retryTimer = window.setTimeout(() => {
     isRetrying.value = false
@@ -133,8 +132,15 @@ function handleRetry() {
 
 /** 忽略错误 — 关闭错误遮罩，允许用户继续使用页面 */
 function handleIgnore() {
+  resetErrorState()
+}
+
+/** 重试/忽略都必须清空全部错误状态：残留 message/stack 会串到下一次错误展示 */
+function resetErrorState() {
   hasError.value = false
   showDetail.value = false
+  errorMessage.value = ''
+  errorStack.value = ''
 }
 
 onUnmounted(() => {

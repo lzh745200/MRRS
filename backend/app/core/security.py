@@ -198,9 +198,12 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 
 def generate_password(length: int = 12, exclude_ambiguous: bool = False) -> str:
-    """生成随机密码"""
-    if length < 8:
-        length = 8
+    """生成随机密码。
+
+    长度收敛到 8..128：下限是口令强度要求，上限防止调用方传入极大值导致
+    生成循环长时间占用 CPU（历史上无上限）。
+    """
+    length = max(8, min(int(length), 128))
     if exclude_ambiguous:
         alphabet = "abcdefghijkmnpqrstuvwxyzACDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%"
     else:

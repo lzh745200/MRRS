@@ -77,7 +77,9 @@ class UserService:
                 | (User.full_name.contains(search))
                 | (User.email.contains(search))
             )
-        return query.offset(skip).limit(limit).all()
+        # 上限收敛：limit=-1 在 SQLite 下等同全表，调用方传入即可把用户列表变成全量导出。
+        capped = max(1, min(int(limit), 500))
+        return query.offset(max(0, int(skip))).limit(capped).all()
 
     def create_user(self, data: dict):
         """创建用户"""

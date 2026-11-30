@@ -677,3 +677,13 @@ class TestBuildViewableBecause:
         record = Mock()
         record.is_active = False
         assert build_viewable_because(user, record) is None
+
+
+def test_generate_password_caps_length():
+    """长度上限 128：避免调用方传入极大值让生成循环长时间占用 CPU。"""
+    from app.core.security import generate_password
+
+    assert len(generate_password(999)) == 128
+    assert len(generate_password(0)) == 8
+    assert len(generate_password(-5)) == 8
+    assert len(generate_password(16)) == 16

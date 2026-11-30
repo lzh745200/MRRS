@@ -431,6 +431,26 @@ def test_confirm_rejects_invalid_admin_code_and_level_overflow(env):
     assert deep.query(Organization).filter(Organization.code == "520101").first() is None
 
 
+def test_revoke_is_one_shot(env):
+    """重复撤销不得覆盖首次撤销时间/原因（审计链只能被写一次）。"""
+    source = _db()
+    root = _org(source)
+    _org(source, "520100", "市局", root, "2")
+    out = AccountPackageService(source).export_package(
+        package_id="31313131-4141-5151-6161-717171717171",
+        organization_code="520100", organization_name="市局", parent_code="520000",
+        admin_username="revoker", admin_full_name="R",
+        target_machine_code="MC-API-123", grants={"projects": "view"}, password="passw0rd-pass",
+        issued_by=SimpleNamespace(id=1, organization_id=root.id),
+    )
+    svc = AccountPackageService(source)
+    svc.revoke(out["package_id"], "首次撤销")
+    with pytest.raises(AccountPackageBusinessError) as exc:
+        svc.revoke(out["package_id"], "再次撤销")
+    assert exc.value.code == "AP_ALREADY_REVOKED"
+    assert exc.value.status == 409
+
+
 def test_export_without_issuer_org_and_confirm_without_parent(env):
     source = _db(); root = _org(source)
     _org(source, "520100", "市局", root, "2")

@@ -49,6 +49,11 @@ describe('utils/unwrapList', () => {
     expect(unwrapList({ data: {} })).toEqual({ items: [], total: 0 })
   })
 
+  it('items 非数组 -> 归一为空列表（不让脏值流到视图 .map）', () => {
+    expect(unwrapList({ items: 'oops', total: 3 })).toEqual({ items: [], total: 0 })
+    expect(unwrapList({ data: { items: { a: 1 } } })).toEqual({ items: [], total: 0 })
+  })
+
   describe('unwrapListTyped', () => {
     it('直接分页格式', () => {
       const r = unwrapListTyped({ items: [1, 2, 3], total: 3 })
