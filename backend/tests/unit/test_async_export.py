@@ -328,7 +328,7 @@ class TestDownloadExportFile:
         mock_task.is_downloadable = True
         mock_svc = MagicMock()
         mock_svc.get_export_task.return_value = mock_task
-        mock_svc.get_export_file.return_value = None
+        mock_svc.get_export_file_path.return_value = None
 
         with patch("app.api.v1.import_export.async_export.AsyncExportService", return_value=mock_svc):
             resp = client_with_mocked_auth.get(f"{BASE}/download/task-nofile")
@@ -336,14 +336,16 @@ class TestDownloadExportFile:
         assert resp.status_code == 404
         assert "文件不存在" in resp.json()["detail"]
 
-    def test_download_success(self, client_with_mocked_auth):
+    def test_download_success(self, client_with_mocked_auth, tmp_path):
         mock_task = MagicMock()
         mock_task.user_id = 1
         mock_task.status = ExportStatus.COMPLETED.value
         mock_task.is_downloadable = True
         mock_svc = MagicMock()
         mock_svc.get_export_task.return_value = mock_task
-        mock_svc.get_export_file.return_value = (b"file content", "export.xlsx")
+        export_file = tmp_path / "export.xlsx"
+        export_file.write_bytes(b"file content")
+        mock_svc.get_export_file_path.return_value = (str(export_file), "export.xlsx")
 
         with patch("app.api.v1.import_export.async_export.AsyncExportService", return_value=mock_svc):
             resp = client_with_mocked_auth.get(f"{BASE}/download/task-success")
@@ -351,15 +353,19 @@ class TestDownloadExportFile:
         assert resp.status_code == 200
         assert resp.content == b"file content"
         assert "filename*=UTF-8''export.xlsx" in resp.headers["content-disposition"]
+        # 必须是流式文件响应，不再整包读进内存
+        assert "content-length" in resp.headers
 
-    def test_superuser_can_download_any_task(self, client_with_mocked_auth):
+    def test_superuser_can_download_any_task(self, client_with_mocked_auth, tmp_path):
         mock_task = MagicMock()
         mock_task.user_id = 999
         mock_task.status = ExportStatus.COMPLETED.value
         mock_task.is_downloadable = True
         mock_svc = MagicMock()
         mock_svc.get_export_task.return_value = mock_task
-        mock_svc.get_export_file.return_value = (b"data", "any.xlsx")
+        export_file = tmp_path / "any.xlsx"
+        export_file.write_bytes(b"data")
+        mock_svc.get_export_file_path.return_value = (str(export_file), "any.xlsx")
 
         with patch("app.api.v1.import_export.async_export.AsyncExportService", return_value=mock_svc):
             resp = client_with_mocked_auth.get(f"{BASE}/download/task-any")

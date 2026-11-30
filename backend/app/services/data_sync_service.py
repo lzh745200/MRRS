@@ -113,6 +113,11 @@ class ExportConfig:
     user_name: Optional[str] = None
 
 
+# 上报台账单次导出上限：台账是整库同步包的一部分，十万级上报全量物化会撑爆内存与包体。
+# 需要完整台账时应分批同步（导出端会显式告警截断条数）。
+_REPORT_LEDGER_EXPORT_LIMIT = 50_000
+
+
 class DataSyncService:
     """数据同步服务"""
 
@@ -688,17 +693,35 @@ class DataSyncService:
     # 无法解析的行（目标机没有该组织/用户）跳过并记日志 —— 台账是审计材料，
     # 宁可少一条也不要绑错人。
 
-    def _export_report_ledger(self, db: Session) -> List[Dict[str, Any]]:
-        """导出规范化上报台账（组织编码 + 用户名，不含本地 ID）。"""
+    def _export_report_ledger(self, db: Session, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+        """导出规范化上报台账（组织编码 + 用户名，不含本地 ID）。
+
+        台账是整库同步包的一部分，历史上直接 ``.all()``：大库（十万级上报）会
+        在内存里一次性物化整表并撑爆包体。这里加上限并显式截断告警，宁可少导
+        也不 OOM；需要完整台账时应分批同步。
+        """
         from app.models.data_report import DataReport
         from app.models.organization import Organization
         from app.models.user import User
 
+        cap = int(limit if limit is not None else _REPORT_LEDGER_EXPORT_LIMIT)
         org_codes = {o.id: o.code for o in db.query(Organization).all()}
         usernames = {u.id: u.username for u in db.query(User).all()}
 
+        reports = (
+            db.query(DataReport)
+            .order_by(DataReport.id.asc())
+            .limit(cap + 1)
+            .all()
+        )
+        if len(reports) > cap:
+            self.logger.warning(
+                "上报台账超过导出上限 %d 条，本次仅导出前 %d 条；请分批同步", cap, cap
+            )
+            reports = reports[:cap]
+
         rows: List[Dict[str, Any]] = []
-        for rep in db.query(DataReport).all():
+        for rep in reports:
             rows.append({
                 "report_code": rep.report_code,
                 "source_org_code": org_codes.get(rep.source_org_id),
@@ -758,6 +781,18 @@ class DataSyncService:
                 return None
 
         applied = 0
+        # 批量预取既有台账：原实现逐行 query(report_code).first()，N 条台账 = N 次
+        # 往返。按 500 一批（SQLite 变量上限 999）预取后在内存比对。
+        existing_map: Dict[str, Any] = {}
+        codes = [
+            str(row.get("report_code"))
+            for row in rows
+            if isinstance(row, dict) and row.get("report_code")
+        ]
+        for i in range(0, len(codes), 500):
+            chunk = codes[i : i + 500]
+            for obj in db.query(DataReport).filter(DataReport.report_code.in_(chunk)).all():
+                existing_map[obj.report_code] = obj
         for row in rows:
             if not isinstance(row, dict):
                 continue
@@ -776,7 +811,7 @@ class DataSyncService:
                 )
                 continue
 
-            existing = db.query(DataReport).filter(DataReport.report_code == code).first()
+            existing = existing_map.get(code)
             target_obj = existing or DataReport(report_code=code)
             target_obj.source_org_id = src_id
             target_obj.target_org_id = dst_id

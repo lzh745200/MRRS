@@ -44,7 +44,7 @@ class TestExportReportLedger:
         db.query.side_effect = [
             MagicMock(all=lambda: orgs),
             MagicMock(all=lambda: users),
-            MagicMock(all=lambda: [rep]),
+            MagicMock(**{"order_by.return_value.limit.return_value.all.return_value": [rep]}),
         ]
 
         rows = svc._export_report_ledger(db)
@@ -71,16 +71,44 @@ class TestExportReportLedger:
         db.query.side_effect = [
             MagicMock(all=lambda: []),
             MagicMock(all=lambda: []),
-            MagicMock(all=lambda: [rep]),
+            MagicMock(**{"order_by.return_value.limit.return_value.all.return_value": [rep]}),
         ]
         rows = svc._export_report_ledger(db)
         assert rows[0]["source_org_code"] is None
+
+    def test_export_truncates_at_limit(self):
+        """超过上限时只导出前 limit 条，并写告警（不 OOM、不静默丢数据）。"""
+        svc = _svc()
+        reps = [
+            MagicMock(
+                report_code=f"R{i}", source_org_id=1, target_org_id=1, status="pending",
+                title=None, report_type=None, description=None, comment=None,
+                rejection_reason=None, deadline=None, submitted_at=None,
+                submitted_by=None, reviewed_at=None, reviewed_by=None, created_at=None,
+            )
+            for i in range(2)
+        ]
+        db = MagicMock()
+        db.query.side_effect = [
+            MagicMock(all=lambda: []),
+            MagicMock(all=lambda: []),
+            MagicMock(**{"order_by.return_value.limit.return_value.all.return_value": reps}),
+        ]
+        rows = svc._export_report_ledger(db, limit=1)
+        assert [r["report_code"] for r in rows] == ["R0"]
 
 
 class TestImportReportLedger:
     def _db(self, orgs, users, existing=None):
         db = MagicMock()
-        db.query.side_effect = [orgs, users, MagicMock(**{"filter.return_value.first.return_value": existing})]
+        db.query.side_effect = [
+            orgs,
+            users,
+            MagicMock(**{
+                "filter.return_value.all.return_value": [existing] if existing is not None else [],
+                "filter.return_value.first.return_value": existing,
+            }),
+        ]
         return db
 
     def test_resolves_codes_to_local_ids(self):
@@ -142,8 +170,34 @@ class TestImportReportLedger:
     def test_skips_incomplete_rows(self):
         svc = _svc()
         db = MagicMock()
-        db.query.side_effect = [MagicMock(all=lambda: []), MagicMock(all=lambda: [])]
+        db.query.side_effect = [
+            MagicMock(all=lambda: []),
+            MagicMock(all=lambda: []),
+            MagicMock(**{"filter.return_value.all.return_value": []}),
+        ]
         assert svc._import_report_ledger(db, [{"report_code": "R3"}]) == 0
+
+    def test_import_prequeries_existing_in_batches(self):
+        """N 条台账不得触发 N 次查询：按 500 一批预取（600 → 2 次）。"""
+        svc = _svc()
+        orgs = [MagicMock(id=1, code="C1"), MagicMock(id=2, code="C2")]
+        report_q = MagicMock(**{"filter.return_value.all.return_value": []})
+
+        def fake_query(model):
+            if model.__name__ == "Organization":
+                return MagicMock(all=lambda: orgs)
+            if model.__name__ == "User":
+                return MagicMock(all=lambda: [])
+            return report_q
+
+        db = MagicMock()
+        db.query.side_effect = fake_query
+        rows = [
+            {"report_code": f"R{i}", "source_org_code": "C1", "target_org_code": "C2"}
+            for i in range(600)
+        ]
+        assert svc._import_report_ledger(db, rows) == 600
+        assert report_q.filter.call_count == 2
 
     def test_empty_ledger_returns_zero(self):
         svc = _svc()
@@ -153,6 +207,7 @@ class TestImportReportLedger:
         """按 report_code 幂等：已存在则更新，不新增行。"""
         svc = _svc()
         existing = MagicMock()
+        existing.report_code = "R4"
         orgs = [MagicMock(id=1, code="A"), MagicMock(id=2, code="B")]
         users = []
 
@@ -162,6 +217,7 @@ class TestImportReportLedger:
             if model.__name__ == "User":
                 return MagicMock(all=lambda: users)
             q = MagicMock()
+            q.filter.return_value.all.return_value = [existing]
             q.filter.return_value.first.return_value = existing
             return q
 

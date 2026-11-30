@@ -239,3 +239,32 @@ class TestVisitHouseholdLink:
         _client, db, _state = api_client
         _sync_household_last_visit(db, 99999)  # 不存在：不抛错、不写库
         _sync_household_last_visit(db, None)  # 未挂户：直接返回
+
+
+class TestListVisitsLimit:
+    """单户走访列表的条数边界：默认 200，硬下限 1、硬上限 500。"""
+
+    def test_caps_limit_to_bounds(self):
+        from unittest.mock import MagicMock
+
+        from app.services.household_service import list_visits
+
+        db = MagicMock()
+        q = MagicMock()
+        q.filter.return_value = q
+        q.order_by.return_value = q
+        q.limit.return_value = q
+        q.all.return_value = []
+        db.query.return_value = q
+        scope = MagicMock()
+        scope.filter_by_org_ids.return_value = q
+        household = SimpleNamespace(id=1)
+
+        list_visits(db, scope, household, limit=0)
+        q.limit.assert_called_with(1)
+
+        list_visits(db, scope, household, limit=999)
+        q.limit.assert_called_with(500)
+
+        list_visits(db, scope, household)
+        q.limit.assert_called_with(200)

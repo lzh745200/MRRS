@@ -271,6 +271,39 @@ class TestGetExportFile:
         assert result[0] == b"excel binary content"
         assert result[1] == "export.xlsx"
 
+    # ── get_export_file_path（流式下发，不把整份文件读进内存）──
+
+    def test_path_task_missing_returns_none(self):
+        db = MagicMock()
+        self._setup_db_query(db, None)
+        assert self._svc(db).get_export_file_path("task-1") is None
+
+    def test_path_no_file_path_returns_none(self):
+        db = MagicMock()
+        task = MagicMock()
+        task.file_path = None
+        self._setup_db_query(db, task)
+        assert self._svc(db).get_export_file_path("task-1") is None
+
+    def test_path_missing_file_returns_none(self, tmp_path):
+        db = MagicMock()
+        task = MagicMock()
+        task.file_path = str(tmp_path / "gone.xlsx")
+        task.file_name = "gone.xlsx"
+        self._setup_db_query(db, task)
+        assert self._svc(db).get_export_file_path("task-1") is None
+
+    def test_path_returns_absolute_path_and_name(self, tmp_path):
+        f = tmp_path / "export.xlsx"
+        f.write_bytes(b"x")
+        db = MagicMock()
+        task = MagicMock()
+        task.file_path = str(f)
+        task.file_name = "export.xlsx"
+        self._setup_db_query(db, task)
+        result = self._svc(db).get_export_file_path("task-1")
+        assert result == (str(f), "export.xlsx")
+
     def test_file_not_found_error(self):
         db = MagicMock()
         task = MagicMock()

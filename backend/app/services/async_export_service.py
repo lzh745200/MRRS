@@ -685,6 +685,22 @@ class AsyncExportService:
         except FileNotFoundError:
             return None
 
+    def get_export_file_path(self, task_id: str) -> Optional[Tuple[str, str]]:
+        """返回 ``(绝对路径, 文件名)``，供端点用 FileResponse 流式下发。
+
+        `get_export_file` 会把整份 xlsx 读进内存（峰值 ≈ 2× 文件），大导出在
+        Electron 内嵌后端上会明显抬高峰值内存；下载端点应优先用本方法。
+        """
+        from pathlib import Path
+
+        task = self.db.query(ExportTask).filter(ExportTask.task_id == task_id).first()
+        if not task or not task.file_path:
+            return None
+        path = Path(cast(str, task.file_path))
+        if not path.is_file():
+            return None
+        return str(path), cast(str, task.file_name)
+
     def get_user_export_tasks(
         self,
         user_id: int,

@@ -418,13 +418,21 @@ def list_households(
     return enrich_households(db, households), total
 
 
-def list_visits(db: Session, data_scope: OrgScopeFilter, household: Household) -> list:
+def list_visits(
+    db: Session,
+    data_scope: OrgScopeFilter,
+    household: Household,
+    limit: int = 200,
+) -> list:
     """该户走访记录（W22 走访挂户；按 visit_date 倒序，只取有效记录）。
 
     字段与前端一户一档详情时间线契约一致：
     ``{id, pairing_id, visit_date, visitors, purpose, content, materials}``。
     走访记录随结对记录入库，户 id 由配对 API 挂户回写；这里只做查询富化，
     数据域按 ``VisitRecord.organization_id`` 收敛（早于挂户的旧记录无户归属，不展示）。
+
+    性能边界：单户走访随时间线性增长，原先无上限 ``.all()``；这里限制
+    1..500 条（默认 200），避免详情页把整户历史一次性物化。
     """
     query = db.query(VisitRecord).filter(
         VisitRecord.household_id == household.id,
@@ -433,7 +441,12 @@ def list_visits(db: Session, data_scope: OrgScopeFilter, household: Household) -
     query = data_scope.filter_by_org_ids(
         query, VisitRecord.organization_id, created_by_column=VisitRecord.created_by
     )
-    visits = query.order_by(VisitRecord.visit_date.desc(), VisitRecord.id.desc()).all()
+    capped = max(1, min(int(limit), 500))
+    visits = (
+        query.order_by(VisitRecord.visit_date.desc(), VisitRecord.id.desc())
+        .limit(capped)
+        .all()
+    )
     return [
         {
             "id": visit.id,

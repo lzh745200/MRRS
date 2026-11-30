@@ -14,7 +14,7 @@ from typing import Any, List, Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -285,17 +285,17 @@ def download_export_file(
         else:
             raise HTTPException(status_code=400, detail="导出文件不可下载")
 
-    # 获取文件
-    result = service.get_export_file(task_id)
+    # 获取文件：优先流式下发，避免把整份 xlsx 读进内存（大导出峰值 ≈ 2× 文件）
+    result = service.get_export_file_path(task_id)
     if not result:
         raise HTTPException(status_code=404, detail="导出文件不存在")
 
-    content, filename = result
+    path, filename = result
 
     # URL 编码文件名,避免 latin-1 编码错误
     encoded_filename = quote(filename)
-    return Response(
-        content=content,
+    return FileResponse(
+        path,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{encoded_filename}"},
     )

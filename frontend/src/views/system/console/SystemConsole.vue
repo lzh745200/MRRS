@@ -21,6 +21,29 @@
     <!-- 菜单尚未就绪时只显示骨架，避免把"未加载"误判成"无权限" -->
     <el-skeleton v-if="booting" :rows="6" animated data-testid="system-console-loading" />
 
+    <!-- 菜单请求失败与"无权限/板块不存在"必须区分：前者可重试，后者不该给重试入口 -->
+    <el-result
+      v-else-if="menuUnavailable"
+      icon="warning"
+      title="菜单加载失败"
+      sub-title="未能获取当前账号的菜单权限，请确认后端服务正常后重试。"
+      data-testid="system-console-menu-error"
+    >
+      <template #extra>
+        <el-button
+          type="primary"
+          :loading="menuStore.loading"
+          data-testid="system-console-menu-retry"
+          @click="retryLoadMenus"
+        >
+          重试
+        </el-button>
+        <el-button data-testid="system-console-menu-error-back" @click="goDashboard">
+          返回工作台
+        </el-button>
+      </template>
+    </el-result>
+
     <!-- R35：横向 Tab 平铺（7 项在小屏溢出）改为「左侧分组导航 + 右侧内容」。
          分组仅为呈现层，后端菜单 key / path / 权限粒度与 ?tab= 深链语义完全不变。 -->
     <div v-else-if="renderableTabs.length" class="console-body">
@@ -280,6 +303,21 @@ const currentTab = computed<string>({
 
 /** 菜单未加载完成时显示骨架，避免把"未加载"误判成"无权限" */
 const booting = ref(!menuStore.loaded)
+
+/** 菜单接口失败（loaded=false 且 loadFailed=true）：显示可重试的错误态而非空态 */
+const menuUnavailable = computed(() => !menuStore.loaded && menuStore.loadFailed)
+
+/** 重试拉取菜单；成功后 renderableTabs 会自然出现，失败则停留在错误态 */
+async function retryLoadMenus() {
+  booting.value = true
+  try {
+    await menuStore.fetchMenus()
+  } catch {
+    // fetchMenus 内部已置 loadFailed，这里只负责恢复骨架
+  } finally {
+    booting.value = false
+  }
+}
 
 onMounted(async () => {
   // 深链/刷新场景：layout 的 fetchMenus 可能尚未完成，这里按共享 inflight 兜底一次

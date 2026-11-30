@@ -252,6 +252,7 @@ function makeStore(overrides: Record<string, any> = {}) {
   return reactive({
     loaded: true,
     loading: false,
+    loadFailed: false,
     sections: buildSections(),
     fetchMenus: vi.fn().mockResolvedValue(undefined),
     canAccessMenu: vi.fn(() => true),
@@ -306,11 +307,18 @@ const ElEmptyStub = {
   template: '<div class="empty-stub">{{ description }}<slot /></div>',
 }
 
+const ElResultStub = {
+  name: 'ElResultStub',
+  props: ['icon', 'title', 'subTitle'],
+  template: '<div class="result-stub"><slot name="extra" /></div>',
+}
+
 const MOUNT_STUBS = {
   'el-tabs': ElTabsStub,
   'el-tab-pane': ElTabPaneStub,
   'el-skeleton': ElSkeletonStub,
   'el-empty': ElEmptyStub,
+  'el-result': ElResultStub,
   'el-button': ElButtonStub,
 }
 
@@ -557,14 +565,61 @@ describe('菜单加载兜底（深链/刷新场景）', () => {
     expect(wrapper.find('[data-testid="system-console-empty"]').exists()).toBe(true)
   })
 
-  it('fetchMenus 失败 → 吞掉异常并显示空态，不阻断页面', async () => {
+  it('fetchMenus 失败 → 显示可重试的错误态，不再伪装成"无权限/板块不存在"', async () => {
     const store = makeStore({ loaded: false, sections: [] })
-    store.fetchMenus.mockRejectedValue(new Error('network down'))
+    // 真实 store 在 catch 里会置 loadFailed=true，mock 需等价模拟
+    store.fetchMenus.mockImplementation(async () => {
+      store.loadFailed = true
+      throw new Error('network down')
+    })
     const { wrapper } = await mountAt('/system/console/org', store)
 
     expect(store.fetchMenus).toHaveBeenCalledTimes(1)
-    expect(wrapper.find('[data-testid="system-console-empty"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="system-console-menu-error"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="system-console-empty"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="system-console-title"]').text()).toBe('组织与权限')
+  })
+
+  it('错误态点击重试 → 重新 fetch 并在成功后渲染 Tab', async () => {
+    const store = makeStore({ loaded: false, loadFailed: true, sections: [] })
+    const { wrapper } = await mountAt('/system/console/org', store)
+    expect(wrapper.find('[data-testid="system-console-menu-error"]').exists()).toBe(true)
+
+    store.fetchMenus.mockImplementation(async () => {
+      store.sections = buildSections()
+      store.loaded = true
+      store.loadFailed = false
+    })
+    const callsBefore = store.fetchMenus.mock.calls.length
+    await wrapper.find('[data-testid="system-console-menu-retry"]').trigger('click')
+    await flushPromises()
+
+    expect(store.fetchMenus).toHaveBeenCalledTimes(callsBefore + 1)
+    expect(wrapper.find('[data-testid="system-console-menu-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="system-console-nav"]').exists()).toBe(true)
+  })
+
+  it('错误态返回工作台 → 跳转 dashboard', async () => {
+    const store = makeStore({ loaded: false, loadFailed: true, sections: [] })
+    const { wrapper, router } = await mountAt('/system/console/org', store)
+
+    await wrapper.find('[data-testid="system-console-menu-error-back"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/dashboard')
+  })
+
+  it('重试仍失败 → 停留在错误态（不误报成功）', async () => {
+    const store = makeStore({ loaded: false, loadFailed: true, sections: [] })
+    const { wrapper } = await mountAt('/system/console/org', store)
+
+    store.fetchMenus.mockImplementation(async () => {
+      store.loadFailed = true
+      throw new Error('still down')
+    })
+    await wrapper.find('[data-testid="system-console-menu-retry"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="system-console-menu-error"]').exists()).toBe(true)
   })
 })
 
