@@ -11,7 +11,7 @@
           </div>
         </div>
       </template>
-      <component :is="Component" v-else />
+      <component :is="Component" v-else :key="retryKey" />
     </router-view>
   </el-config-provider>
 </template>
@@ -39,6 +39,8 @@ onMounted(() => {
 const router = useRouter()
 const appError = ref(false)
 const errorMessage = ref('请重试或返回首页')
+// 重试时递增，强制重建失败的动态组件；只清 appError 会复用同一个坏实例，重试形同虚设。
+const retryKey = ref(0)
 
 onErrorCaptured((err, _instance, info) => {
   console.error('[App] 组件错误:', info, err)
@@ -55,6 +57,7 @@ router.afterEach(() => {
 
 function handleRetry() {
   appError.value = false
+  retryKey.value += 1
 }
 </script>
 

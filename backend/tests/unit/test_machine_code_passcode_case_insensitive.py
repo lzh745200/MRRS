@@ -62,7 +62,10 @@ class TestPassCodeCaseInsensitive:
             db.close()
 
     def test_uppercase_drift_fallback_rebind(self):
-        """大写输入 + 机器码漂移：第三级回退（仅凭通行码）同样大小写不敏感。"""
+        """大写输入 + 机器码漂移：显式授权（超管入口）时第三级回退仍可改绑。
+
+        默认拒绝的 fail-closed 行为见 test_default_denies_rebind_for_other_machine。
+        """
         db = _session()
         try:
             db.add(MachineCode(
@@ -71,7 +74,9 @@ class TestPassCodeCaseInsensitive:
             ))
             db.commit()
             svc = MachineCodeService(db)
-            record = svc.verify_pass_code("DEAD-BEEF-CAFE-BABE", "MC-NEW-DRIFTED")
+            record = svc.verify_pass_code(
+                "DEAD-BEEF-CAFE-BABE", "MC-NEW-DRIFTED", allow_rebind=True
+            )
             assert record is not None
             assert record.machine_code == "MC-NEW-DRIFTED"
         finally:

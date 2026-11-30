@@ -486,3 +486,31 @@ class TestReservedRoleNames:
         assert resp.status_code == 200, resp.text[:300]
         assert role.description == "系统管理员"
 
+    def test_update_system_role_rejects_permission_matrix_change(self, rbac_client):
+        """系统内置角色的权限矩阵不允许被任何 admin 改写。"""
+        _as_user(rbac_client, _user())
+        _use_db(rbac_client, MagicMock())
+        role = MagicMock()
+        role.is_system = True
+        role.name = "admin"
+        role.code = "ADMIN"
+        sess = _db_with([_q(first=role), _q()])
+        with _tx(sess):
+            resp = rbac_client.put("/api/v1/rbac/roles/7", json={"permissions": ["user:read"]})
+        assert resp.status_code == 400, resp.text[:300]
+        assert "权限不可修改" in resp.json()["detail"]
+
+    def test_update_system_role_rejects_deactivate(self, rbac_client):
+        """系统内置角色不允许被停用（会让所有引用账号同时失去该角色）。"""
+        _as_user(rbac_client, _user())
+        _use_db(rbac_client, MagicMock())
+        role = MagicMock()
+        role.is_system = True
+        role.name = "admin"
+        role.code = "ADMIN"
+        sess = _db_with([_q(first=role), _q()])
+        with _tx(sess):
+            resp = rbac_client.put("/api/v1/rbac/roles/7", json={"is_active": False})
+        assert resp.status_code == 400, resp.text[:300]
+        assert "不可停用" in resp.json()["detail"]
+

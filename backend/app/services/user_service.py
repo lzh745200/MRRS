@@ -87,10 +87,19 @@ class UserService:
         from app.core.security import get_password_hash
         from app.core.constants import normalize_role
 
+        # 缺键时 data["username"] / data["password"] 会抛 KeyError → 未处理 500，
+        # 客户端只看到“服务器错误”。这里显式转为可读的 ValueError，由 API 层映射 400。
+        username = str(data.get("username") or "").strip()
+        if not username:
+            raise ValueError("用户名不能为空")
+        password = data.get("password")
+        if not password:
+            raise ValueError("密码不能为空")
+
         user = User(
-            username=data["username"],
+            username=username,
             email=data.get("email"),
-            hashed_password=get_password_hash(data["password"]),
+            hashed_password=get_password_hash(password),
             full_name=data.get("full_name"),
             # 2026-10-29 审计：原先不落 phone（schema 还叫 phone_number），
             # 注册链路传的电话被静默丢弃。phone 是 PII 加密列（ADR-0005），

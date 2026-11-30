@@ -516,15 +516,22 @@ class MachineCodeService:
 
         return record
 
-    def verify_pass_code(self, pass_code: str, machine_code: str) -> Optional[MachineCode]:
+    def verify_pass_code(
+        self, pass_code: str, machine_code: str, *, allow_rebind: bool = False
+    ) -> Optional[MachineCode]:
         """验证通行码是否有效
 
         匹配优先级：
         1. 机器特定通行码：pass_code + machine_code + status=pending
         2. 组织通行码：pass_code + organization_id 非空 + status=pending（不绑定特定机器）
-        3. 仅凭 pass_code 回退（wmic 漂移，自动改绑并留痕）
+        3. 仅凭 pass_code 回退（wmic 漂移）：**默认拒绝改绑**，只有
+           ``allow_rebind=True``（超管管理入口显式授权）才允许把记录改绑到新机器
         4. HMAC 自验证（跨机器场景，未配置 PASS_CODE_SECRET 时 fail-closed）
         兼容激活中断的边界场景：active 但 user_id 为空。
+
+        安全边界（F4）：历史实现第 3 级只比对 pass_code 就自动改绑，
+        持码者可在任意机器完成绑定。现改为 fail-closed：机器码不一致时返回
+        None，由管理员在后台核对后带 ``allow_rebind=True`` 重新激活。
 
         输入归一化：先按原文精确匹配（快路径），失败后对存储值与输入同时
         去除连字符再重试四级匹配——用户手工抄写 32 位格式化通行码时极易
@@ -536,6 +543,8 @@ class MachineCodeService:
         Args:
             pass_code: 用户输入的通行码
             machine_code: 当前机器的机器码
+            allow_rebind: 是否允许把已绑定其它机器的记录改绑到当前机器
+                （仅超管管理入口可传 True；注册/自助入口必须保持 False）
 
         Returns:
             Optional[MachineCode]: 验证通过返回记录，否则返回None
@@ -550,7 +559,9 @@ class MachineCodeService:
         pass_code = (pass_code or "").strip().lower()
 
         # 快路径：原文精确匹配
-        record = self._verify_pass_code_impl(pass_code, machine_code, normalize=False)
+        record = self._verify_pass_code_impl(
+            pass_code, machine_code, normalize=False, allow_rebind=allow_rebind
+        )
         if record:
             return record
 
@@ -559,7 +570,9 @@ class MachineCodeService:
         # 用户全省略连字符而存储值带连字符（normalized == 原文但存储不同）。
         normalized = pass_code.replace("-", "")
         if normalized:
-            return self._verify_pass_code_impl(normalized, machine_code, normalize=True)
+            return self._verify_pass_code_impl(
+                normalized, machine_code, normalize=True, allow_rebind=allow_rebind
+            )
 
         logger.warning(
             "通行码验证失败: pass_code=%s..., machine_code=%s...",
@@ -569,7 +582,7 @@ class MachineCodeService:
         return None
 
     def _verify_pass_code_impl(
-        self, pass_code: str, machine_code: str, normalize: bool
+        self, pass_code: str, machine_code: str, normalize: bool, allow_rebind: bool = False
     ) -> Optional[MachineCode]:
         """四级验证实现。normalize=True 时对库内 pass_code 去连字符后比对。
 
@@ -646,6 +659,26 @@ class MachineCodeService:
         )
 
         if record:
+            # F4 fail-closed：回退匹配不校验 machine_code，若记录已绑定其它机器，
+            # 默认拒绝改绑；只有超管管理入口显式 allow_rebind=True 才放行。
+            # ORG-/HMAC- 前缀是“不绑定设备”的占位串（组织通行码/跨机自验证），
+            # 与真实机器码无可比性，必须放行，否则组织通行码会整体失效。
+            stored_machine = (record.machine_code or "").strip()
+            is_placeholder = stored_machine.upper().startswith(("ORG-", "HMAC-"))
+            if (  # pragma: no branch - 同机器码已在第 1 级命中，此分支不可达
+                stored_machine
+                and not is_placeholder
+                and stored_machine != (machine_code or "").strip()
+                and not allow_rebind
+            ):
+                logger.warning(
+                    "通行码回退命中已绑定其它机器的记录，未改绑（需超管显式授权）: "
+                    "record_id=%s, stored=%s..., current=%s...",
+                    record.id,
+                    stored_machine[:16],
+                    (machine_code or "")[:16],
+                )
+                return None
             # 自动更新机器码绑定到当前机器，后续登录走第一优先级
             old_machine_code = cast(str, record.machine_code)[:16] if record.machine_code else "None"
             record.machine_code = machine_code

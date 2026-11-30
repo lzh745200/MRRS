@@ -91,5 +91,37 @@ describe('exportUtil', () => {
       expect(mod.triggerDownload).toBeDefined()
       expect(typeof mod.triggerDownload).toBe('function')
     })
+
+    it('延迟释放 objectURL，避免大导出被立即回收', async () => {
+      vi.useFakeTimers()
+      const createObjectURL = vi.fn(() => 'blob:mock-url')
+      const revokeObjectURL = vi.fn()
+      const click = vi.fn()
+      const createSpy = vi.spyOn(document, 'createElement').mockReturnValue({
+        href: '',
+        download: '',
+        style: {},
+        click,
+      } as any)
+      const appendSpy = vi.spyOn(document.body, 'appendChild').mockImplementation((n) => n)
+      const removeSpy = vi.spyOn(document.body, 'removeChild').mockImplementation((n) => n)
+      ;(window.URL as any).createObjectURL = createObjectURL
+      ;(window.URL as any).revokeObjectURL = revokeObjectURL
+
+      const mod = await import('@/api/export')
+      mod.triggerDownload(new Blob(['x']), '台账.xlsx')
+
+      expect(click).toHaveBeenCalled()
+      // 关键：click 之后不能立即 revoke，否则 Electron 大文件会拿到空/半截内容
+      expect(revokeObjectURL).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(100)
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-url')
+
+      vi.runOnlyPendingTimers()
+      vi.useRealTimers()
+      createSpy.mockRestore()
+      appendSpy.mockRestore()
+      removeSpy.mockRestore()
+    })
   })
 })

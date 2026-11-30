@@ -69,7 +69,7 @@ class TestLevel3RebindAudit:
 
         svc = mcs.MachineCodeService(db)
         with patch("app.services.work_log_service.write_work_log") as wwl:
-            result = svc.verify_pass_code("SOMEPASSCODE", "NEWMC456")
+            result = svc.verify_pass_code("SOMEPASSCODE", "NEWMC456", allow_rebind=True)
 
         assert result is record
         assert record.machine_code == "NEWMC456"

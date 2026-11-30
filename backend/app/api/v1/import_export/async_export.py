@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.api.v1.deps import authenticated_user_id
 from app.core.database import get_db
@@ -174,24 +175,30 @@ async def export_villages(
     # 转换筛选参数
     query_params = filters.model_dump(exclude_none=True) if filters else {}
 
-    # 判断是否使用异步导出
-    should_async = force_async or service.should_use_async("supported_village", query_params)
+    # 判断是否使用异步导出（查库计数必须离开事件循环；force_async 走短路）
+    should_async = force_async or await run_in_threadpool(
+        service.should_use_async, "supported_village", query_params
+    )
 
     if should_async:  # 异步导出
         task = await service.export_supported_villages_async(
             user_id=authenticated_user_id(current_user), query_params=query_params
         )
 
+        record_count = await run_in_threadpool(
+            service.estimate_record_count, "supported_village", query_params
+        )
         return ExportRequestResponse(
             mode="async",
             task_id=task.task_id,
-            record_count=service.estimate_record_count("supported_village", query_params),
+            record_count=record_count,
             message="导出任务已创建，请稍后查询导出状态",
         )
     else:
-        # 同步导出（真实查库）
-        content, filename, count = service.export_supported_villages_sync(
-            db, current_user, query_params
+        # 同步导出（真实查库 + openpyxl 生成）：本端点声明为 async，若不显式
+        # 下沉线程池，一次大导出会把 Electron 内嵌后端的事件循环整个卡住。
+        content, filename, count = await run_in_threadpool(
+            service.export_supported_villages_sync, db, current_user, query_params
         )
 
         # URL 编码文件名,避免 latin-1 编码错误

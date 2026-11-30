@@ -139,6 +139,17 @@ class TestImport:
             await api.import_grant_package(_upload(b"{}"), db=db, current_user=VIEWER)
         assert exc.value.status_code == 403
 
+    async def test_unknown_target_org_rejected_before_apply(self, db, monkeypatch):
+        """授权包目标组织不在本机时，必须先于 apply 返回 404（不再走通用 400）。"""
+        monkeypatch.setattr(api, "SystemConfigService",
+                            lambda _db: SimpleNamespace(get=lambda _k: ""))
+        pkg = build_package(org_code="C999", grants={"projects": "edit"}, version=1)
+        with pytest.raises(HTTPException) as exc:
+            await api.import_grant_package(
+                _upload(json.dumps(pkg).encode()), db=db, current_user=ADMIN
+            )
+        assert exc.value.status_code == 404
+
 
 class TestExport:
     def test_missing_org_code(self, db):

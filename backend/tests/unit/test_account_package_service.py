@@ -260,14 +260,19 @@ def test_confirm_conflicts_and_api_helpers(env, monkeypatch):
         api._assert_import_principal(SimpleNamespace(), None, db, "", require_confirm=False)
 
 
-def _raw_package(env, package_id, *, parent_code="520000", org_name="市局", credential_hash=None):
+_UNSET_HASH = object()
+
+
+def _raw_package(env, package_id, *, parent_code="520000", org_name="市局", credential_hash=_UNSET_HASH, org_code="520100"):
     from app.core.account_package import build_manifest, seal_package
 
     priv = env[0]
+    if credential_hash is _UNSET_HASH:
+        credential_hash = "$2b$12$" + "a" * 53
     manifest = build_manifest(
-        package_id=package_id, organization_code="520100", organization_name=org_name,
+        package_id=package_id, organization_code=org_code, organization_name=org_name,
         parent_code=parent_code, target_machine_code="MC-API-123",
-        items=[{"username": "xuser", "full_name": "X", "credential_hash": credential_hash or "$2b$12$" + "a" * 53,
+        items=[{"username": "xuser", "full_name": "X", "credential_hash": credential_hash,
                 "role": "admin", "data_scope": "org"}],
     )
     return seal_package(manifest, password="passw0rd-pass", private_key_hex=priv, iterations=310_000)
@@ -327,16 +332,103 @@ def test_invalid_hash_and_commit_rollback(env, monkeypatch):
         AccountPackageService(target).confirm(raw, password="passw0rd-pass", machine_code="MC-API-123")
     assert exc.value.code == "AP_USERNAME_TAKEN"
 
+    # 空凭据哈希必须在建组织之前被拦下，不能落到“用户名已存在”的错误码上。
+    empty = _db(); _org(empty, "520000")
+    raw_empty = _raw_package(env, "77777777-7777-7777-7777-777777777777", credential_hash="")
+    with pytest.raises(AccountPackageBusinessError) as exc:
+        AccountPackageService(empty).confirm(raw_empty, password="passw0rd-pass", machine_code="MC-API-123")
+    assert exc.value.code == "AP_BAD_PACKAGE"
+    assert empty.query(Organization).filter(Organization.code == "520100").first() is None
+
     target2 = _db(); _org(target2, "520000")
     raw2 = _raw_package(env, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
     svc = AccountPackageService(target2)
     def boom():
-        from sqlalchemy.exc import SQLAlchemyError
-        raise SQLAlchemyError("unique")
+        from sqlalchemy.exc import IntegrityError
+        raise IntegrityError("unique", None, None)
     monkeypatch.setattr(target2, "commit", boom)
     with pytest.raises(AccountPackageBusinessError) as exc:
         svc.confirm(raw2, password="passw0rd-pass", machine_code="MC-API-123")
     assert exc.value.code == "AP_ALREADY_IMPORTED"
+
+    # 非唯一约束故障（磁盘满/DB 锁/NOT NULL）不能被伪装成“已导入”。
+    target3 = _db(); _org(target3, "520000")
+    raw3 = _raw_package(env, "cccccccc-cccc-cccc-cccc-cccccccccccc")
+    svc3 = AccountPackageService(target3)
+    def boom_db():
+        from sqlalchemy.exc import SQLAlchemyError
+        raise SQLAlchemyError("disk full")
+    monkeypatch.setattr(target3, "commit", boom_db)
+    with pytest.raises(AccountPackageBusinessError) as exc:
+        svc3.confirm(raw3, password="passw0rd-pass", machine_code="MC-API-123")
+    assert exc.value.code == "AP_DB_ERROR"
+    assert exc.value.status == 500
+
+
+def _raw_package_with_policy(env, package_id, mutate):
+    """构造后直接改内层清单，模拟旧版/异常导出机写出的非法 policy。"""
+    from app.core.account_package import build_manifest, seal_package
+
+    manifest = build_manifest(
+        package_id=package_id, organization_code="520100", organization_name="市局",
+        parent_code="520000", target_machine_code="MC-API-123",
+        items=[{"username": "xuser", "full_name": "X", "credential_hash": "$2b$12$" + "a" * 53,
+                "role": "admin", "data_scope": "org"}],
+    )
+    mutate(manifest)
+    return seal_package(manifest, password="passw0rd-pass", private_key_hex=env[0], iterations=310_000)
+
+
+@pytest.mark.parametrize("days", [True, "abc", 0, 3651, [-1]])
+def test_credential_valid_days_rejects_invalid(env, days):
+    target = _db(); _org(target, "520000")
+    raw = _raw_package_with_policy(
+        env, "dddddddd-dddd-dddd-dddd-dddddddddddd",
+        lambda manifest: manifest["policy"].__setitem__("credential_valid_days", days),
+    )
+    with pytest.raises(AccountPackageBusinessError) as exc:
+        AccountPackageService(target).confirm(raw, password="passw0rd-pass", machine_code="MC-API-123")
+    assert exc.value.code == "AP_BAD_PACKAGE"
+    assert exc.value.status == 400
+    assert target.query(Organization).filter(Organization.code == "520100").first() is None
+
+
+def test_credential_valid_days_accepts_numeric_string_and_missing_policy(env):
+    """字符串天数按整数解析；缺 policy 时回落 30 天。两者都必须能成功导入。"""
+    for pid, mutate in (
+        ("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee", lambda m: m["policy"].__setitem__("credential_valid_days", "30")),
+        ("ffffffff-ffff-ffff-ffff-ffffffffffff", lambda m: m.pop("policy")),
+        ("abababab-abab-abab-abab-abababababab", lambda m: m["policy"].__setitem__("credential_valid_days", "")),
+    ):
+        target = _db(); _org(target, "520000")
+        raw = _raw_package_with_policy(env, pid, mutate)
+        result = AccountPackageService(target).confirm(
+            raw, password="passw0rd-pass", machine_code="MC-API-123"
+        )
+        assert result["users"][0]["username"] == "xuser"
+
+
+def test_confirm_rejects_invalid_admin_code_and_level_overflow(env):
+    """账号包必须走组织编码落库校验，不能成为绕过区划/层级的后门。"""
+    # 贵州为全量校验省份："529999" 不在权威区划表中 → 拒绝且不落库。
+    target = _db(); _org(target, "520000")
+    raw = _raw_package(env, "12121212-3434-5656-7878-909090909090", org_code="529999")
+    with pytest.raises(AccountPackageBusinessError) as exc:
+        AccountPackageService(target).confirm(raw, password="passw0rd-pass", machine_code="MC-API-123")
+    assert exc.value.code == "AP_BAD_ORG_CODE"
+    assert target.query(Organization).filter(Organization.code == "529999").first() is None
+
+    # 县级（level_3）下不得再建单位。
+    deep = _db(); _org(deep, "520000")
+    county = _org(deep, "520100", "某县", None, "3")
+    raw2 = _raw_package(
+        env, "23232323-4545-6767-8989-010101010101",
+        parent_code=county.code, org_code="520101",
+    )
+    with pytest.raises(AccountPackageBusinessError) as exc:
+        AccountPackageService(deep).confirm(raw2, password="passw0rd-pass", machine_code="MC-API-123")
+    assert exc.value.code == "AP_BAD_ORG_CODE"
+    assert deep.query(Organization).filter(Organization.code == "520101").first() is None
 
 
 def test_export_without_issuer_org_and_confirm_without_parent(env):

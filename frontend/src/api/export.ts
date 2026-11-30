@@ -180,5 +180,7 @@ export function triggerDownload(blob: Blob, filename: string) {
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
-  window.URL.revokeObjectURL(url)
+  // 立即 revoke 在部分 Chromium/Electron 版本会让尚未落盘的大导出中断（空文件/半截）。
+  // 延迟释放与 request.ts 的 downloadBlob 同口径。
+  window.setTimeout(() => window.URL.revokeObjectURL(url), 100)
 }

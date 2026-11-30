@@ -260,7 +260,12 @@ def _build_comprehensive_workbook(db: Session, user: Any) -> bytes:
     from app.models.supported_village import SupportedVillage
     from app.models.user import User
 
-    users_count = db.query(User).count()
+    # 用户数也属于业务聚合：漏掉它会让部门级 admin 从综合报表读出全局账号规模
+    # （S2 导出隔离红线，与下方 _scoped_count 同口径）。
+    users_q = db.query(User)
+    if user is not None:
+        users_q = scoped_filter(users_q, User, user)
+    users_count = users_q.count()
     village_q = db.query(SupportedVillage).filter(SupportedVillage.is_active.is_(True))
     if user is not None:
         village_q = scoped_filter(village_q, SupportedVillage, user)

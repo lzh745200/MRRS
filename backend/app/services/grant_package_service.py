@@ -186,6 +186,13 @@ def apply_package(
         )
     elif not allow_unsigned:
         raise GrantPackageError("授权包未签名；本机已开启强制验签（GRANT_ALLOW_UNSIGNED=false）")
+    else:
+        # 默认允许未签名是为了存量离线摆渡可用，但必须在日志里留痕：
+        # 这是本机授权矩阵唯一的“无来源证明”入口。
+        logger.warning(
+            "授权包未签名，本机 GRANT_ALLOW_UNSIGNED=true 已放行；"
+            "建议上级签发并配置 GRANT_PUBKEY 后关闭未签名导入"
+        )
 
     org_code = package["org_code"]
     if expected_org_code and org_code != expected_org_code:

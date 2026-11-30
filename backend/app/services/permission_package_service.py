@@ -1131,17 +1131,22 @@ class PermissionPackageService:
         归属；每条跳过计入 ``stats['legacy_privileges_skipped']``。
         """
         allowed_org_ids = None
-        if not allow_privileged and caller is not None:
-            try:
-                from app.core.data_permission import _get_org_subtree
+        if not allow_privileged:
+            # fail-closed：调用方没有组织归属时，旧实现让 allowed_org_ids 保持 None，
+            # 下游 `is not None and ...` 守卫被整体跳过 = 可把用户改到任意组织。
+            # 这里先置空集（拒绝一切跨组织归属），解析出子树后再放宽。
+            allowed_org_ids = set()
+            if caller is not None:
+                try:
+                    from app.core.data_permission import _get_org_subtree
 
-                caller_org = getattr(caller, "organization_id", None)
-                if caller_org:
-                    allowed_org_ids, _ = _get_org_subtree(self.db, caller_org)
-                    allowed_org_ids = set(allowed_org_ids or [])
-            except Exception:  # noqa: BLE001 - 子树解析失败按最严处理（空集）
-                logger.warning("权限包导入：调用者组织子树解析失败，按跨组织拒绝", exc_info=True)
-                allowed_org_ids = set()
+                    caller_org = getattr(caller, "organization_id", None)
+                    if caller_org:
+                        allowed_org_ids, _ = _get_org_subtree(self.db, caller_org)
+                        allowed_org_ids = set(allowed_org_ids or [])
+                except Exception:  # noqa: BLE001 - 子树解析失败按最严处理（空集）
+                    logger.warning("权限包导入：调用者组织子树解析失败，按跨组织拒绝", exc_info=True)
+                    allowed_org_ids = set()
         for legacy_data in user_legacy_data:
             username = ""
             try:

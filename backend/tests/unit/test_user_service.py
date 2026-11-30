@@ -135,6 +135,28 @@ class TestValidRoles:
             assert isinstance(role, str)
 
 
+class TestUserServiceCreateUserGuards:
+    """create_user 的缺键防护：不能把 KeyError 冒泡成 500。"""
+
+    def test_missing_username_raises_value_error(self, user_service):
+        with pytest.raises(ValueError, match="用户名不能为空"):
+            user_service.create_user({"password": "pw123456789012"})
+
+    def test_blank_username_raises_value_error(self, user_service):
+        with pytest.raises(ValueError, match="用户名不能为空"):
+            user_service.create_user({"username": "   ", "password": "pw123456789012"})
+
+    def test_missing_password_raises_value_error(self, user_service):
+        with pytest.raises(ValueError, match="密码不能为空"):
+            user_service.create_user({"username": "u1"})
+
+    def test_success_trims_username_and_persists(self, user_service, mock_db):
+        user = user_service.create_user({"username": "  u1  ", "password": "pw123456789012"})
+        assert user.username == "u1"
+        mock_db.add.assert_called_once_with(user)
+        mock_db.commit.assert_called_once()
+
+
 class TestUserServiceAsyncCompat:
     def test_get_user_async_returns_none(self):
         import asyncio

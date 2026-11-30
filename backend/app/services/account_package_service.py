@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core import account_package_keys
@@ -198,17 +198,50 @@ def _validated_accounts(
         scope = str(item.get("data_scope") or "org")
         if role not in ACCOUNT_PACKAGE_ROLES or scope not in ACCOUNT_PACKAGE_DATA_SCOPES:
             raise AccountPackageBusinessError("账号角色或数据范围非法", code="AP_INVALID_ROLE")
+        # 凭据哈希必填：空串会在建号时被数据库拒绝，但那会被误映射成
+        # “用户名已存在”（AP_USERNAME_TAKEN），排障方向完全错误。
+        credential_hash = str(item.get("credential_hash") or "").strip()
+        if not credential_hash:
+            raise AccountPackageBusinessError(
+                "包内账号缺少凭据哈希", code="AP_BAD_PACKAGE", status=400
+            )
         cleaned.append(
             {
                 "username": username,
                 "full_name": str(item.get("full_name") or username),
-                "credential_hash": str(item.get("credential_hash") or ""),
+                "credential_hash": credential_hash,
                 "role": role,
                 "data_scope": scope,
                 "allowed_menus": _normalize_menu_selection(item.get("allowed_menus"), grants),
             }
         )
     return cleaned
+
+
+def _credential_valid_days(manifest: Dict[str, Any]) -> int:
+    """解析凭据有效期；非法值必须在建组织/建号之前拒绝。
+
+    历史实现直接 ``int(... or 30)``：非数字抛 ValueError → 500，负数让凭据
+    立即过期，超大值等于永不过期。这里统一收敛为 1..3650 天。
+    """
+    raw = (manifest.get("policy") or {}).get("credential_valid_days")
+    if raw is None or raw == "":
+        return 30
+    if isinstance(raw, bool):
+        raise AccountPackageBusinessError(
+            "凭据有效期必须为整数天数", code="AP_BAD_PACKAGE", status=400
+        )
+    try:
+        days = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise AccountPackageBusinessError(
+            "凭据有效期必须为整数天数", code="AP_BAD_PACKAGE", status=400
+        ) from exc
+    if not 1 <= days <= 3650:
+        raise AccountPackageBusinessError(
+            "凭据有效期需在 1-3650 天之间", code="AP_BAD_PACKAGE", status=400
+        )
+    return days
 
 
 class AccountPackageService:
@@ -466,17 +499,34 @@ class AccountPackageService:
             raise AccountPackageBusinessError("该账号包已在本机导入", code="AP_ALREADY_IMPORTED", status=409)
         grants = _normalize_grants(manifest.get("grants"))
         accounts = _validated_accounts(manifest, grants)
+        valid_days = _credential_valid_days(manifest)
+
+        from app.services.organization_code_service import OrganizationCodeService
 
         code = str(manifest.get("organization_code") or "")
-        if self.db.query(Organization.id).filter(Organization.code == code).first() is not None:
-            raise AccountPackageBusinessError("目标组织已存在", code="AP_ORG_CONFLICT", status=409)
+        parent_code = str(manifest.get("parent_code") or "").strip() or None
         parent = None
-        if manifest.get("parent_code"):
+        if parent_code:
             parent = self.db.query(Organization).filter(
-                Organization.code == manifest.get("parent_code")
+                Organization.code == parent_code
             ).first()
             if parent is None:
                 raise AccountPackageBusinessError("上级组织不存在", code="AP_ORG_NOT_FOUND", status=404)
+            # 业务层级只有省/市州/县市三级（level_1..3），县级下不得再建单位。
+            if (OrganizationCodeService.level_order(getattr(parent, "level", None)) or 0) >= 3:
+                raise AccountPackageBusinessError(
+                    "包内组织层级超过三级上限", code="AP_BAD_ORG_CODE", status=400
+                )
+        # 组织编码是跨机匹配主键，必须走与 POST /organizations 同一个落库校验入口：
+        # 格式/区划存在性/父子同属一次校验，避免账号包成为绕过校验的后门。
+        try:
+            code = OrganizationCodeService.validate_admin_code(code, parent_code)
+        except ValueError as exc:
+            raise AccountPackageBusinessError(
+                f"包内组织编码不合法：{exc}", code="AP_BAD_ORG_CODE", status=400
+            ) from exc
+        if self.db.query(Organization.id).filter(Organization.code == code).first() is not None:
+            raise AccountPackageBusinessError("目标组织已存在", code="AP_ORG_CONFLICT", status=409)
 
         org = Organization(
             code=code,
@@ -494,7 +544,6 @@ class AccountPackageService:
 
         users = []
         user_service = UserService(self.db)
-        valid_days = int((manifest.get("policy") or {}).get("credential_valid_days") or 30)
         credential_expires_at = utcnow() + timedelta(days=valid_days)
         for item in accounts:
             try:
@@ -529,10 +578,20 @@ class AccountPackageService:
         self.db.add(receipt)
         try:
             self.db.commit()
-        except SQLAlchemyError as exc:  # 唯一索引兜底并发 confirm
+        except IntegrityError as exc:  # 唯一索引兜底并发 confirm
             self.db.rollback()
             raise AccountPackageBusinessError(
                 "该账号包已在本机导入或写入冲突", code="AP_ALREADY_IMPORTED", status=409
+            ) from exc
+        except SQLAlchemyError as exc:
+            # 磁盘满 / 数据库锁 / NOT NULL 等真实故障不能伪装成“已导入”，
+            # 否则现场会反复重试同一个包而不去处理底层故障。
+            self.db.rollback()
+            logger.error("账号包导入落库失败", exc_info=True)
+            raise AccountPackageBusinessError(
+                "账号包写入数据库失败，请稍后重试或联系管理员",
+                code="AP_DB_ERROR",
+                status=500,
             ) from exc
         clear_cache()
         # 来源信任一旦由人工核对确认，就持久化到本机信任列表：后续同一签发机的包
@@ -561,8 +620,20 @@ class AccountPackageService:
             query = query.filter(AccountPackageExport.issuer_org_code == issuer_org_code)
         return query.order_by(AccountPackageExport.id.desc()).limit(limit).all()
 
-    def list_receipts(self) -> List[AccountPackageReceipt]:
-        return self.db.query(AccountPackageReceipt).order_by(AccountPackageReceipt.id.desc()).all()
+    def list_receipts(
+        self, limit: int = 200, offset: int = 0
+    ) -> List[AccountPackageReceipt]:
+        """回执列表（分页）；默认 200 条，避免台账增长后整表读入内存。"""
+        return (
+            self.db.query(AccountPackageReceipt)
+            .order_by(AccountPackageReceipt.id.desc())
+            .offset(max(0, int(offset)))
+            .limit(int(limit))
+            .all()
+        )
+
+    def count_receipts(self) -> int:
+        return int(self.db.query(AccountPackageReceipt.id).count() or 0)
 
     def revoke(self, package_id: str, reason: str) -> AccountPackageExport:
         record = self.db.query(AccountPackageExport).filter(

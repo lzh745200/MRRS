@@ -180,7 +180,13 @@ def test_admin_list_and_preview_errors(client, api_env, monkeypatch):
     try:
         listed = client.get("/api/v1/account-packages")
         assert listed.status_code == 200
-        assert client.get("/api/v1/account-packages/receipts").status_code == 200
+        receipts = client.get("/api/v1/account-packages/receipts?limit=1&offset=0")
+        assert receipts.status_code == 200
+        payload = receipts.json()["data"]
+        assert payload["limit"] == 1
+        assert payload["offset"] == 0
+        assert payload["total"] == 0
+        assert payload["items"] == []
     finally:
         app.dependency_overrides.clear()
 

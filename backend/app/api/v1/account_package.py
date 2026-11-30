@@ -197,11 +197,19 @@ def list_account_packages(
 
 @router.get("/receipts")
 def list_account_package_receipts(
+    limit: int = Query(200, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     _current_user: User = Depends(_require_admin),
     db: Session = Depends(get_db),
 ):
-    rows = AccountPackageService(db).list_receipts()
-    return success_response(data={"items": [row.to_dict(camel_case=False) for row in rows], "total": len(rows)})
+    service = AccountPackageService(db)
+    rows = service.list_receipts(limit=limit, offset=offset)
+    return success_response(data={
+        "items": [row.to_dict(camel_case=False) for row in rows],
+        "total": service.count_receipts(),
+        "limit": limit,
+        "offset": offset,
+    })
 
 
 @router.get("/authorization-catalog")

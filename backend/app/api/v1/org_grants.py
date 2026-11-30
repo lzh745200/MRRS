@@ -48,6 +48,7 @@ from app.services.grant_package_service import (
     apply_package,
     build_package,
     export_package_bytes,
+    parse_package,
 )
 from app.services.system_config_service import SystemConfigService
 from app.services.work_log_service import write_work_log
@@ -122,6 +123,19 @@ async def import_grant_package(
 
     # P2：授权包查重（内容哈希；重复且未 force → 409）
     checksum = assert_content_not_duplicate(db, content, force=force)
+
+    # P0：授权矩阵决定本组织的功能天花板，必须先确认调用者对该组织有管辖权。
+    # 只做 require_admin 时，部门级 admin 可导入自造包把自己的矩阵拉到与上级同级。
+    try:
+        parsed = parse_package(content)
+    except GrantPackageError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    target_org = db.query(Organization).filter(
+        Organization.code == parsed.get("org_code")
+    ).first()
+    if target_org is None:
+        raise HTTPException(status_code=404, detail="本机不存在授权包对应单位")
+    _require_admin_and_reach(db, current_user, target_org.id, "导入单位授权包")
 
     try:
         result = apply_package(

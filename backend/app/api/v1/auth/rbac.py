@@ -229,7 +229,7 @@ async def list_roles(
     skip: int = 0,
     limit: int = 50,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_admin()),
 ):
     """获取角色列表（分页）"""
     # 先查询总数
@@ -251,7 +251,7 @@ async def list_roles(
 async def get_role(
     role_id: str,
     db: Session = Depends(get_db),
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_admin()),
 ):
     """获取角色详情"""
     role = db.query(RbacRole).filter(RbacRole.id == role_id).first()
@@ -282,6 +282,13 @@ async def update_role(
         role = sess.query(RbacRole).filter(RbacRole.id == role_id).first()
         if not role:
             raise HTTPException(status_code=404, detail="角色不存在")
+        # 系统内置角色允许改描述（既有产品行为），但权限矩阵与启停状态是
+        # 角色默认值的事实源：任何 admin 改写会静默影响所有引用该角色的账号。
+        if getattr(role, "is_system", False) is True:
+            if role_data.permissions is not None:
+                raise HTTPException(status_code=400, detail="系统内置角色的权限不可修改")
+            if role_data.is_active is False:
+                raise HTTPException(status_code=400, detail="系统内置角色不可停用")
         # 兼容测试桩与历史数据：旧角色可能没有 code 列值（SQLAlchemy 模型允许 NULL）。
         _assert_role_not_reserved(
             name=role_data.name,

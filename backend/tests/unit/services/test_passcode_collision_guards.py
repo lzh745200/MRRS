@@ -43,7 +43,7 @@ class TestLevel3RebindCollision:
         db.commit.side_effect = _integrity_error()
 
         svc = mcs.MachineCodeService(db)
-        result = svc.verify_pass_code("SOMEPASSCODE", "NEWMC456")
+        result = svc.verify_pass_code("SOMEPASSCODE", "NEWMC456", allow_rebind=True)
 
         assert result is None
         # safe_commit 与 B3 处理各回滚一次；至少必须回滚，不能把脏会话留给调用方
@@ -70,11 +70,31 @@ class TestLevel3RebindCollision:
                 called["n"] += 1
 
             mp.setattr("app.services.work_log_service.write_work_log", _fake_wwl)
-            result = svc.verify_pass_code("SOMEPASSCODE", "NEWMC456")
+            result = svc.verify_pass_code("SOMEPASSCODE", "NEWMC456", allow_rebind=True)
 
         assert result is record
         assert record.machine_code == "NEWMC456"
         assert called["n"] == 1
+
+    def test_default_denies_rebind_for_other_machine(self):
+        """F4：未显式授权时，第 3 级回退不得把已绑定他机的记录改绑到当前机器。"""
+        record = MagicMock()
+        record.machine_code = "OLDMC123"
+        record.status = "pending"
+        record.organization_id = None
+
+        db = MagicMock()
+        q = MagicMock()
+        # 快路径（level1/2/3）命中 record 后返回 None；随后归一化回退再查一轮全 None
+        q.filter.return_value.first.side_effect = [None, None, record, None, None, None]
+        db.query.return_value = q
+
+        svc = mcs.MachineCodeService(db)
+        result = svc.verify_pass_code("SOMEPASSCODE", "NEWMC456")
+
+        assert result is None
+        assert record.machine_code == "OLDMC123"
+        db.commit.assert_not_called()
 
 
 class TestCreateRecordPassCodeCollision:

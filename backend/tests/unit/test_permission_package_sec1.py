@@ -209,6 +209,61 @@ def test_import_user_legacy_writes_clamped_role_for_non_privileged():
     assert user.data_scope == "org"
     assert stats["privileged_values_downgraded"] == 1
 
+def test_non_privileged_caller_without_org_rejects_cross_org_assignment():
+    """P0 回归：调用者无组织归属时，旧实现让守卫整体跳过（None 哨兵）。
+
+    fail-closed 后必须保持目标用户原组织不变，并把该条记为错误。
+    """
+    db = MagicMock()
+    target_org = SimpleNamespace(id=99, code="520100")
+    db.query.return_value.filter.return_value.first.return_value = target_org
+    svc = PermissionPackageService(db=db)
+    user = SimpleNamespace(
+        id=5, username="x", role="user", permissions="", data_scope="org", organization_id=1
+    )
+    svc._resolve_user_by_username_or_id = lambda *a, **kw: user
+    caller = SimpleNamespace(id=2, username="dept", organization_id=None)
+
+    stats: dict = {"user_legacy_updated": 0}
+    errors: list = []
+    svc._import_user_legacy(
+        [{"username": "x", "organization_id": 99, "organization_code": "520100"}],
+        stats,
+        errors,
+        merge_mode=False,
+        allow_privileged=False,
+        caller=caller,
+        apply_legacy_privileges=False,
+    )
+
+    assert user.organization_id == 1
+    assert any("不在调用者管辖范围内" in e for e in errors)
+    assert stats["user_legacy_updated"] == 0
+
+
+def test_non_privileged_without_caller_rejects_cross_org_assignment():
+    """caller 缺失同样是 fail-closed：不能因为拿不到调用者就跳过组织边界。"""
+    db = MagicMock()
+    target_org = SimpleNamespace(id=99, code="520100")
+    db.query.return_value.filter.return_value.first.return_value = target_org
+    svc = PermissionPackageService(db=db)
+    user = SimpleNamespace(
+        id=6, username="y", role="user", permissions="", data_scope="org", organization_id=2
+    )
+    svc._resolve_user_by_username_or_id = lambda *a, **kw: user
+
+    stats: dict = {"user_legacy_updated": 0}
+    errors: list = []
+    svc._import_user_legacy(
+        [{"username": "y", "organization_id": 99}],
+        stats, errors, merge_mode=False, allow_privileged=False,
+        caller=None, apply_legacy_privileges=False,
+    )
+
+    assert user.organization_id == 2
+    assert any("不在调用者管辖范围内" in e for e in errors)
+
+
 # ---------------- 出厂首装判定（_is_pristine_first_run） ----------------
 #
 # 2026-11-15 回归（打包后端实测）：``seed._seed_default_admin`` 每次启动都会补写
