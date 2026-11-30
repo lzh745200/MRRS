@@ -1,8 +1,8 @@
 # 帮扶管理信息系统
 
-> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.0
+> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.1
 
-![Version](https://img.shields.io/badge/version-1.19.0-blue)
+![Version](https://img.shields.io/badge/version-1.19.1-blue)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20ARM64-orange)
 ![Tests](https://img.shields.io/badge/tests-23%2C844-brightgreen)
@@ -392,8 +392,8 @@
 
 | 指标 | 结果 |
 |------|------|
-| 后端测试 | **16,219 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
-| 前端测试 | **7,652 passed**（353 个 `.test.ts`），0 失败 |
+| 后端测试 | **16,247 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
+| 前端测试 | **7,657 passed**（353 个 `.test.ts`），0 失败 |
 | 后端覆盖率 | **100%**（可覆盖集口径，门禁 `backend/.coveragerc` fail_under=100） |
 | 分支覆盖 | **100%**（`.coveragerc` `branch=True` 严格门禁 + 棘轮基线 100.0） |
 | 前端覆盖率 | **100%**（门禁 `vitest.config.ts` 12 组 glob 阈值 ×100） |
@@ -413,10 +413,10 @@
 | 深审台账 | OCR 2026-09-17 全量审查的 358 条 critical/high 已逐条复核（LIVE 337 条），本轮处置与遗留见 `deliverables/ocr-findings-ledger-2026-09-30.md` |
 | 真实 HTTP 探测 | 11 个探针脚本（`backend/tests/probe/`，覆盖认证/帮扶村/学校/经费/项目/政策/组织/报表/备份/审批/数据包），**与运行时刻/时区无关**（v1.12.11 起 `probe_r10` 的 `next_send_at` 断言按本地语义解析带偏移的 ISO） |
 
-> **上次全量验证**: 2026-11-29（v1.18.68）— 后端 **16,207** 用例（12 段串行 **16,207 passed / 0 skipped**；
-> CI 4 分片矩阵为最终口径）、前端 **353 个 `.test.ts` / 7,637 用例**、
+> **本次全量验证**: 2026-11-30（v1.19.1）— 后端 **16,247** 用例（CI 4 分片矩阵为最终口径，0 skipped）、
+> 前端 **353 个 `.test.ts` / 7,657 用例**、
 > Electron 外壳 **23 用例**；质量门禁脚本 **42/42 PASS**。
-> 覆盖率语句 **100.00%**（50,046/50,046）；分支 **100.00%**（12,784/12,784，0 partial）。
+> 覆盖率语句 **100.00%**（50,395/50,395）；分支 **100.00%**（12,904/12,904，0 partial）。
 > flake8 app 0 / vue-tsc 0 / 源码 eslint 0；Alembic 单 head（73 版本）；
 > 三层对齐、菜单对齐、同步覆盖率、零断言棘轮、迁移自证等门禁全绿。
 

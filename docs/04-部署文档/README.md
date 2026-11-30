@@ -1,4 +1,4 @@
-# 部署文档 v1.19.0
+# 部署文档 v1.19.1
 
 ## 快速链接
 
@@ -12,7 +12,7 @@
 | **升级/回滚（全平台）** | — | — | [离线升级与回滚指南](OFFLINE_UPGRADE.md) |
 | **安装后起不来 / 打包态排障** | — | — | [打包态启动排障与离线包验证](06-打包态启动排障与离线包验证.md)（环境变量清单 / difflib 事故 / 冻结模块自检 / 冒烟命令） |
 | **交付前清空业务数据** | — | — | [运行数据重置](07-运行数据重置.md)（归档后清空库/附件/备份/日志，保留密钥；高危，需 `--yes`） |
-| **本版发布说明** | — | — | [RELEASE_NOTES-v1.19.0](RELEASE_NOTES-v1.19.0.md)（系统管理收敛 / 账号包长期有效 / 导入不改超管口令 / 密码找回文案校准） |
+| **本版发布说明** | — | — | [RELEASE_NOTES-v1.19.1](RELEASE_NOTES-v1.19.1.md)（安全边界加固 / 导入导出健壮性 / 前端错误态与上限收敛） |
 | **首次登录与出厂口令（仅部署负责人）** | — | — | [首次登录与出厂口令](01-Windows部署/首次登录与出厂口令.md)（口令值 / 保密部署 / 遗失处理 / 交付验证） |
 | **上一版发布说明** | — | — | [RELEASE_NOTES-v1.18.43](RELEASE_NOTES-v1.18.43.md)（系统管理优化批次 + 升级与验证口径） |
 | **更早版本** | — | — | [RELEASE_NOTES-v1.18.42](RELEASE_NOTES-v1.18.42.md)（首装权限包导入修复：出厂种子账号等价空库） |
@@ -97,14 +97,14 @@
 - 生产建议：在反向代理层对 `/uploads/` 加 `auth_request` 或签名 URL；不要把后端端口直接暴露到公网。
   如使用 Nginx，至少限制来源网段并禁用目录列表（目录列表默认已关闭）。
 
-## 本版发布物（v1.19.0，2026-11-29）
+## 本版发布物（v1.19.1，2026-11-30）
 
-- **Windows x64**：`MRRS-Setup-1.19.0-x64.exe`（NSIS，含 `latest.yml` / `.blockmap` 供增量更新）。
-- **Linux ARM64（麒麟）**：`MRRS-Setup-1.19.0-arm64.deb` 与 standalone
-  `assistance-management-system_1.19.0_arm64.deb`（Electron DEB 继续刷新 hicolor 图标缓存与 UKUI 用户缓存）。
+- **Windows x64**：`MRRS-Setup-1.19.1-x64.exe`（NSIS，含 `latest.yml` / `.blockmap` 供增量更新）。
+- **Linux ARM64（麒麟）**：`MRRS-Setup-1.19.1-arm64.deb` 与 standalone
+  `assistance-management-system_1.19.1_arm64.deb`（Electron DEB 继续刷新 hicolor 图标缓存与 UKUI 用户缓存）。
 - 本版新增迁移 `account_package_long_term_001`（账号包有效期可为“长期”）；启动时自动执行。
 - 本版调整账号包导入规则：不再要求/不再修改本机超级管理员口令，也不让出厂口令失效。
-- 安装包与校验值以 GitHub Release `v1.19.0` 页面为准；升级前请先备份
+- 安装包与校验值以 GitHub Release `v1.19.1` 页面为准；升级前请先备份
   `backend/data/rural_revitalization.db` 与上传目录。
 
 ## 历史发布物（v1.18.34，2026-11-02）
