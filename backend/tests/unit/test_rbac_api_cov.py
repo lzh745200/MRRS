@@ -470,10 +470,11 @@ class TestReservedRoleNames:
         assert "系统内置" in detail or "保留" in detail, detail
 
     def test_update_system_role_keeps_reserved_name_allowed(self, rbac_client):
-        """系统角色保留名未变更时，仍可更新描述/权限等其它字段。"""
+        """系统角色保留名未变更时，仍可更新描述等非权限字段。"""
         _as_user(rbac_client, _user())
         _use_db(rbac_client, MagicMock())
         role = MagicMock()
+        role.is_system = True
         role.name = "admin"
         role.code = "ADMIN"
         role.description = "old"
