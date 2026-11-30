@@ -370,19 +370,43 @@ class TestCamelDispatchResponsePatching:
 
 class TestMachineCodeThirdFallback:
 
-    def test_third_fallback_updates_machine_code(self):
+    def _record(self):
         from app.models.machine_code import MachineCode
-        from app.services.machine_code_service import MachineCodeService
 
-        db = _mock_db()
-        record = MachineCode(
+        return MachineCode(
             machine_code="old-machine-code",
             pass_code="PC-1234-5678-9012-3456-7890-ABCD-EF01",
             status="pending",
         )
+
+    def test_third_fallback_updates_machine_code(self):
+        """超管入口显式 allow_rebind=True 时，第三级回退改绑并返回记录。"""
+        from app.services.machine_code_service import MachineCodeService
+
+        db = _mock_db()
+        record = self._record()
         db.query.return_value.filter.return_value.first.side_effect = [None, None, record]
         svc = MachineCodeService(db=db)
-        result = svc.verify_pass_code("PC-1234-5678-9012-3456-7890-ABCD-EF01", "new-machine-code")
+        result = svc.verify_pass_code(
+            "PC-1234-5678-9012-3456-7890-ABCD-EF01", "new-machine-code", allow_rebind=True
+        )
         assert result is record
         assert record.machine_code == "new-machine-code"
+
+    def test_third_fallback_denied_without_explicit_rebind(self):
+        """F4：默认（注册/自助入口）不得把已绑他机的记录改绑到当前机器。"""
+        from app.services.machine_code_service import MachineCodeService
+
+        db = _mock_db()
+        record = self._record()
+        # 原文三次查询命中 record 后返回 None；归一化回退再查三次
+        db.query.return_value.filter.return_value.first.side_effect = [
+            None, None, record, None, None, None,
+        ]
+        svc = MachineCodeService(db=db)
+        result = svc.verify_pass_code(
+            "PC-1234-5678-9012-3456-7890-ABCD-EF01", "new-machine-code"
+        )
+        assert result is None
+        assert record.machine_code == "old-machine-code"
 
