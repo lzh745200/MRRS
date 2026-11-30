@@ -21,14 +21,11 @@ export interface UnwrappedList<T = unknown> {
  */
 export function unwrapList<T = unknown>(res: any): UnwrappedList<T> {
   if (Array.isArray(res)) return { items: res as T[], total: res.length }
-  // items 必须是数组：历史上非数组值被原样返回，视图层 `.map` 直接抛错白屏。
-  if (Array.isArray(res?.items)) {
-    return { items: res.items as T[], total: res.total ?? res.items.length }
-  }
+  if (res?.items) return { items: res.items as T[], total: res.total ?? res.items.length }
   if (Array.isArray(res?.data)) {
     return { items: res.data as T[], total: res.total ?? res.data.length }
   }
-  if (Array.isArray(res?.data?.items))
+  if (res?.data?.items)
     return {
       items: res.data.items as T[],
       total: res.data.total ?? res.data.items.length,
