@@ -54,7 +54,12 @@ describe('YearlyOverview 页面挂载（setAttribute 崩溃回归）', () => {
           'el-button': true,
           'el-tag': true,
           'el-card': { template: '<div><slot /></div>' },
-          'el-dialog': { template: '<div v-if="modelValue"><slot /></div>' },
+          'el-dialog': {
+            // 必须声明 props：模板引用的 modelValue 未声明会触发
+            // "Property "modelValue" was accessed during render but is not defined"
+            props: ['modelValue'],
+            template: '<div v-if="modelValue"><slot /></div>',
+          },
           'el-skeleton': true,
           'el-empty': true,
         },
@@ -80,7 +85,12 @@ describe('YearlyOverview 页面挂载（setAttribute 崩溃回归）', () => {
           'el-button': true,
           'el-tag': true,
           'el-card': { template: '<div><slot /></div>' },
-          'el-dialog': { template: '<div v-if="modelValue"><slot /></div>' },
+          'el-dialog': {
+            // 必须声明 props：模板引用的 modelValue 未声明会触发
+            // "Property "modelValue" was accessed during render but is not defined"
+            props: ['modelValue'],
+            template: '<div v-if="modelValue"><slot /></div>',
+          },
           'el-skeleton': true,
           'el-empty': true,
         },

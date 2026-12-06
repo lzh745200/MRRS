@@ -216,7 +216,7 @@ import EmptyState from '@/components/business/EmptyState/EmptyState.vue'
 import { unwrapList } from '@/utils/unwrapList'
 import { logger } from '@/utils/logger'
 
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, markRaw } from 'vue'
 import { useRouterSafe } from '@/composables/useRouterSafe'
 import { useUserStore } from '@/stores/user'
 import { isAdminUser } from '@/utils/roleAccess'
@@ -250,16 +250,37 @@ const currentDate = new Date().toLocaleDateString('zh-CN', {
   weekday: 'long',
 })
 
+// 图标组件必须 markRaw：放进 ref() 会被 Vue 深度响应式化，
+// 渲染 <component :is="stat.icon"> 时会触发
+// "Vue received a Component that was made a reactive object" 告警并带来额外开销。
 const adminStats = ref([
-  { label: '用户总数', value: 0, icon: UserFilled, trend: '', trendClass: 'stable' },
+  {
+    label: '用户总数',
+    value: 0,
+    icon: markRaw(UserFilled),
+    trend: '',
+    trendClass: 'stable',
+  },
   // 「今日活跃」取审计统计的 active_users（真实指标）；接口失败时回落 '--' 而非 0，
   // 避免把"取不到"伪装成"今天没人活跃"。
-  { label: '今日活跃', value: '--', icon: CircleCheck, trend: '', trendClass: 'stable' },
-  { label: '数据记录', value: 0, icon: DataAnalysis, trend: '', trendClass: 'stable' },
+  {
+    label: '今日活跃',
+    value: '--',
+    icon: markRaw(CircleCheck),
+    trend: '',
+    trendClass: 'stable',
+  },
+  {
+    label: '数据记录',
+    value: 0,
+    icon: markRaw(DataAnalysis),
+    trend: '',
+    trendClass: 'stable',
+  },
   {
     label: '系统运行',
     value: '--',
-    icon: Cpu,
+    icon: markRaw(Cpu),
     trend: '',
     trendClass: 'stable',
   },

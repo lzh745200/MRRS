@@ -637,34 +637,55 @@ it('createPolicy 响应非 200 → 抛错提示', async () => {
 })
 
 describe('提交失败分支', () => {
-  it('updatePolicy code!=200 → 抛错', async () => {
+  it('编辑模式：updatePolicy code!=200 → 错误提示且不跳转', async () => {
+    // 必须用真实机制进入编辑模式：isEdit 是 computed，写 vm.isEdit 无效
+    // （Vue 会告警 "computed value is readonly" 并静默丢弃），
+    // 旧用例正是靠这种无效写入"通过"的，实际从未走到 updatePolicy 分支。
+    routeBox.params = { id: '5' }
+    policyStore.current = { id: 5, title: 't' }
     const wrapper = mountComp()
     await flushPromises()
     const vm = wrapper.vm as any
-    vm.isEdit = true
-    ;(vm as any).policyStore.updatePolicy = vi.fn().mockResolvedValue({ code: 400 })
-    await vm.handleSubmit().catch(() => {})
+    vm.formData.title = 'T'
+    policyStore.updatePolicy.mockResolvedValueOnce({ code: 400, message: '更新被拒' })
+    await vm.handleSubmit()
+    await flushPromises()
+    expect(policyStore.updatePolicy).toHaveBeenCalledWith(
+      5,
+      expect.objectContaining({ title: 'T' })
+    )
+    expect(ElMessage.error).toHaveBeenCalledWith('更新被拒')
+    expect(pushSafeMock).not.toHaveBeenCalledWith('/policies')
     wrapper.unmount()
   })
-  it('createPolicy code200 但 data 空 → 抛错', async () => {
+  it('新增模式：createPolicy code200 但 data 空 → 错误提示且不跳转', async () => {
     const wrapper = mountComp()
     await flushPromises()
     const vm = wrapper.vm as any
-    vm.isEdit = false
-    ;(vm as any).policyStore.createPolicy = vi.fn().mockResolvedValue({ code: 200, data: null })
-    await vm.handleSubmit().catch(() => {})
+    vm.formData.title = 'T'
+    policyStore.createPolicy.mockResolvedValueOnce({ code: 200, data: null })
+    await vm.handleSubmit()
+    await flushPromises()
+    expect(policyStore.createPolicy).toHaveBeenCalled()
+    expect(ElMessage.error).toHaveBeenCalledWith('新增失败，请稍后重试')
+    expect(pushSafeMock).not.toHaveBeenCalledWith('/policies')
     wrapper.unmount()
   })
 })
 
 describe('更新成功分支', () => {
-  it('updatePolicy code 200 → 成功提示', async () => {
+  it('编辑模式：updatePolicy code 200 → 成功提示并跳转列表', async () => {
+    routeBox.params = { id: '5' }
+    policyStore.current = { id: 5, title: 't' }
     const wrapper = mountComp()
     await flushPromises()
     const vm = wrapper.vm as any
-    vm.isEdit = true
-    ;(vm as any).policyStore.updatePolicy = vi.fn().mockResolvedValue({ code: 200 })
-    await vm.handleSubmit().catch(() => {})
+    vm.formData.title = 'T'
+    policyStore.updatePolicy.mockResolvedValueOnce({ code: 200, data: { id: 5 } })
+    await vm.handleSubmit()
+    await flushPromises()
+    expect(ElMessage.success).toHaveBeenCalledWith('更新成功')
+    expect(pushSafeMock).toHaveBeenCalledWith('/policies')
     wrapper.unmount()
   })
 })

@@ -246,7 +246,7 @@ def _is_mock_object(obj) -> bool:
 
 
 @pytest.fixture(autouse=True)
-def _rollback_app_module_swaps(request):
+def _rollback_app_module_swaps(request, monkeypatch):
     _allowed = request.node.get_closest_marker(_MODULE_SWAP_MARKER) is not None
     snapshot = {
         k: v for k, v in sys.modules.items() if k == "app" or k.startswith("app.")
@@ -254,6 +254,15 @@ def _rollback_app_module_swaps(request):
     yield
     if _allowed:
         return
+
+    # 本夹具先于 monkeypatch 收尾（实测顺序），因此 monkeypatch.setitem(sys.modules, ...)
+    # 在这里仍显示为"未还原"。这些键由 monkeypatch 自己负责还原，守卫不再重复处理，
+    # 否则按守卫自己给出的建议（改用 monkeypatch）改完仍会告警，形成假阳性。
+    _mp_keys = {
+        name
+        for dic, name, _old in getattr(monkeypatch, "_setitem", ())
+        if dic is sys.modules
+    }
 
     import warnings as _warnings
 
@@ -276,6 +285,8 @@ def _rollback_app_module_swaps(request):
 
     # ① 快照里有的：被删除 或 被替换成 Mock → 还原
     for name, original in snapshot.items():
+        if name in _mp_keys:
+            continue
         current = sys.modules.get(name)
         if current is original:
             continue
@@ -284,7 +295,7 @@ def _rollback_app_module_swaps(request):
 
     # ② 快照里没有的（用例内**首次导入**）：若现在是 Mock → 删掉，让下次 import 重新加载
     for name, current in list(sys.modules.items()):
-        if name in snapshot:
+        if name in snapshot or name in _mp_keys:
             continue
         if not (name == "app" or name.startswith("app.")):
             continue

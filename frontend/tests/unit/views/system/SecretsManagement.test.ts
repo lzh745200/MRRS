@@ -98,7 +98,13 @@ async function mountComp() {
           template:
             '<select class="el-select-stub" @change="$emit(\'update:modelValue\', $event.target.value)"><slot /></select>',
         },
-        'el-option': { name: 'ElOption', template: '<option :value="value"><slot /></option>' },
+        'el-option': {
+          name: 'ElOption',
+          // 必须声明 props：模板里引用的 value/label 未声明会触发
+          // "Property "value" was accessed during render but is not defined on instance"
+          props: ['value', 'label', 'disabled'],
+          template: '<option :value="value"><slot /></option>',
+        },
         'el-input-number': {
           name: 'ElInputNumber',
           props: ['modelValue'],

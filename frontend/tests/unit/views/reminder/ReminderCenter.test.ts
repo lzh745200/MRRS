@@ -23,7 +23,11 @@ vi.mock('@/api/reminders', () => ({
 }))
 
 vi.mock('element-plus', () => ({ ElMessage: mocks.message, ElMessageBox: mocks.messageBox }))
-vi.mock('@element-plus/icons-vue', () => ({ RefreshRight: { name: 'RefreshRight' } }))
+// 图标替身必须带 template：只有 name 的对象会被 Vue 判为
+// "Component is missing template or render function" 并在每次渲染时告警。
+vi.mock('@element-plus/icons-vue', () => ({
+  RefreshRight: { name: 'RefreshRight', template: '<i class="icon-refresh-right" />' },
+}))
 vi.mock('@/composables/useRouterSafe', () => ({
   useRouterSafe: () => ({ pushSafe: mocks.pushSafe }),
 }))

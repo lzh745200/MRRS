@@ -506,28 +506,25 @@ class TestLockBudget:
 
 
 class TestComplianceCheck:
-    def test_success(self, client, project):
+    def test_success(self, client, project, monkeypatch):
         import sys
         mock_mod = Mock()
         mock_mod.run_compliance_check.return_value = {"status": "pass"}
-        sys.modules['app.services.compliance_engine'] = mock_mod
-        try:
-            resp = client.get(f"/api/v1/fund-lifecycle/compliance-check/{project.id}")
-            assert resp.status_code == 200
-            assert resp.json()["data"]["status"] == "pass"
-        finally:
-            sys.modules.pop('app.services.compliance_engine', None)
+        # monkeypatch.setitem 会在用例结束后还原原模块对象；
+        # 旧的 try/finally + pop 会把真实模块从 sys.modules 里删掉，
+        # 后续用例会拿到全新模块实例（conftest 的 test-isolation 守卫已告警过）。
+        monkeypatch.setitem(sys.modules, 'app.services.compliance_engine', mock_mod)
+        resp = client.get(f"/api/v1/fund-lifecycle/compliance-check/{project.id}")
+        assert resp.status_code == 200
+        assert resp.json()["data"]["status"] == "pass"
 
-    def test_fail(self, client, project):
+    def test_fail(self, client, project, monkeypatch):
         import sys
         mock_mod = Mock()
         mock_mod.run_compliance_check.return_value = {"status": "fail", "issues": ["超支"]}
-        sys.modules['app.services.compliance_engine'] = mock_mod
-        try:
-            resp = client.get(f"/api/v1/fund-lifecycle/compliance-check/{project.id}")
-            assert resp.json()["data"]["status"] == "fail"
-        finally:
-            sys.modules.pop('app.services.compliance_engine', None)
+        monkeypatch.setitem(sys.modules, 'app.services.compliance_engine', mock_mod)
+        resp = client.get(f"/api/v1/fund-lifecycle/compliance-check/{project.id}")
+        assert resp.json()["data"]["status"] == "fail"
 
 
 class TestBudgetAggregation:
@@ -1257,20 +1254,17 @@ class TestMonitoringDeviation:
         resp = client.get("/api/v1/fund-lifecycle/monitoring/deviation/999")
         assert resp.status_code == 404
 
-    def test_with_report(self, client, project, fund, db_session):
+    def test_with_report(self, client, project, fund, db_session, monkeypatch):
         import sys
         mock_mod = Mock()
         mock_mod.generate_deviation_report.return_value = {"report": "data"}
-        sys.modules['app.services.fund_report_generator'] = mock_mod
-        try:
-            fund.approved_amount = Decimal("100.00")
-            fund.amount = Decimal("100.00")
-            db_session.flush()
-            resp = client.get(f"/api/v1/fund-lifecycle/monitoring/deviation/{project.id}?generate_report=true")
-            assert resp.status_code == 200
-            assert "report" in resp.json()["data"]
-        finally:
-            sys.modules.pop('app.services.fund_report_generator', None)
+        monkeypatch.setitem(sys.modules, 'app.services.fund_report_generator', mock_mod)
+        fund.approved_amount = Decimal("100.00")
+        fund.amount = Decimal("100.00")
+        db_session.flush()
+        resp = client.get(f"/api/v1/fund-lifecycle/monitoring/deviation/{project.id}?generate_report=true")
+        assert resp.status_code == 200
+        assert "report" in resp.json()["data"]
 
     def test_deviation_rate_persisted(self, client, project, fund, db_session):
         """深审 LIVE：偏差率此前只 flush 不提交，会话关闭即回滚丢失。"""
@@ -1351,28 +1345,22 @@ class TestListAnomalies:
 
 
 class TestDetectAnomalies:
-    def test_success(self, client, project):
+    def test_success(self, client, project, monkeypatch):
         import sys
         mock_mod = Mock()
         mock_mod.detect_anomalies.return_value = [{"id": 1}]
-        sys.modules['app.services.fund_anomaly_detector'] = mock_mod
-        try:
-            resp = client.post(f"/api/v1/fund-lifecycle/anomalies/detect/{project.id}")
-            assert resp.status_code == 200
-            assert resp.json()["data"]["new_count"] == 1
-        finally:
-            sys.modules.pop('app.services.fund_anomaly_detector', None)
+        monkeypatch.setitem(sys.modules, 'app.services.fund_anomaly_detector', mock_mod)
+        resp = client.post(f"/api/v1/fund-lifecycle/anomalies/detect/{project.id}")
+        assert resp.status_code == 200
+        assert resp.json()["data"]["new_count"] == 1
 
-    def test_empty(self, client, project):
+    def test_empty(self, client, project, monkeypatch):
         import sys
         mock_mod = Mock()
         mock_mod.detect_anomalies.return_value = []
-        sys.modules['app.services.fund_anomaly_detector'] = mock_mod
-        try:
-            resp = client.post(f"/api/v1/fund-lifecycle/anomalies/detect/{project.id}")
-            assert resp.json()["data"]["new_count"] == 0
-        finally:
-            sys.modules.pop('app.services.fund_anomaly_detector', None)
+        monkeypatch.setitem(sys.modules, 'app.services.fund_anomaly_detector', mock_mod)
+        resp = client.post(f"/api/v1/fund-lifecycle/anomalies/detect/{project.id}")
+        assert resp.json()["data"]["new_count"] == 0
 
     def test_cross_org_project_404(self, client, project):
         """深审 LIVE：异常检测只校验角色，可对他组织项目跑检测并落库异常记录。"""
@@ -1892,29 +1880,23 @@ class TestVerifyAsset:
 
 
 class TestPerformanceReport:
-    def test_success(self, client, project):
+    def test_success(self, client, project, monkeypatch):
         import sys
         mock_mod = Mock()
         mock_mod.generate_performance_report.return_value = {"score": 90}
-        sys.modules['app.services.performance_evaluator'] = mock_mod
-        try:
-            resp = client.get(f"/api/v1/fund-lifecycle/performance-report/{project.id}")
-            assert resp.json()["data"]["score"] == 90
-        finally:
-            sys.modules.pop('app.services.performance_evaluator', None)
+        monkeypatch.setitem(sys.modules, 'app.services.performance_evaluator', mock_mod)
+        resp = client.get(f"/api/v1/fund-lifecycle/performance-report/{project.id}")
+        assert resp.json()["data"]["score"] == 90
 
 
 class TestFeasibilityReport:
-    def test_success(self, client, project):
+    def test_success(self, client, project, monkeypatch):
         import sys
         mock_mod = Mock()
         mock_mod.generate_feasibility_report.return_value = {"investment": 500.0}
-        sys.modules['app.services.fund_report_generator'] = mock_mod
-        try:
-            resp = client.get(f"/api/v1/fund-lifecycle/feasibility-report/{project.id}")
-            assert resp.json()["data"]["investment"] == 500.0
-        finally:
-            sys.modules.pop('app.services.fund_report_generator', None)
+        monkeypatch.setitem(sys.modules, 'app.services.fund_report_generator', mock_mod)
+        resp = client.get(f"/api/v1/fund-lifecycle/feasibility-report/{project.id}")
+        assert resp.json()["data"]["investment"] == 500.0
 
 
 # =====================================================================

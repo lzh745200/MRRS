@@ -729,24 +729,34 @@ describe('无效项目守卫', () => {
 
 describe('无项目守卫分支', () => {
   it('handleInitiate 无项目 → 直接返回', async () => {
+    // projectId / invalidProject 都是 computed：写 vm.projectId 会被 Vue 丢弃
+    // （告警 "computed value is readonly"），必须通过路由参数让守卫真正生效。
+    routeParams.projectId = ''
     const wrapper = mountComp()
     await flushPromises()
     const vm = wrapper.vm as any
-    vm.projectId = null
+    expect(vm.invalidProject).toBe(true)
     await vm.handleInitiate()
+    expect(api.initiate).not.toHaveBeenCalled()
+    expect(ElMessage.warning).toHaveBeenCalled()
     expect(vm.loading).toBe(false)
+    routeParams.projectId = '1'
     wrapper.unmount()
   })
 })
 
 describe('无效项目守卫分支', () => {
   it('invalidProject=true → handleInitiate 直接返回', async () => {
+    routeParams.projectId = '0'
     const wrapper = mountComp()
     await flushPromises()
     const vm = wrapper.vm as any
-    vm.invalidProject = true
+    expect(vm.invalidProject).toBe(true)
     await vm.handleInitiate()
+    expect(api.initiate).not.toHaveBeenCalled()
+    expect(ElMessage.warning).toHaveBeenCalled()
     expect(vm.loading).toBe(false)
+    routeParams.projectId = '1'
     wrapper.unmount()
   })
 })

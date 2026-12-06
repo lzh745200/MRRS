@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { markRaw } from 'vue'
 import StatsCard from '@/components/common/StatsCard.vue'
 
-const DummyIcon = { template: '<svg class="dummy-icon"><path /></svg>' }
+// markRaw：组件对象作为 prop 传入时若被响应式化，渲染 <component :is="icon"> 会告警
+const DummyIcon = markRaw({ template: '<svg class="dummy-icon"><path /></svg>' })
 
 const stubs = { 'el-icon': { name: 'ElIcon', template: '<i class="el-icon"><slot /></i>' } }
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, markRaw } from 'vue'
 import { mount } from '@vue/test-utils'
 import { setActivePinia, createPinia } from 'pinia'
 import { useAutoLock } from '@/composables/useAutoLock'
@@ -28,7 +28,8 @@ vi.mock('@/api/dataPackage', () => ({
   deleteDataPackage: (...args: any[]) => mockDeleteDataPackage(...args),
 }))
 
-const DummyIcon = { template: '<svg class="dummy-icon"><path /></svg>' }
+// markRaw：组件对象作为 prop 传入时若被响应式化，渲染 <component :is="icon"> 会告警
+const DummyIcon = markRaw({ template: '<svg class="dummy-icon"><path /></svg>' })
 
 const stubs = { 'el-icon': { name: 'ElIcon', template: '<i class="el-icon"><slot /></i>' } }
 

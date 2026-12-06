@@ -80,13 +80,27 @@ def count_frontend_test_files() -> int:
 
 
 def count_backend_tests() -> int | None:
-    """后端用例总数（需 collect，约 30s；失败返回 None 表示跳过）。"""
+    """后端用例总数（需 collect，约 30s；失败返回 None）。
+
+    失败原因必须打印出来：历史上 CI 的 stack-alignment 作业只装了
+    `backend/requirements.txt`（没有 pytest），`pytest --collect-only` 直接
+    "No module named pytest"，本函数返回 None 后门禁**静默跳过**这条断言，
+    于是"文档数字是门禁"实际从未在 CI 生效（2026-12-06 审计发现）。
+    """
     proc = subprocess.run(
         [sys.executable, "-m", "pytest", "tests", "--collect-only", "-q"],
         cwd=str(BACKEND), capture_output=True, text=True,
         encoding="utf-8", errors="replace",
     )
     if proc.returncode not in (0, 5):
+        tail = "\n".join(
+            (proc.stdout or "").splitlines()[-6:] + (proc.stderr or "").splitlines()[-6:]
+        )
+        print(
+            f"[warn] pytest --collect-only 失败（exit={proc.returncode}），"
+            f"后端用例数实测不可得。输出尾部：\n{tail}",
+            file=sys.stderr,
+        )
         return None
     m = re.search(r"(\d+)\s+tests?\s+collected", proc.stdout or "")
     return int(m.group(1)) if m else None
@@ -155,7 +169,15 @@ def main() -> int:
             problems.append(f"  {name}: 实测失败（{type(exc).__name__}: {exc}）")
             continue
         if actual is None:
-            print(f"[skip] {name}: 实测不可得")
+            # 显式 --full 时必须 fail-closed：实测不可得说明环境缺依赖或 collect 报错，
+            # 此时"跳过"会让门禁形同虚设（2026-12-06 审计：CI 曾长期静默跳过本条）。
+            if needs_full and args.full:
+                problems.append(
+                    f"  {name}: 实测不可得（fail-closed：pytest --collect-only 失败，"
+                    f"原因见上方 [warn]；请先补齐测试依赖再跑 --full）"
+                )
+            else:
+                print(f"[skip] {name}: 实测不可得")
             continue
         documented = _to_int(match.group(1))
         if documented == actual:
