@@ -1,8 +1,8 @@
 # 帮扶管理信息系统
 
-> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.1
+> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.2
 
-![Version](https://img.shields.io/badge/version-1.19.1-blue)
+![Version](https://img.shields.io/badge/version-1.19.2-blue)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20ARM64-orange)
 ![Tests](https://img.shields.io/badge/tests-23%2C844-brightgreen)
@@ -413,7 +413,7 @@
 | 深审台账 | OCR 2026-09-17 全量审查的 358 条 critical/high 已逐条复核（LIVE 337 条），本轮处置与遗留见 `deliverables/ocr-findings-ledger-2026-09-30.md` |
 | 真实 HTTP 探测 | 11 个探针脚本（`backend/tests/probe/`，覆盖认证/帮扶村/学校/经费/项目/政策/组织/报表/备份/审批/数据包），**与运行时刻/时区无关**（v1.12.11 起 `probe_r10` 的 `next_send_at` 断言按本地语义解析带偏移的 ISO） |
 
-> **本次全量验证**: 2026-12-06（v1.19.1 + 全量审计修复）— 后端 **16,247** 用例（本地 6 段独立进程实测，0 skipped）、
+> **本次全量验证**: 2026-12-06（v1.19.2）— 后端 **16,247** 用例（本地 6 段独立进程实测，0 skipped）、
 > 前端 **353 个 `.test.ts` / 7,660 用例**、
 > Electron 外壳 **23 用例**；质量门禁脚本 **42/42 PASS**。
 > 覆盖率语句 **100.00%**（50,395/50,395）；分支 **100.00%**（12,904/12,904，0 partial）。

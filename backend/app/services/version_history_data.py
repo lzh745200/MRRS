@@ -4967,4 +4967,39 @@ VERSION_HISTORY_DATA = [
             ),
         ],
     },
+    {
+        "version": "1.19.2",
+        "date": "2026-12-06",
+        "description": "全量审计修复、仓库清理与供应链加固",
+        "features": [
+            (
+                "门禁失效（CI 静默跳过）：check_doc_numbers.py 在 --full 下改为 fail-closed 并打印 collect 失败原因；stack-alignment 作"
+                "业补装 requirements-dev.txt——此前该作业没有 pytest，pytest --collect-only 失败后门禁打印\"[skip] 实测不可得\"并通过，\"后端"
+                "用例数\"断言在 CI 从未真正生效。"
+            ),
+            (
+                "后端测试污染：test_fund_lifecycle_api.py 6 个用例改用 monkeypatch.setitem 替换 sys.modules 模块（原 finally: pop"
+                " 会删掉真实模块，后续用例重新 import 得到全新实例）。"
+            ),
+            "隔离守卫假阳性：tests/conftest.py 守卫跳过 monkeypatch 已登记的键。",
+            (
+                "前端响应式图标：AdminDashboard.vue 图标改 markRaw，消除 736 次\"Component that was made a reactive object\" 告"
+                "警。"
+            ),
+            "无效断言：policies/Edit.test.ts（3 例）与 funds/Lifecycle.test.ts（2 例）改为通过路由参数进入目标分支并补齐断言。",
+            "测试桩缺陷：StatsCard / ReminderCenter / SecretsManagement / YearlyOverview 桩补齐 props 与 template。",
+            (
+                "升级 dompurify 3.4.17 → 3.5.1，修复两条高危 mXSS 绕过（GHSA-qm7q-q8h9-jg8q / GHSA-hrxw-jjj6-2g2j）；npm audi"
+                "t --omit=dev --audit-level=high 归零。"
+            ),
+            (
+                "scripts/archive/（24 个已归档的一次性迁移/修复脚本）、scripts/poll_ci_once.py（硬编码旧流水线的一次性轮询脚本）、backend/tests/un"
+                "it/_debug_task.py（未被 pytest 收集且无引用的调试用例）。"
+            ),
+            (
+                "docs/ppt-1.18.39/、docs/ppt-1.18.48/（旧版本更新说明 PPT 快照），并同步 docs/INDEX.md、项目文件结构说明.md、.flake8 与 CI"
+                " flake8 步骤。"
+            ),
+        ],
+    },
 ]

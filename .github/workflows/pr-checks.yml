@@ -604,8 +604,7 @@ jobs:
       # 运维脚本同一口径零错误门禁。复杂度阈值放宽到 40：scripts/ 下多为一次性
       # 流程脚本（清理/打包审计/分段测试执行器），main() 天然较长；其余规则
       # （未用导入、重复导入、空行、EOF 换行、行内换行运算符等）与 app/ 一致。
-      # scripts/archive/ 为已归档的一次性迁移脚本，与仓库根 .flake8 的 exclude 保持一致。
-      - run: cd backend && python -m flake8 ../scripts/ --max-line-length=120 --count --max-complexity=40 --exclude ../scripts/archive
+      - run: cd backend && python -m flake8 ../scripts/ --max-line-length=120 --count --max-complexity=40
       # mypy 类型检查（非阻断，但报告类型问题）
       - name: mypy type check
         run: cd backend && python -m mypy app/ --config-file=mypy.ini --ignore-missing-imports || true
