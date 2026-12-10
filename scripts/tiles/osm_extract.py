@@ -203,7 +203,7 @@ ZOOM_TOLERANCE_PX = (0.5, 0.8, 0.5)  # (线, 环, 洞)
 EARTH_CIRCUMFERENCE_M = 40075016.686
 
 
-def zoom_tolerances(target_zoom: int, ref_lat: float):
+def zoom_tolerances(target_zoom: int, ref_lat: float, px_factors=None):
     """按目标缩放级推导 (线, 环, 洞) 简化容差（度）。
 
     像素边长 = 赤道周长 * cos(lat) / 2^z / 256（Web Mercator，256px 瓦片）。
@@ -212,7 +212,7 @@ def zoom_tolerances(target_zoom: int, ref_lat: float):
 
     mpp = EARTH_CIRCUMFERENCE_M * max(0.05, math.cos(math.radians(ref_lat))) / (2 ** target_zoom) / 256.0
     deg_per_m = 1.0 / 111320.0
-    return tuple(px * mpp * deg_per_m for px in ZOOM_TOLERANCE_PX)
+    return tuple(px * mpp * deg_per_m for px in (px_factors or ZOOM_TOLERANCE_PX))
 
 
 # 环面积下限（度²）：1e-10 度² ≈ 1.2 m²。只用 `= 0` 判断挡不住"自相交细条环"——
@@ -350,11 +350,15 @@ def point_in_ring(point, ring):
 
 
 def simplify_and_round_ring(ring, tolerance):
-    """简化 + 5 位小数 + 去重复点 + 闭合；返回环（可能退化）。"""
+    """简化 + 6 位小数 + 去重复点 + 闭合；返回环（可能退化）。
+
+    取整精度 2026-12-10 由 5 位（≈1.1m）提到 6 位（≈0.11m）：z14 约 8.5 m/px，
+    1.1m 相当于 0.13px 的系统偏差；6 位小数对 pickle 体积影响可忽略。
+    """
     simplified = simplify_ring(ring, tolerance)
     out = []
     for lon, lat in simplified:
-        pt = (round(lon, 5), round(lat, 5))
+        pt = (round(lon, 6), round(lat, 6))
         if not out or out[-1] != pt:
             out.append(pt)
     if len(out) >= 3 and out[0] != out[-1]:
@@ -365,7 +369,7 @@ def simplify_and_round_ring(ring, tolerance):
 def round_line(coords):
     out = []
     for lon, lat in coords:
-        pt = (round(lon, 5), round(lat, 5))
+        pt = (round(lon, 6), round(lat, 6))
         if not out or out[-1] != pt:
             out.append(pt)
     return out
@@ -778,11 +782,7 @@ def _encode_poi(tags, lon, lat, cls):
 
 
 def _way_centroid(segments):
-    """way 的节点坐标质心（顶点均值）；无点返回 None。
-
-    way 的 POI（学校/大学常以闭合面表示）用质心作为标签落点；顶点均值对
-    凸/凹多边形都足够（仅用于注记定位，不参与几何计算）。
-    """
+    """way 的节点坐标质心（顶点均值）；无点返回 None。"""
     points = [point for segment in segments for point in segment]
     if not points:
         return None
@@ -791,6 +791,74 @@ def _way_centroid(segments):
         sum(point[0] for point in points) / count,
         sum(point[1] for point in points) / count,
     )
+
+
+def _point_in_ring(point, ring):
+    """射线法（奇偶规则）。"""
+    x, y = point
+    inside = False
+    n = len(ring)
+    j = n - 1
+    for i in range(n):
+        xi, yi = ring[i]
+        xj, yj = ring[j]
+        if (yi > y) != (yj > y):
+            x_cross = (xj - xi) * (y - yi) / (yj - yi) + xi
+            if x < x_cross:
+                inside = not inside
+        j = i
+    return inside
+
+
+def _dist_to_ring(point, ring):
+    px, py = point
+    best = float("inf")
+    n = len(ring)
+    for i in range(n - 1):
+        ax, ay = ring[i]
+        bx, by = ring[(i + 1) % n]
+        dx, dy = bx - ax, by - ay
+        seg = dx * dx + dy * dy
+        if seg <= 0:
+            d = ((px - ax) ** 2 + (py - ay) ** 2) ** 0.5
+        else:
+            t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / seg))
+            d = ((px - (ax + t * dx)) ** 2 + (py - (ay + t * dy)) ** 2) ** 0.5
+        if d < best:
+            best = d
+    return best
+
+
+def _way_label_point(segments, grid=16):
+    """POI way 的注记落点：闭合面优先质心，落在面外时取最深入内部的采样点。
+
+    返回 (点, 是否修正)。非闭合 way（开放线）仍用质心。
+    """
+    centroid = _way_centroid(segments)
+    if centroid is None:
+        return None, False
+    points = [point for segment in segments for point in segment]
+    if len(points) < 3 or points[0] != points[-1]:
+        return centroid, False
+    ring = points
+    if _point_in_ring(centroid, ring):
+        return centroid, False
+    min_lon = min(p[0] for p in ring)
+    max_lon = max(p[0] for p in ring)
+    min_lat = min(p[1] for p in ring)
+    max_lat = max(p[1] for p in ring)
+    best_point, best_dist = None, -1.0
+    for i in range(grid):
+        lat = min_lat + (max_lat - min_lat) * (i + 0.5) / grid
+        for j in range(grid):
+            lon = min_lon + (max_lon - min_lon) * (j + 0.5) / grid
+            pt = (lon, lat)
+            if not _point_in_ring(pt, ring):
+                continue
+            dist = _dist_to_ring(pt, ring)
+            if dist > best_dist:
+                best_dist, best_point = dist, pt
+    return (best_point, True) if best_point is not None else (centroid, False)
 
 
 def scan_relations(osmium, in_path):
@@ -851,6 +919,7 @@ def build_handler(osmium, member_ways):  # noqa: C901 - 回调式分类逻辑集
                 "node_bad_coord": 0,
                 "place_no_name": 0,
                 "poi_no_name": 0,
+                "poi_anchor_moved": 0,
                 "way_no_geometry": 0,
                 "way_bad_coord": 0,
                 "way_no_class": 0,
@@ -937,11 +1006,13 @@ def build_handler(osmium, member_ways):  # noqa: C901 - 回调式分类逻辑集
 
             # v3 POI：way（多为闭合面，如学校/大学）用节点坐标质心作为标签落点
             if poi_cls is not None:
-                centroid = _way_centroid(segments)
-                if centroid is None:
+                anchor, moved = _way_label_point(segments)
+                if anchor is None:
                     self.skipped["way_no_geometry"] += 1
                 else:
-                    poi = _encode_poi(tags, centroid[0], centroid[1], poi_cls)
+                    if moved:
+                        self.skipped["poi_anchor_moved"] += 1
+                    poi = _encode_poi(tags, anchor[0], anchor[1], poi_cls)
                     if poi is None:
                         self.skipped["poi_no_name"] += 1
                     else:
@@ -1243,6 +1314,13 @@ def parse_args(argv=None):
         "不给时沿用 z11 口径的固定默认值",
     )
     parser.add_argument(
+        "--precision-px",
+        type=float,
+        default=None,
+        help="与 --target-zoom 合用：把线/环/洞容差统一按该像素值推导"
+        "（默认线 0.5 / 环 0.8 / 洞 0.5 px；如 0.25 可再减半几何偏差）",
+    )
+    parser.add_argument(
         "--line-tolerance",
         type=float,
         default=None,
@@ -1523,7 +1601,12 @@ def main(argv=None):
     hole_tol = args.hole_tolerance
     if args.target_zoom:
         ref_lat = (filter_bbox[1] + filter_bbox[3]) / 2.0 if filter_bbox else 26.9
-        z_line, z_ring, z_hole = zoom_tolerances(args.target_zoom, ref_lat)
+        px_factors = (
+            (args.precision_px, args.precision_px, args.precision_px)
+            if args.precision_px
+            else ZOOM_TOLERANCE_PX
+        )
+        z_line, z_ring, z_hole = zoom_tolerances(args.target_zoom, ref_lat, px_factors)
         line_tol = z_line if line_tol is None else line_tol
         ring_tol = z_ring if ring_tol is None else ring_tol
         hole_tol = z_hole if hole_tol is None else hole_tol

@@ -1211,7 +1211,18 @@ class LabelCandidate(object):
 
 
 class Renderer:
-    def __init__(self, layers: Dict[str, Any], admin: Optional[Dict[str, Any]], attribution: str):
+    def __init__(
+        self,
+        layers: Dict[str, Any],
+        admin: Optional[Dict[str, Any]],
+        attribution: str,
+        supersample: int = 1,
+    ):
+        # 几何层超采样倍数：>1 时先按 ss 倍分辨率绘制面/线/边界，再 BOX 降采样。
+        # 收益：光栅化取整偏差由 ~0.5px 降到 ~0.25px，且所有几何层获得抗锯齿
+        # （旧实现只有行政边界做了 2x 掩膜抗锯齿，道路/水系/面都是 1x 硬边）。
+        # 注记/比例尺/署名仍在降采样后的 1x 画布上绘制，文字锐度不受影响。
+        self.ss = max(1, int(supersample))
         self.lines: List[LineItem] = layers["lines"]
         self.polys: List[PolyItem] = layers["polys"]
         self.places: List[PlaceItem] = layers["places"]
@@ -1308,13 +1319,19 @@ class Renderer:
             self._decimated.clear()
             self._decimated_zoom = z
 
-        img = Image.new("RGB", (TILE_SIZE, TILE_SIZE), COLOR_BACKGROUND)
+        ss = self.ss
+        img = Image.new("RGB", (TILE_SIZE * ss, TILE_SIZE * ss), COLOR_BACKGROUND)
         draw = ImageDraw.Draw(img)
 
         origin_x = tx * TILE_SIZE
         origin_y = ty * TILE_SIZE
         margin = 6
-        rect = (float(-margin), float(-margin), float(TILE_SIZE + margin), float(TILE_SIZE + margin))
+        rect = (
+            float(-margin) * ss,
+            float(-margin) * ss,
+            float(TILE_SIZE + margin) * ss,
+            float(TILE_SIZE + margin) * ss,
+        )
 
         world = float(TILE_SIZE) * (2 ** z)
         scale = world / 360.0
@@ -1327,8 +1344,8 @@ class Renderer:
 
         def to_px(lon: float, lat: float) -> Tuple[float, float]:
             clamped = lat if -clamp < lat < clamp else (clamp if lat > 0 else -clamp)
-            wx = (lon + 180.0) * scale - origin_x
-            wy = half_world - world * asinh(tan(radians(clamped))) / (2.0 * pi) - origin_y
+            wx = ((lon + 180.0) * scale - origin_x) * ss
+            wy = (half_world - world * asinh(tan(radians(clamped))) / (2.0 * pi) - origin_y) * ss
             return wx, wy
 
         lon_min, lat_max = unproject(origin_x - margin, origin_y - margin, z)
@@ -1339,7 +1356,30 @@ class Renderer:
         line_data = self._collect_line_runs(to_px, z, query_box, rect)
         self._paint_lines(draw, z, line_data)
         self._draw_admin(img, to_px, z, query_box, rect)
-        self._draw_labels(draw, to_px, z, query_box, rect, line_data["road_names"])
+
+        if ss > 1:
+            # BOX 滤波 = ss×ss 像素均值，等价于抗锯齿降采样
+            img = img.resize((TILE_SIZE, TILE_SIZE), Image.BOX)
+            draw = ImageDraw.Draw(img)
+
+            def to_px_1x(lon: float, lat: float) -> Tuple[float, float]:
+                x, y = to_px(lon, lat)
+                return x / ss, y / ss
+
+            rect_1x = (
+                float(-margin),
+                float(-margin),
+                float(TILE_SIZE + margin),
+                float(TILE_SIZE + margin),
+            )
+            road_names_1x = [
+                (name, [(x / ss, y / ss) for x, y in run], length / ss)
+                for name, run, length in line_data["road_names"]
+            ]
+            self._draw_labels(draw, to_px_1x, z, query_box, rect_1x, road_names_1x)
+        else:
+            self._draw_labels(draw, to_px, z, query_box, rect, line_data["road_names"])
+
         self._draw_scalebar(img, z, ty)
         if self.attribution:
             self._draw_attribution(img, draw)
@@ -1442,41 +1482,45 @@ class Renderer:
         self._paint_roads(draw, z, line_data["roads"])
 
     def _paint_water_and_rail(self, draw, z: int, line_data: Dict[str, Any]) -> None:
+        ss = self.ss
         rivers = line_data["rivers"]
-        core_width = self.river_width(z)
+        core_width = max(1, int(round(self.river_width(z) * ss)))
         if rivers:
-            casing_width = core_width + 2
+            casing_width = core_width + 2 * ss
             for run in rivers:
                 draw.line(run, fill=COLOR_RIVER_CASING, width=casing_width, joint="curve")
             for run in rivers:
                 draw.line(run, fill=COLOR_RIVER_CORE, width=core_width, joint="curve")
 
         rails = line_data["rails"]
-        rail_width = self.rail_width(z)
+        rail_width = max(1, int(round(self.rail_width(z) * ss)))
         if not rails or rail_width <= 0:
             return
         if z >= 8:
-            rect = (0.0, 0.0, float(TILE_SIZE), float(TILE_SIZE))
+            rect = (0.0, 0.0, float(TILE_SIZE * ss), float(TILE_SIZE * ss))
             for run in rails:
-                dash_polyline_into(draw, run, 0.0, 5.0, 4.0, rect, COLOR_RAIL_DARK, rail_width)
+                dash_polyline_into(
+                    draw, run, 0.0, 5.0 * ss, 4.0 * ss, rect, COLOR_RAIL_DARK, rail_width
+                )
         else:
             for run in rails:
                 draw.line(run, fill=COLOR_RAIL, width=rail_width, joint="curve")
 
     def _paint_roads(self, draw, z: int, roads: Dict[str, List[List[Tuple[float, float]]]]) -> None:
+        ss = self.ss
         for cls in ROAD_DRAW_ORDER:
             runs = roads.get(cls)
             if not runs:
                 continue
-            width = self.road_width(cls, z)
+            width = max(1, int(round(self.road_width(cls, z) * ss)))
             casing = ROAD_CASING[cls]
             for run in runs:
-                draw.line(run, fill=casing, width=width + 2, joint="curve")
+                draw.line(run, fill=casing, width=width + 2 * ss, joint="curve")
         for cls in ROAD_DRAW_ORDER:
             runs = roads.get(cls)
             if not runs:
                 continue
-            width = self.road_width(cls, z)
+            width = max(1, int(round(self.road_width(cls, z) * ss)))
             fill = ROAD_FILL[cls]
             for run in runs:
                 draw.line(run, fill=fill, width=width, joint="curve")
@@ -1487,7 +1531,7 @@ class Renderer:
             runs = roads.get(cls)
             if not runs:
                 continue
-            highlight_width = max(1, min(3, self.road_width(cls, z) // 3))
+            highlight_width = max(1, min(3, self.road_width(cls, z) // 3)) * ss
             highlight = _lighten(ROAD_FILL[cls], 0.5)
             for run in runs:
                 draw.line(run, fill=highlight, width=highlight_width, joint="curve")
@@ -1513,8 +1557,14 @@ class Renderer:
         if z >= BOUND_ZOOM_COUNTY and admin.get("county"):
             layers.append((admin["county"], BOUND_STYLE_COUNTY, COLOR_BOUND_COUNTY))
 
-        size = TILE_SIZE * SS
-        rect_ss = (-4.0 * SS, -4.0 * SS, (TILE_SIZE + 4.0) * SS, (TILE_SIZE + 4.0) * SS)
+        ss = self.ss
+        size = TILE_SIZE * ss * SS
+        rect_ss = (
+            -4.0 * ss * SS,
+            -4.0 * ss * SS,
+            (TILE_SIZE + 4.0) * ss * SS,
+            (TILE_SIZE + 4.0) * ss * SS,
+        )
         for paths, (width, dash, gap), color in layers:
             mask = Image.new("L", (size, size), 0)
             pen = _ImageDraw.Draw(mask)
@@ -1528,23 +1578,23 @@ class Renderer:
                     pts = [
                         (x * SS, y * SS)
                         for x, y in (to_px(lon, lat) for lon, lat in path.pts[i0 : i1 + 1])
-                    ]
+                    ]  # to_px 已含 ss
                     if len(pts) < 2:
                         continue
                     dash_polyline_into(
                         pen,
                         pts,
-                        cum_deg * px_per_deg * SS,
-                        dash * SS,
-                        gap * SS,
+                        cum_deg * px_per_deg * ss * SS,
+                        dash * ss * SS,
+                        gap * ss * SS,
                         rect_ss,
                         255,
-                        width * SS,
+                        width * ss * SS,
                     )
                     painted = True
             if not painted:
                 continue
-            small = mask.resize((TILE_SIZE, TILE_SIZE), Image.BILINEAR)
+            small = mask.resize((TILE_SIZE * ss, TILE_SIZE * ss), Image.BILINEAR)
             img.paste(color, (0, 0), small)
 
     # ---------- 注记（优先级 + 碰撞避让） ----------
@@ -2034,6 +2084,7 @@ def _worker_init(
     skip_existing: bool,
     no_poi: bool = False,
     png_mode: str = "rgb",
+    supersample: int = 1,
 ) -> None:
     """并行 worker 初始化：各自加载图层与索引（Windows spawn 下每进程独立）。"""
     global _WORKER_RENDERER, _WORKER_STATE
@@ -2041,7 +2092,7 @@ def _worker_init(
     if no_poi:
         layers["pois"] = []
     admin = load_admin_geo(Path(geo_path)) if geo_path else None
-    _WORKER_RENDERER = Renderer(layers, admin, attribution)
+    _WORKER_RENDERER = Renderer(layers, admin, attribution, supersample)
     _WORKER_STATE = {"out": Path(out_dir), "skip": bool(skip_existing), "png_mode": png_mode}
 
 
@@ -2123,6 +2174,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--preview-dir", default=DEFAULT_PREVIEW_DIR,
                         help=f"预览目录（默认 {DEFAULT_PREVIEW_DIR}）")
     parser.add_argument("--geojson", default=None, help="行政边界 GeoJSON（默认项目内置 guizhou.json）")
+    parser.add_argument("--supersample", type=int, default=1, metavar="N",
+                        help="几何层超采样倍数（默认 1；2 = 道路/水系/面/边界全部抗锯齿，"
+                             "光栅化偏差 ~0.5px → ~0.25px，渲染耗时约 2~3 倍）")
     parser.add_argument("--png-mode", choices=("rgb", "palette"), default="rgb",
                         help="PNG 编码：rgb=24bit（默认，字节兼容旧包）；palette=8bit 调色板（体积约降一半）")
     return parser
@@ -2239,6 +2293,7 @@ def _render_parallel(
     total_plan: int,
     no_poi: bool = False,
     png_mode: str = "rgb",
+    supersample: int = 1,
 ) -> Tuple[int, int, int, bool, List[Tuple[int, int, int]]]:
     rendered = 0
     skipped = 0
@@ -2251,7 +2306,8 @@ def _render_parallel(
             processes=jobs,
             initializer=_worker_init,
             initargs=(str(input_path), str(geo_path) if geo_path else None,
-                      attribution, str(out_dir), skip_existing, no_poi, png_mode),
+                      attribution, str(out_dir), skip_existing, no_poi, png_mode,
+                      supersample),
         ) as pool:
             for status, tile in pool.imap_unordered(_worker_render, tiles, chunksize=8):
                 if status == "ok":
@@ -2349,10 +2405,11 @@ def _execute(args) -> int:
         result = _render_parallel(
             tiles, args.jobs, out_dir, input_path, geo_path, args.attribution,
             args.skip_existing, started, total_plan, args.no_poi, args.png_mode,
+            args.supersample,
         )
     else:
         result = _render_sequential(
-            Renderer(layers, admin, args.attribution), tiles, out_dir,
+            Renderer(layers, admin, args.attribution, args.supersample), tiles, out_dir,
             args.skip_existing, started, total_plan, args.png_mode,
         )
     return _finish(args, result, bbox, z_min, z_max, input_path, out_dir, geo_path,
