@@ -352,3 +352,61 @@ python scripts/tiles/export_tiles.py --from .scratch/osm/tiles-z13 \
 
 **校验**：`import_tiles` + `verify_tiles` 逐个通过；后端合并后 `zoomLevels=5..12,14`、
 z14 瓦片 200；前端 95 项瓦片单测通过。
+
+---
+
+## 八、Z14 精度升级（2026-12-10，v4 管线）
+
+针对「最高级 z14 的几何/注记精度与体积」做的一次升级，**层级、坐标系、切片规则、包命名、
+MANIFEST 字段与导入方式全部不变**，旧包可直接被新包覆盖。
+
+### 8.1 命令（可复现）
+
+```bash
+# 1) 提取：按目标层级推导简化容差（z14 → 线 4.2m / 环 6.8m / 洞 4.2m）
+backend/.venv/Scripts/python.exe scripts/tiles/osm_extract.py \
+  --input .scratch/osm/guizhou.osm.pbf --output .scratch/osm/layers.pkl \
+  --stats --target-zoom 14 --max-bytes 400000000
+
+# 2) 渲染：PNG-8 调色板 + zlib 最高压缩（体积约降 40%）
+backend/.venv/Scripts/python.exe scripts/tiles/render_osm_tiles.py \
+  --input .scratch/osm/layers.pkl --zoom 5-14 --out .scratch/osm/tiles-v4 \
+  --jobs 2 --png-mode palette
+
+# 3) 打包（与旧版同名同结构）
+python .scratch/pack_z5_12.py                      # guizhou-all_z5-12.zip
+python scripts/tiles/pack_guizhou_bundles.py --overview-dir .scratch/osm/tiles-v4 \
+  --detail-dir .scratch/osm/tiles-v4 --detail-zoom 13 \
+  --out-dir deliverables/osm-tiles-20261210 --skip-prefectures
+python scripts/tiles/pack_guizhou_bundles.py --overview-dir .scratch/osm/tiles-v4 \
+  --detail-dir .scratch/osm/tiles-v4 --detail-zoom 14 \
+  --out-dir deliverables/osm-tiles-20261210
+```
+
+### 8.2 改了什么
+
+| 项 | 旧 | 新 |
+|---|---|---|
+| 提取简化容差 | 固定 线 30m / 环 50m / 洞 22m（按 z11 调） | `--target-zoom` 按目标级推导（z14 → 4.2m / 6.8m / 4.2m，< 1px） |
+| 线要素渲染抽稀 | 经/纬任一方向 ≥2px 才保留（斜向可达 2.7px ≈ 23m） | 像素空间欧氏距离 0.75px |
+| 水体/公园注记锚点 | 顶点均值（凹形/环状水体落到岸外） | 内部点（近似 pole of inaccessibility） |
+| 路名注记 | 固定截断 8 字（易产生误导性半截名） | 按字宽自适应，超宽才截断并加省略号 |
+| PNG 编码 | 24bit RGB + optimize | 可选 `--png-mode palette`（8bit，MAXCOVERAGE 量化）+ `compress_level=9` |
+| 抽稀缓存 | 无上限（z14 精细化后 4 进程 OOM） | `DECIMATE_CACHE_MAX=20000` 条上限 |
+
+### 8.3 实测结果（贵州全域）
+
+- 数据源时间戳 2026-11-29（上一版 2026-10-21）；关系拼接 672/677、洞 1,681、POI 698。
+- 带名称的 1,353 个面中，注记点落在面外的数量：**168 → 0**。
+- 覆盖：与 2026-10-31 版逐瓦片比对，z13 16,422/16,422、z14 64,900/64,900，**缺失 0、多余 0**。
+- 体积：`guizhou-all_z14.zip` PNG 字节 312,163,680 → **196,737,118（-37.0%）**；
+  `guizhou-all_z13.zip` -41.1%；`guizhou-overview_z5-8.zip` -59.6%。
+- 调色板保真度：最大通道偏差 6/255、无任何像素偏差 >8（MEDIANCUT 会到 46/255，故弃用）。
+- 完整性：权威集 86,945 张全量解码 0 异常；13 个包 MANIFEST 自洽、零字节 0；
+  `verify_tiles.py --require-min 86945 --sample 20` 与 `import_tiles.py --dry-run` 均通过。
+
+### 8.4 注意
+
+- `--png-mode` 默认仍是 `rgb`（字节兼容旧包），交付包显式用 `palette`；
+- 整包替换建议同时导入 `guizhou-all_z5-12.zip` 与 z13/z14 包，避免新旧数据跨层级几何不一致；
+- 渲染内存：z14 精细化后建议 `--jobs 2`（4 进程在 16GB 机器上曾 OOM）。

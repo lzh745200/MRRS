@@ -87,7 +87,15 @@ STYLE_NAME = "osm-vector-basemap-light-v2"
 # v3（POI 学校/大学注记）样式名；未启用 POI 时仍写 v2，保持既有产物可追溯
 STYLE_NAME_V3 = "osm-vector-basemap-light-v3-poi"
 MAX_LABELS = 32
-ROAD_NAME_MAX_CHARS = 8
+# 路名不再按固定字数硬截断（旧实现 8 字，"贵阳市南明区解放路" 会被截成
+# "贵阳市南明区解"，属误导性注记）；改为按实际字宽自适应，超宽时才截断并加省略号。
+ROAD_NAME_MAX_CHARS = 16
+LABEL_MAX_WIDTH = TILE_SIZE - 12
+# 线要素渲染抽稀阈值（像素）。0.75px 远小于 1px，肉眼不可见；
+# 旧值 2px 在 z14 约 17m，会造成可见折角。
+DECIMATE_PX = 0.75
+# 抽稀缓存条目上限（内存保护，见 _decimate 内注释）
+DECIMATE_CACHE_MAX = 20000
 
 # 地名最小缩放（z11/12 行为保持不变：村/屯仍从 z11 起绘，避免既有 z5–12 产物回归）
 PLACE_MIN_ZOOM = {
@@ -654,7 +662,13 @@ class PolyItem(object):
         self.holes = holes or []
         all_points = [point for ring in rings for point in ring]
         self.bbox = bbox_of(all_points)
-        self.label_point = _centroid_of(all_points)
+        # 只有带名称的面才需要注记点；无名面沿用顶点均值（零成本）。
+        # 带名称的水体/公园用"内部点"（近似 pole of inaccessibility）：
+        # 顶点均值在凹形/环状水体上会落到岸外，注记就画到陆地上了。
+        if name:
+            self.label_point = _interior_point(rings, holes or [])
+        else:
+            self.label_point = _centroid_of(all_points)
 
 
 class PlaceItem(object):
@@ -681,13 +695,94 @@ class PoiItem(object):
 
 
 def _centroid_of(points: Sequence[Tuple[float, float]]) -> Tuple[float, float]:
-    """粗糙质心（顶点均值）：只用于水面名定位，无需精确。"""
+    """粗糙质心（顶点均值）：只用于无名面兜底，带名面改用 _interior_point。"""
     if not points:
         return (0.0, 0.0)
     return (
         sum(p[0] for p in points) / len(points),
         sum(p[1] for p in points) / len(points),
     )
+
+
+def _point_in_ring(point: Tuple[float, float], ring: Sequence[Tuple[float, float]]) -> bool:
+    """射线法判断点是否在环内（奇偶规则）。"""
+    x, y = point
+    inside = False
+    n = len(ring)
+    j = n - 1
+    for i in range(n):
+        xi, yi = ring[i]
+        xj, yj = ring[j]
+        if (yi > y) != (yj > y):
+            x_cross = (xj - xi) * (y - yi) / (yj - yi) + xi
+            if x < x_cross:
+                inside = not inside
+        j = i
+    return inside
+
+
+def _dist_to_ring(point: Tuple[float, float], ring: Sequence[Tuple[float, float]]) -> float:
+    """点到环折线的最短距离（度；仅用于比较，不做投影修正）。"""
+    px, py = point
+    best = float("inf")
+    n = len(ring)
+    for i in range(n - 1):
+        ax, ay = ring[i]
+        bx, by = ring[(i + 1) % n]
+        dx, dy = bx - ax, by - ay
+        seg = dx * dx + dy * dy
+        if seg <= 0:
+            d = math.hypot(px - ax, py - ay)
+        else:
+            t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / seg))
+            d = math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+        if d < best:
+            best = d
+    return best
+
+
+def _interior_point(
+    rings: Sequence[Sequence[Tuple[float, float]]],
+    holes: Sequence[Sequence[Tuple[float, float]]],
+    grid: int = 24,
+) -> Tuple[float, float]:
+    """面要素注记锚点：优先面积质心，不在面内时用"最深入内部"的网格点。
+
+    近似 pole of inaccessibility：在 bbox 上取 grid×grid 采样，保留落在
+    外环内且不在任何洞内的点，取到边界最远者；无候选时回退顶点均值。
+    """
+    points = [p for ring in rings for p in ring]
+    if not points:
+        return (0.0, 0.0)
+    fallback = _centroid_of(points)
+
+    def inside(pt: Tuple[float, float]) -> bool:
+        if not any(_point_in_ring(pt, ring) for ring in rings):
+            return False
+        return not any(_point_in_ring(pt, hole) for hole in holes)
+
+    if inside(fallback):
+        return fallback
+
+    min_lon, min_lat, max_lon, max_lat = bbox_of(points)
+    if max_lon <= min_lon or max_lat <= min_lat:
+        return fallback
+    best_point = None
+    best_dist = -1.0
+    for i in range(grid):
+        lat = min_lat + (max_lat - min_lat) * (i + 0.5) / grid
+        for j in range(grid):
+            lon = min_lon + (max_lon - min_lon) * (j + 0.5) / grid
+            pt = (lon, lat)
+            if not inside(pt):
+                continue
+            dist = min(_dist_to_ring(pt, ring) for ring in rings)
+            for hole in holes:
+                dist = min(dist, _dist_to_ring(pt, hole))
+            if dist > best_dist:
+                best_dist = dist
+                best_point = pt
+    return best_point if best_point is not None else fallback
 
 
 def _normalize_line_class(raw: str) -> str:
@@ -1165,17 +1260,35 @@ class Renderer:
     # ---------- 几何预处理 ----------
 
     def _decimate(self, index: int, coords: List[Tuple[float, float]], z: int) -> List[Tuple[float, float]]:
-        """按当前缩放级像素精度抽稀折线（缓存），避免低缩放级别投影海量点。"""
+        """按当前缩放级像素精度抽稀折线（缓存），避免低缩放级别投影海量点。
+
+        判定用**像素空间欧氏距离**（经度按 cos(lat) 修正），阈值 ``DECIMATE_PX``。
+        旧实现是"经度或纬度任一方向 ≥2px 才保留"：斜向 2.7px 的顶点会被丢掉，
+        在 z14（≈8.5 m/px）相当于 23m 的几何偏差，道路会出现可见的折角错位。
+        """
         key = (z, index)
         cached = self._decimated.get(key)
         if cached is not None:
             return cached
+        # 缓存按 (z, 要素序号) 累积：z14 精细化后单进程可涨到数 GB，
+        # 2026-12-10 实测 4 进程跑到 4.3 万张时被系统 OOM 杀掉。
+        # 超过上限即整体清空（瓦片按 x 优先顺序渲染，局部性仍然很好）。
+        if len(self._decimated) > DECIMATE_CACHE_MAX:
+            self._decimated.clear()
         world = float(TILE_SIZE) * (2 ** z)
-        min_deg = 2.0 * 360.0 / world  # ≈2px
+        px_per_deg = world / 360.0
+        min_px = DECIMATE_PX
         out: List[Tuple[float, float]] = []
         last_lon = last_lat = None
         for lon, lat in coords:
-            if last_lon is None or abs(lon - last_lon) >= min_deg or abs(lat - last_lat) >= min_deg:
+            if last_lon is None:
+                out.append((lon, lat))
+                last_lon, last_lat = lon, lat
+                continue
+            cos_lat = max(0.05, math.cos(math.radians(last_lat)))
+            dx = (lon - last_lon) * px_per_deg
+            dy = (lat - last_lat) * px_per_deg / cos_lat
+            if dx * dx + dy * dy >= min_px * min_px:
                 out.append((lon, lat))
                 last_lon, last_lat = lon, lat
         if len(out) < 2:
@@ -1558,11 +1671,12 @@ class Renderer:
             font = self.fonts.get(candidate.size)
             if font is None:
                 return
+            text = _fit_text(draw, candidate.text, font, LABEL_MAX_WIDTH)
             # POI：左侧 5x5 小方块 + 右侧名称（方框先画，文字左对齐）；其余注记居中
             text_x = candidate.x + 5 if candidate.marker else candidate.x
             anchor = "lm" if candidate.marker else "mm"
             left, top, right, bottom = draw.textbbox(
-                (text_x, candidate.y), candidate.text, font=font, anchor=anchor
+                (text_x, candidate.y), text, font=font, anchor=anchor
             )
             box = (left - 1, top - 1, right + 1, bottom + 1)
             if candidate.marker:
@@ -1586,7 +1700,7 @@ class Renderer:
                 )
             draw.text(
                 (text_x, candidate.y),
-                candidate.text,
+                text,
                 font=font,
                 fill=candidate.color,
                 anchor=anchor,
@@ -1661,6 +1775,32 @@ def _run_length(run: Sequence[Tuple[float, float]]) -> float:
     for i in range(len(run) - 1):
         total += _seg_len(run[i], run[i + 1])
     return total
+
+
+def _fit_text(draw, text: str, font, max_width: float) -> str:
+    """注记文本按实际字宽自适应：放得下用全名，放不下截断并加省略号。
+
+    旧实现按固定 8 字硬截断（"贵阳市南明区解放路" → "贵阳市南明区解"），
+    截断后既不完整也可能误导；改为按字宽裁剪并显式标注省略。
+    """
+    if not text:
+        return text
+    left, _top, right, _bottom = draw.textbbox((0, 0), text, font=font)
+    if right - left <= max_width:
+        return text
+    ellipsis = "\u2026"
+    lo, hi = 1, len(text)
+    best = ellipsis
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        candidate = text[:mid] + ellipsis
+        l, _t, r, _b = draw.textbbox((0, 0), candidate, font=font)
+        if r - l <= max_width:
+            best = candidate
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return best
 
 
 def _run_midpoint(run: Sequence[Tuple[float, float]]) -> Tuple[float, float]:
@@ -1893,6 +2033,7 @@ def _worker_init(
     out_dir: str,
     skip_existing: bool,
     no_poi: bool = False,
+    png_mode: str = "rgb",
 ) -> None:
     """并行 worker 初始化：各自加载图层与索引（Windows spawn 下每进程独立）。"""
     global _WORKER_RENDERER, _WORKER_STATE
@@ -1901,7 +2042,32 @@ def _worker_init(
         layers["pois"] = []
     admin = load_admin_geo(Path(geo_path)) if geo_path else None
     _WORKER_RENDERER = Renderer(layers, admin, attribution)
-    _WORKER_STATE = {"out": Path(out_dir), "skip": bool(skip_existing)}
+    _WORKER_STATE = {"out": Path(out_dir), "skip": bool(skip_existing), "png_mode": png_mode}
+
+
+def quantize_palette(image):
+    """RGB → 8bit 调色板（自适应 256 色，不抖动）。
+
+    底图是平涂色块 + 抗锯齿边缘，单瓦片实际颜色数远低于 256；转 PNG-8 后体积约降一半。
+
+    量化算法用 MAXCOVERAGE：实测（贵阳 z14 110 张）最大通道偏差 **6/255**、无任何像素
+    偏差 >8，且体积比 MEDIANCUT 还小 4%；MEDIANCUT 会出现最大 46/255 的局部偏差
+    （少量抗锯齿像素），FASTOCTREE 有 7% 像素偏差 >8，均不采用。
+    """
+    from PIL import Image
+
+    if image.mode == "P":
+        return image
+    return image.quantize(
+        colors=256, method=Image.Quantize.MAXCOVERAGE, dither=Image.Dither.NONE
+    )
+
+
+def save_tile(image, target, png_mode: str = "rgb") -> None:
+    """写盘：PNG 最高压缩；``png_mode=palette`` 时先转 8bit 调色板。"""
+    if png_mode == "palette":
+        image = quantize_palette(image)
+    image.save(target, "PNG", optimize=True, compress_level=9)
 
 
 def _worker_render(tile: Tuple[int, int, int]) -> Tuple[str, Tuple[int, int, int]]:
@@ -1914,7 +2080,7 @@ def _worker_render(tile: Tuple[int, int, int]) -> Tuple[str, Tuple[int, int, int
         assert _WORKER_RENDERER is not None
         image = _WORKER_RENDERER.render_tile(z, tx, ty)
         target.parent.mkdir(parents=True, exist_ok=True)
-        image.save(target, "PNG", optimize=True)
+        save_tile(image, target, _WORKER_STATE.get("png_mode", "rgb"))
         return ("ok", tile)
     except Exception:  # noqa: BLE001 - 单瓦片失败不应终止整批
         return ("fail", tile)
@@ -1957,6 +2123,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--preview-dir", default=DEFAULT_PREVIEW_DIR,
                         help=f"预览目录（默认 {DEFAULT_PREVIEW_DIR}）")
     parser.add_argument("--geojson", default=None, help="行政边界 GeoJSON（默认项目内置 guizhou.json）")
+    parser.add_argument("--png-mode", choices=("rgb", "palette"), default="rgb",
+                        help="PNG 编码：rgb=24bit（默认，字节兼容旧包）；palette=8bit 调色板（体积约降一半）")
     return parser
 
 
@@ -2024,6 +2192,7 @@ def _render_sequential(
     skip_existing: bool,
     started: float,
     total_plan: int,
+    png_mode: str = "rgb",
 ) -> Tuple[int, int, int, bool, List[Tuple[int, int, int]]]:
     rendered = 0
     skipped = 0
@@ -2041,7 +2210,7 @@ def _render_sequential(
             try:
                 image = renderer.render_tile(z, tx, ty)
                 target.parent.mkdir(parents=True, exist_ok=True)
-                image.save(target, "PNG", optimize=True)
+                save_tile(image, target, png_mode)
                 rendered += 1
                 done_tiles.append(tile)
             except OSError as exc:
@@ -2069,6 +2238,7 @@ def _render_parallel(
     started: float,
     total_plan: int,
     no_poi: bool = False,
+    png_mode: str = "rgb",
 ) -> Tuple[int, int, int, bool, List[Tuple[int, int, int]]]:
     rendered = 0
     skipped = 0
@@ -2081,7 +2251,7 @@ def _render_parallel(
             processes=jobs,
             initializer=_worker_init,
             initargs=(str(input_path), str(geo_path) if geo_path else None,
-                      attribution, str(out_dir), skip_existing, no_poi),
+                      attribution, str(out_dir), skip_existing, no_poi, png_mode),
         ) as pool:
             for status, tile in pool.imap_unordered(_worker_render, tiles, chunksize=8):
                 if status == "ok":
@@ -2178,12 +2348,12 @@ def _execute(args) -> int:
         log(f"并行渲染: {args.jobs} 进程（spawn）")
         result = _render_parallel(
             tiles, args.jobs, out_dir, input_path, geo_path, args.attribution,
-            args.skip_existing, started, total_plan, args.no_poi,
+            args.skip_existing, started, total_plan, args.no_poi, args.png_mode,
         )
     else:
         result = _render_sequential(
             Renderer(layers, admin, args.attribution), tiles, out_dir,
-            args.skip_existing, started, total_plan,
+            args.skip_existing, started, total_plan, args.png_mode,
         )
     return _finish(args, result, bbox, z_min, z_max, input_path, out_dir, geo_path,
                    layers, started)

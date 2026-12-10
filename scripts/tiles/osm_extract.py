@@ -195,6 +195,26 @@ RING_TOLERANCE = 0.0005
 # 用 0.0002°（约 22m）能保住绝大多数湖中岛屿，体积代价很小（洞都是小环）。
 HOLE_TOLERANCE = 0.0002
 
+# 目标缩放级 → 容差换算（2026-12-10 新增）。
+# 旧默认是按 z11 调的固定值：线 30m / 环 50m / 洞 22m。z14 约 8.5 m/px，
+# 30m 相当于 3.5 px、50m 相当于 6 px —— 最高级上道路与湖岸会明显走形。
+# 用 --target-zoom 时按"目标级 0.5~0.8 px"推导，保证最高级几何偏差 < 1 px。
+ZOOM_TOLERANCE_PX = (0.5, 0.8, 0.5)  # (线, 环, 洞)
+EARTH_CIRCUMFERENCE_M = 40075016.686
+
+
+def zoom_tolerances(target_zoom: int, ref_lat: float):
+    """按目标缩放级推导 (线, 环, 洞) 简化容差（度）。
+
+    像素边长 = 赤道周长 * cos(lat) / 2^z / 256（Web Mercator，256px 瓦片）。
+    """
+    import math
+
+    mpp = EARTH_CIRCUMFERENCE_M * max(0.05, math.cos(math.radians(ref_lat))) / (2 ** target_zoom) / 256.0
+    deg_per_m = 1.0 / 111320.0
+    return tuple(px * mpp * deg_per_m for px in ZOOM_TOLERANCE_PX)
+
+
 # 环面积下限（度²）：1e-10 度² ≈ 1.2 m²。只用 `= 0` 判断挡不住"自相交细条环"——
 # 鞋带公式的浮点抵消会给出 3e-18 这种非零残值，故必须用绝对阈值。
 MIN_RING_AREA = 1e-10
@@ -1216,22 +1236,30 @@ def parse_args(argv=None):
         % (",".join("%g" % v for v in DEFAULT_FILTER_BBOX),),
     )
     parser.add_argument(
+        "--target-zoom",
+        type=int,
+        default=None,
+        help="按该缩放级的像素精度推导简化容差（线/环/洞 ≈ 0.5/0.8/0.5 px）；"
+        "不给时沿用 z11 口径的固定默认值",
+    )
+    parser.add_argument(
         "--line-tolerance",
         type=float,
-        default=LINE_TOLERANCE,
-        help="线要素 Douglas-Peucker 容差（度，默认 %g ≈ 30m）" % LINE_TOLERANCE,
+        default=None,
+        help="线要素 Douglas-Peucker 容差（度；默认随 --target-zoom，未给时 %g ≈ 30m）"
+        % LINE_TOLERANCE,
     )
     parser.add_argument(
         "--ring-tolerance",
         type=float,
-        default=RING_TOLERANCE,
-        help="面要素环简化容差（度，默认 %g ≈ 50m）" % RING_TOLERANCE,
+        default=None,
+        help="面要素环简化容差（度；默认随 --target-zoom，未给时 %g ≈ 50m）" % RING_TOLERANCE,
     )
     parser.add_argument(
         "--hole-tolerance",
         type=float,
-        default=HOLE_TOLERANCE,
-        help="面要素内环（岛屿）简化容差（度，默认 %g ≈ 22m；比外环细以保住小岛）"
+        default=None,
+        help="面要素内环（岛屿）简化容差（度；默认随 --target-zoom，未给时 %g ≈ 22m）"
         % HOLE_TOLERANCE,
     )
     parser.add_argument(
@@ -1490,9 +1518,25 @@ def main(argv=None):
         sys.stderr.write("%s\n" % exc)
         return EXIT_DATA
 
-    line_tol = 0.0 if args.no_simplify else args.line_tolerance
-    ring_tol = 0.0 if args.no_simplify else args.ring_tolerance
-    hole_tol = 0.0 if args.no_simplify else args.hole_tolerance
+    line_tol = args.line_tolerance
+    ring_tol = args.ring_tolerance
+    hole_tol = args.hole_tolerance
+    if args.target_zoom:
+        ref_lat = (filter_bbox[1] + filter_bbox[3]) / 2.0 if filter_bbox else 26.9
+        z_line, z_ring, z_hole = zoom_tolerances(args.target_zoom, ref_lat)
+        line_tol = z_line if line_tol is None else line_tol
+        ring_tol = z_ring if ring_tol is None else ring_tol
+        hole_tol = z_hole if hole_tol is None else hole_tol
+        log(
+            "[容差] --target-zoom %d（参考纬度 %.2f°）→ 线 %.6f° / 环 %.6f° / 洞 %.6f°"
+            % (args.target_zoom, ref_lat, line_tol, ring_tol, hole_tol)
+        )
+    else:
+        line_tol = LINE_TOLERANCE if line_tol is None else line_tol
+        ring_tol = RING_TOLERANCE if ring_tol is None else ring_tol
+        hole_tol = HOLE_TOLERANCE if hole_tol is None else hole_tol
+    if args.no_simplify:
+        line_tol = ring_tol = hole_tol = 0.0
     used_bbox = _used_filter_bbox(handler, filter_bbox)
     log(
         "[3/5] 过滤/简化（线容差 %g、环容差 %g；过滤框 %s）…"

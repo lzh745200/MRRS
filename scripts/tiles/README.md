@@ -56,3 +56,11 @@ python scripts/tiles/import_tiles.py --source D:\tiles.zip --target resources/ma
 - 自有底图：必须单位自有或已获授权，禁止用未授权数据切片分发。
 
 退出码：`0` 成功；`1` 校验/抓取失败；`2` 参数错误；`3` 瓦片数不足或缺少 GDAL。
+
+## Z14 精度升级（2026-12-10）
+
+`osm_extract.py` 新增 `--target-zoom`（按目标层级推导线/环/洞简化容差，z14 → 4.2m/6.8m/4.2m；
+不给时沿用 z11 口径的固定默认值）；`render_osm_tiles.py` 新增 `--png-mode {rgb,palette}`
+（palette = 8bit MAXCOVERAGE 量化 + `compress_level=9`，体积约降 40%，最大通道偏差 6/255），
+并把线要素抽稀改为像素空间欧氏距离 0.75px、水体/公园注记锚点改为内部点、路名注记改为按字宽自适应。
+详见 `docs/离线OSM瓦片生产指南.md` 第八节。
