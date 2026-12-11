@@ -110,6 +110,41 @@ describe('OfflineMap.vue', () => {
     mockChart.convertFromPixel.mockReturnValue([107.5, 26.5])
   })
 
+  it('重渲染时保留用户当前平移/缩放（复用 geo center/zoom）', async () => {
+    const chartAny = mockChart as unknown as Record<string, unknown>
+    chartAny.getOption = vi.fn(() => ({ geo: [{ center: [107.2, 27.1], zoom: 2.2 }] }))
+    try {
+      mountMap({ geoJsonData: geo, markers })
+      await flushPromises()
+      const option = mockChart.setOption.mock.calls.at(-1)![0]
+      expect(option.geo.center).toEqual([107.2, 27.1])
+      expect(option.geo.zoom).toBe(2.2)
+    } finally {
+      delete chartAny.getOption
+    }
+  })
+
+  it('getOption 返回非法 center/zoom 时回退默认视图', async () => {
+    const chartAny = mockChart as unknown as Record<string, unknown>
+    const cases: unknown[] = [
+      { geo: [{ center: 'bad', zoom: 'x' }] },
+      { geo: [{ center: [107.2], zoom: Infinity }] },
+      null,
+    ]
+    try {
+      for (const value of cases) {
+        chartAny.getOption = vi.fn(() => value)
+        mountMap({ geoJsonData: geo, markers })
+        await flushPromises()
+        const option = mockChart.setOption.mock.calls.at(-1)![0]
+        expect(option.geo.center).toEqual([106.71, 26.65])
+        expect(option.geo.zoom).toBe(1.15)
+      }
+    } finally {
+      delete chartAny.getOption
+    }
+  })
+
   it('使用 geoJsonData prop 初始化地图并渲染（含标记/路线/出发点）', async () => {
     const wrapper = mountMap({
       geoJsonData: geo,
