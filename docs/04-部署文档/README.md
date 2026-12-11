@@ -1,4 +1,4 @@
-# 部署文档 v1.19.2
+# 部署文档 v1.19.3
 
 ## 快速链接
 
@@ -12,9 +12,9 @@
 | **升级/回滚（全平台）** | — | — | [离线升级与回滚指南](OFFLINE_UPGRADE.md) |
 | **安装后起不来 / 打包态排障** | — | — | [打包态启动排障与离线包验证](06-打包态启动排障与离线包验证.md)（环境变量清单 / difflib 事故 / 冻结模块自检 / 冒烟命令） |
 | **交付前清空业务数据** | — | — | [运行数据重置](07-运行数据重置.md)（归档后清空库/附件/备份/日志，保留密钥；高危，需 `--yes`） |
-| **本版发布说明** | — | — | [RELEASE_NOTES-v1.19.2](RELEASE_NOTES-v1.19.2.md)（全量审计修复 / 仓库清理 / 供应链加固） |
+| **本版发布说明** | — | — | [RELEASE_NOTES-v1.19.3](RELEASE_NOTES-v1.19.3.md)（地图标记完整性与坐标精度修复 / Z14 瓦片第二档精度） |
 | **首次登录与出厂口令（仅部署负责人）** | — | — | [首次登录与出厂口令](01-Windows部署/首次登录与出厂口令.md)（口令值 / 保密部署 / 遗失处理 / 交付验证） |
-| **上一版发布说明** | — | — | [RELEASE_NOTES-v1.19.1](RELEASE_NOTES-v1.19.1.md)（安全边界加固 / 导入导出健壮性 / 前端错误态与上限收敛） |
+| **上一版发布说明** | — | — | [RELEASE_NOTES-v1.19.2](RELEASE_NOTES-v1.19.2.md)（全量审计修复 / 仓库清理 / 供应链加固） |
 | **更早版本** | — | — | [RELEASE_NOTES-v1.18.42](RELEASE_NOTES-v1.18.42.md)（首装权限包导入修复：出厂种子账号等价空库） |
 
 ## 部署前置检查（安全红线，v1.15.12 起，v1.15.15 复核）
@@ -97,14 +97,14 @@
 - 生产建议：在反向代理层对 `/uploads/` 加 `auth_request` 或签名 URL；不要把后端端口直接暴露到公网。
   如使用 Nginx，至少限制来源网段并禁用目录列表（目录列表默认已关闭）。
 
-## 本版发布物（v1.19.2，2026-12-06）
+## 本版发布物（v1.19.3，2026-12-11）
 
-- **Windows x64**：`MRRS-Setup-1.19.2-x64.exe`（NSIS，含 `latest.yml` / `.blockmap` 供增量更新）。
-- **Linux ARM64（麒麟）**：`MRRS-Setup-1.19.2-arm64.deb` 与 standalone
-  `assistance-management-system_1.19.2_arm64.deb`（Electron DEB 继续刷新 hicolor 图标缓存与 UKUI 用户缓存）。
-- 本版无数据库结构变更，可直接覆盖安装；仓库清理只涉及脚本与历史文档，不影响安装包内容。
-- 依赖安全：`dompurify` 升级到 3.5.1（修复两条高危 mXSS 绕过公告）。
-- 安装包与校验值以 GitHub Release `v1.19.2` 页面为准；升级前请先备份
+- **Windows x64**：`MRRS-Setup-1.19.3-x64.exe`（NSIS，含 `latest.yml` / `.blockmap` 供增量更新）。
+- **Linux ARM64（麒麟）**：`MRRS-Setup-1.19.3-arm64.deb` 与 standalone
+  `assistance-management-system_1.19.3_arm64.deb`（Electron DEB 继续刷新 hicolor 图标缓存与 UKUI 用户缓存）。
+- 本版无数据库结构变更，可直接覆盖安装；地图标记与坐标解析修复不涉及数据迁移。
+- 内置 GeoJSON 已由 GCJ-02 转为 WGS-84；旧地图取点保存的坐标如需迁移见发布说明。
+- 安装包与校验值以 GitHub Release `v1.19.3` 页面为准；升级前请先备份
   `backend/data/rural_revitalization.db` 与上传目录。
 
 ## 历史发布物（v1.18.34，2026-11-02）

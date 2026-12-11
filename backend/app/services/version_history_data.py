@@ -5002,4 +5002,23 @@ VERSION_HISTORY_DATA = [
             ),
         ],
     },
+    {
+        "version": "1.19.3",
+        "date": "2026-12-11",
+        "description": "地图标记完整性与坐标精度修复 + Z14 瓦片第二档精度",
+        "features": [
+            "村庄标记显示不全 / 位置不准（重点）",
+            (
+                "内置行政边界坐标系：frontend/src/assets/geo/guizhou.json 由 GCJ-02 就地转为 WGS-84（27,207 个坐标点），边界审计整体偏移 196."
+                "1 m → 0.1 m；矢量地图、MapPicker 取点、瓦片边界三处口径统一。"
+            ),
+            "scripts/tiles/audit_boundaries.py：内置边界与 OSM admin 边界差异审计（只读）。",
+            "scripts/diagnose_map_markers.py：逐条诊断村庄是否显示、坐标来源、是否停用/无组织/重叠（只读）。",
+            "scripts/convert_marker_coords_gcj02.py：历史 GCJ-02 坐标迁移（默认 dry-run，需显式 --apply）。",
+            (
+                "Z14 瓦片第二档精度：路名沿线文字、乡镇/水体注记内部锚点、0.25 px 提取容差、2x 超采样抗锯齿；交付包 deliverables/osm-tiles-20261210-v2/（"
+                "覆盖与历史版本逐瓦片一致，体积较 2026-10-31 版 -28.6%）。"
+            ),
+        ],
+    },
 ]

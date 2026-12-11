@@ -1,8 +1,8 @@
 # 帮扶管理信息系统
 
-> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.2
+> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.3
 
-![Version](https://img.shields.io/badge/version-1.19.2-blue)
+![Version](https://img.shields.io/badge/version-1.19.3-blue)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20ARM64-orange)
 ![Tests](https://img.shields.io/badge/tests-23%2C844-brightgreen)
@@ -19,7 +19,7 @@
   `system-grant-import`/`health-check`/`encryption`）用 aliases 兼容，旧权限包用户仍能看到合并后的 Tab。
 - 🧭 **空态与口径修正**：单位授权区分「未建组织」与「加载失败」并提供去创建入口；审计统计卡
   改称「业务失败」，登录失败单列说明。
-- 🧪 后端 **16,219** / 前端 **353 files / 7,652 tests** / Electron **23** 全绿。
+- 🧪 后端 **16,271** / 前端 **354 files / 7,677 tests** / Electron **23** 全绿。
 
 ## 历史亮点（v1.18.67）
 
@@ -413,11 +413,11 @@
 | 深审台账 | OCR 2026-09-17 全量审查的 358 条 critical/high 已逐条复核（LIVE 337 条），本轮处置与遗留见 `deliverables/ocr-findings-ledger-2026-09-30.md` |
 | 真实 HTTP 探测 | 11 个探针脚本（`backend/tests/probe/`，覆盖认证/帮扶村/学校/经费/项目/政策/组织/报表/备份/审批/数据包），**与运行时刻/时区无关**（v1.12.11 起 `probe_r10` 的 `next_send_at` 断言按本地语义解析带偏移的 ISO） |
 
-> **本次全量验证**: 2026-12-06（v1.19.2）— 后端 **16,247** 用例（本地 6 段独立进程实测，0 skipped）、
-> 前端 **353 个 `.test.ts` / 7,660 用例**、
+> **本次全量验证**: 2026-12-11（v1.19.3）— 后端 **16,271** 用例（CI 4 分片矩阵，0 skipped）、
+> 前端 **354 个 `.test.ts` / 7,677 用例**、
 > Electron 外壳 **23 用例**；质量门禁脚本 **42/42 PASS**。
-> 覆盖率语句 **100.00%**（50,395/50,395）；分支 **100.00%**（12,904/12,904，0 partial）。
-> flake8 app 0 / vue-tsc 0 / 源码 eslint 0；Alembic 单 head（73 版本）；
+> 覆盖率门禁：后端行+分支 **100%**、前端 12 组 glob 阈值 **100%**（CI 实测，精确分母以 CI 报告为准）。
+> flake8 app 0 / vue-tsc 0 / 源码 eslint 0；Alembic 单 head；
 > 三层对齐、菜单对齐、同步覆盖率、零断言棘轮、迁移自证等门禁全绿。
 
 ## 快速开始
@@ -506,7 +506,7 @@ cd frontend && npm install && npm run dev
 | 后端测试（全量） | pytest | 16,219（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
 | 后端集成测试 | pytest | 8 套 | Auth/Users/Policies/Search/Audit/API |
 | 后端安全测试 | pytest | 3 套 | Data Isolation/Audit/Retry |
-| 前端单元测试 | Vitest | 7,652（353 文件） | API/Store/Component/Composable/Utils |
+| 前端单元测试 | Vitest | 7,677（354 文件） | API/Store/Component/Composable/Utils |
 | E2E 测试 | Playwright | 154+ 流程（17 个 spec） | Login/Dashboard/Projects/Approval/Funds/导航正确性/响应时间 |
 | 视觉回归 | Playwright | 44 个关键页面（DOM 结构快照，非像素；含 26 个 tab 与 4 个表单） | 工作台/帮扶村/项目/经费/一户一档/影像库/消费帮扶/系统管理/数据校验/大屏 等 |
 | UI Token 契约 | Vitest | `tests/unit/ui/ui-tokens.test.ts` | 主题 3 套/字号缩放/密度/高对比/简化/大屏字号档/全局类 |

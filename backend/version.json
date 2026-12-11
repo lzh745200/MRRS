@@ -1,8 +1,8 @@
 {
-  "version": "1.19.2",
-  "build": "20261206",
-  "release_date": "2026-12-06",
-  "description": "全量审计修复、仓库清理与供应链加固",
+  "version": "1.19.3",
+  "build": "20261211",
+  "release_date": "2026-12-11",
+  "description": "地图标记完整性与坐标精度修复 + Z14 瓦片第二档精度",
   "features": [
     "安装 TEMP 兜底：Helper 同目录查找 + Install-MRRS.cmd；",
     "刷新令牌统一为 30 天长期会话；",
