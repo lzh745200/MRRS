@@ -125,6 +125,7 @@
         :region-data="geographicRegionData"
         :route-lines="routeLines"
         :origin-marker="originCoord"
+        :focus-coord="focusCoord"
         height="calc(100vh - 180px)"
         @marker-click="handleMarkerClick"
         @region-click="handleRegionClick"
@@ -157,6 +158,8 @@
           v-if="tileUsable"
           :markers="tileMarkers"
           :tile-info="tileInfo"
+          :center="tileCenter"
+          :zoom="tileZoom"
           height="calc(100vh - 180px)"
           @marker-click="handleMarkerClick"
           @tile-error="handleTileError"
@@ -238,6 +241,11 @@ const routeLoading = ref(false)
 const originCoord = ref<LatLng | null>(null)
 const routeResults = shallowRef<RouteResultWithName[]>([])
 
+/** 搜索结果定位：矢量视图用 focusCoord（一次性），瓦片视图用 center + zoom */
+const focusCoord = ref<{ lng: number; lat: number; zoom?: number } | null>(null)
+const tileCenter = ref<{ lng: number; lat: number } | null>(null)
+const tileZoom = ref(13)
+
 /** Route lines to render on map: [[lng1,lat1], [lng2,lat2], ...] */
 const routeLines = computed(() => {
   if (!originCoord.value || !routeResults.value.length) return []
@@ -269,6 +277,9 @@ const geographicMarkers = computed(() => [
       name: v.name,
       type: 'village' as const,
       value: 1,
+      id: v.id,
+      township: v.township,
+      isEstimated: v.isEstimated,
     })),
   ...rawSchools.value
     .filter((s: any) => s.lng != null && s.lat != null)
@@ -303,6 +314,8 @@ const tileMarkers = computed(() => [
       lng: v.lng,
       lat: v.lat,
       type: 'village',
+      township: v.township,
+      isEstimated: v.isEstimated,
     })),
   ...rawSchools.value
     .filter((s: any) => s.lng != null && s.lat != null)
@@ -474,6 +487,10 @@ async function handleSearch() {
 
 function locateSearchResult(item: { lng: number; lat: number; name: string }) {
   originCoord.value = { lng: item.lng, lat: item.lat }
+  // 之前只把选中的村设为"出发点"，地图并不移动，视觉上就是"搜到了但看不到"
+  focusCoord.value = { lng: item.lng, lat: item.lat, zoom: 6 }
+  tileCenter.value = { lng: item.lng, lat: item.lat }
+  tileZoom.value = 13
   showSearchResults.value = false
   searchKeyword.value = item.name
   routeResults.value = []

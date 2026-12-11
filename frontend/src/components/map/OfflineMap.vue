@@ -12,6 +12,7 @@
  * - 支持标记点（村庄、学校等）、路线连线、出发点标注
  */
 import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { spreadOverlappingMarkers } from '@/utils/mapMarkers'
 import { logger } from '@/utils/logger'
 import { chartColor, chartColorPrimary } from '@/utils/chartColors'
 import echarts from '@/utils/echarts'
@@ -55,6 +56,8 @@ const props = withDefaults(
     originMarker?: { lng: number; lat: number } | null
     viewLevel?: string
     geoJsonData?: object
+    /** 定位到指定坐标（搜索结果点击后由父组件传入；只生效一次，之后仍保留用户平移/缩放） */
+    focusCoord?: { lng: number; lat: number; zoom?: number } | null
   }>(),
   {
     width: '100%',
@@ -65,6 +68,7 @@ const props = withDefaults(
     originMarker: null,
     viewLevel: 'province',
     geoJsonData: undefined,
+    focusCoord: null,
   }
 )
 
@@ -79,6 +83,8 @@ const emit = defineEmits<{
 const chartRef = ref<HTMLDivElement>()
 let chart: echarts.ECharts | null = null
 let geoJson: GeoJson | null = null
+/** 待生效的一次性定位（消费后清空，避免后续数据更新把视图拉回去） */
+let pendingFocus: { lng: number; lat: number; zoom?: number } | null = null
 
 onMounted(async () => {
   if (props.geoJsonData) {
@@ -163,8 +169,8 @@ function renderMap() {
     return { name: f.properties?.name || '', value: idx >= 0 ? idx : 0 }
   })
 
-  // Scatter markers
-  const scatterData = props.markers.map((m) => ({
+  // Scatter markers（坐标重合的标记沿圆环展开，避免互相压住看起来像"少了一个村"）
+  const scatterData = spreadOverlappingMarkers(props.markers).map((m) => ({
     name: m.name,
     value: [m.lng, m.lat, m.value || 1],
     itemStyle: { color: getMarkerColor(m.type) },
@@ -181,21 +187,30 @@ function renderMap() {
   // 视图就会跳回默认位置，看起来像"标记消失了"。
   let viewCenter: [number, number] = [106.71, 26.65]
   let viewZoom = 1.15
-  try {
-    const current = chart.getOption() as unknown as {
-      geo?: Array<{ center?: unknown; zoom?: unknown }>
+  if (pendingFocus) {
+    // 一次性定位（搜索结果点击）：消费后清空，后续更新仍保留用户自己的平移/缩放
+    viewCenter = [pendingFocus.lng, pendingFocus.lat]
+    if (typeof pendingFocus.zoom === 'number' && Number.isFinite(pendingFocus.zoom)) {
+      viewZoom = pendingFocus.zoom
     }
-    const geo = current?.geo?.[0]
-    const center = geo?.center
-    if (Array.isArray(center) && center.length >= 2) {
-      viewCenter = [Number(center[0]), Number(center[1])]
+    pendingFocus = null
+  } else {
+    try {
+      const current = chart.getOption() as unknown as {
+        geo?: Array<{ center?: unknown; zoom?: unknown }>
+      }
+      const geo = current?.geo?.[0]
+      const center = geo?.center
+      if (Array.isArray(center) && center.length >= 2) {
+        viewCenter = [Number(center[0]), Number(center[1])]
+      }
+      const zoom = geo?.zoom
+      if (typeof zoom === 'number' && Number.isFinite(zoom)) {
+        viewZoom = zoom
+      }
+    } catch {
+      // 首次渲染没有既有 option，用默认值
     }
-    const zoom = geo?.zoom
-    if (typeof zoom === 'number' && Number.isFinite(zoom)) {
-      viewZoom = zoom
-    }
-  } catch {
-    // 首次渲染没有既有 option，用默认值
   }
 
   const option: echarts.EChartsCoreOption = {
@@ -345,6 +360,17 @@ function getMarkerColor(type: string): string {
 function handleResize() {
   chart?.resize()
 }
+
+watch(
+  () => props.focusCoord,
+  (coord) => {
+    if (!coord) return
+    // 先记下定位，图表尚未初始化时由首次 renderMap 生效（避免"点搜索没反应"）
+    pendingFocus = { lng: coord.lng, lat: coord.lat, zoom: coord.zoom }
+    if (chart) renderMap()
+  },
+  { deep: true }
+)
 
 watch(
   () => [props.markers, props.regionData, props.routeLines, props.originMarker, props.geoJsonData],

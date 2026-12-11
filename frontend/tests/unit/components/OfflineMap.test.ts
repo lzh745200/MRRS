@@ -145,6 +145,74 @@ describe('OfflineMap.vue', () => {
     }
   })
 
+  it('focusCoord 定位：带 zoom 时应用 center + zoom', async () => {
+    const wrapper = mountMap({ geoJsonData: geo, markers })
+    await flushPromises()
+    await wrapper.setProps({ focusCoord: { lng: 107.4, lat: 26.07, zoom: 6 } })
+    await flushPromises()
+    const option = mockChart.setOption.mock.calls.at(-1)![0]
+    expect(option.geo.center).toEqual([107.4, 26.07])
+    expect(option.geo.zoom).toBe(6)
+  })
+
+  it('focusCoord 定位：未给 zoom 时只移动中心', async () => {
+    const wrapper = mountMap({ geoJsonData: geo, markers })
+    await flushPromises()
+    await wrapper.setProps({ focusCoord: { lng: 107.5, lat: 26.3 } })
+    await flushPromises()
+    const option = mockChart.setOption.mock.calls.at(-1)![0]
+    expect(option.geo.center).toEqual([107.5, 26.3])
+    expect(option.geo.zoom).toBe(1.15)
+  })
+
+  it('focusCoord 在图表初始化前到达：首次渲染时生效', async () => {
+    // 不传 geoJsonData → 走动态 import，图表初始化是异步的
+    const wrapper = mountMap({ markers })
+    await wrapper.setProps({ focusCoord: { lng: 107.4, lat: 26.07, zoom: 6 } })
+    await vi.waitFor(
+      () => {
+        const applied = mockChart.setOption.mock.calls
+          .map((call) => call[0])
+          .some(
+            (option: any) =>
+              option?.geo?.center?.[0] === 107.4 &&
+              option?.geo?.center?.[1] === 26.07 &&
+              option?.geo?.zoom === 6
+          )
+        expect(applied).toBe(true)
+      },
+      { timeout: 10000 }
+    )
+  })
+
+  it('focusCoord 从有值变为 null 时不触发重渲染', async () => {
+    const wrapper = mountMap({ geoJsonData: geo, markers })
+    await flushPromises()
+    await wrapper.setProps({ focusCoord: { lng: 107.4, lat: 26.07, zoom: 6 } })
+    await flushPromises()
+    const before = mockChart.setOption.mock.calls.length
+    await wrapper.setProps({ focusCoord: null })
+    await flushPromises()
+    expect(mockChart.setOption.mock.calls.length).toBe(before)
+  })
+
+  it('坐标重合的标记被展开（两个村都能看到）', async () => {
+    mountMap({
+      geoJsonData: geo,
+      markers: [
+        { lng: 107.4, lat: 26.07, name: '新龙村', type: 'village', value: 1 },
+        { lng: 107.4, lat: 26.07, name: '朵罗村', type: 'village', value: 1 },
+      ],
+    })
+    await flushPromises()
+    const option = mockChart.setOption.mock.calls.at(-1)![0]
+    const scatter = option.series.find((s: any) => s.type === 'scatter')
+    const [a, b] = scatter.data
+    // 两个重合点被展开到不同位置（两个标记各自可见、可点）
+    expect(a.value[0] !== b.value[0] || a.value[1] !== b.value[1]).toBe(true)
+    expect([a.name, b.name]).toEqual(['新龙村', '朵罗村'])
+  })
+
   it('使用 geoJsonData prop 初始化地图并渲染（含标记/路线/出发点）', async () => {
     const wrapper = mountMap({
       geoJsonData: geo,

@@ -1,4 +1,5 @@
 """Tests for map.py — map visualization API."""
+import json
 from unittest.mock import MagicMock, patch
 import pytest
 
@@ -128,6 +129,124 @@ class TestCountyCoordsLookup:
         lng, lat, estimated = _get_coords(0.0, 0.0, "南明区", 1, "测试村")
         assert estimated is True
         assert 106.6 < lng < 106.95 and 26.4 < lat < 26.7
+
+
+class TestTownshipCoords:
+    """乡镇级坐标兜底（2026-12-11 新增：解决同县村庄全挤在县中心的问题）"""
+
+    def test_township_base(self):
+        from app.api.v1.map import _township_base
+        assert _township_base("平浪镇") == "平浪"
+        assert _township_base("归兰水族乡") == "归兰"
+        assert _township_base("无后缀") == "无后缀"
+        assert _township_base("") == ""
+
+    def test_lookup_township_known(self):
+        from app.api.v1.map import _lookup_township
+        hit = _lookup_township("平浪镇")
+        assert hit is not None
+        lng, lat = hit
+        assert 107.3 < lng < 107.5 and 26.0 < lat < 26.2
+
+    def test_lookup_township_unknown(self):
+        from app.api.v1.map import _lookup_township
+        assert _lookup_township(None) is None
+        assert _lookup_township("") is None
+        assert _lookup_township("火星镇") is None
+
+    def test_lookup_township_disambiguation(self, monkeypatch):
+        """同名乡镇按 county_hint 消歧（当前数据无重名，覆盖该分支）"""
+        import app.api.v1.map as map_mod
+        fake = {
+            "城关": [
+                {"county": "甲县", "lng": 106.0, "lat": 26.0},
+                {"county": "乙县", "lng": 107.0, "lat": 27.0},
+            ]
+        }
+        monkeypatch.setattr(map_mod, "_TOWNSHIP_CACHE", fake)
+        assert map_mod._lookup_township("城关镇", "乙县") == (107.0, 27.0)
+        assert map_mod._lookup_township("城关镇") == (106.0, 26.0)
+        # 提示的县不在候选里：循环走完仍回退第一个候选
+        assert map_mod._lookup_township("城关镇", "丙县") == (106.0, 26.0)
+
+    def test_load_township_missing_file(self, monkeypatch, tmp_path):
+        import app.api.v1.map as map_mod
+        monkeypatch.setattr(map_mod, "_TOWNSHIP_CACHE", None)
+        monkeypatch.setattr(map_mod, "_TOWNSHIP_COORDS_PATH", tmp_path / "missing.json")
+        assert map_mod._load_township_coords() == {}
+
+    def test_load_township_dict_entry(self, monkeypatch, tmp_path):
+        """单个乡镇也允许写成对象（而非数组）"""
+        import app.api.v1.map as map_mod
+        path = tmp_path / "t.json"
+        path.write_text(
+            json.dumps({"townships": {"平浪镇": {"county": "都匀市", "lng": 107.4, "lat": 26.06}}}),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(map_mod, "_TOWNSHIP_CACHE", None)
+        monkeypatch.setattr(map_mod, "_TOWNSHIP_COORDS_PATH", path)
+        table = map_mod._load_township_coords()
+        assert table["平浪"] == [{"county": "都匀市", "lng": 107.4, "lat": 26.06}]
+
+
+class TestResolveCoords:
+    """坐标解析链：已存 → 乡镇 → 县 → 市州 → 兜底"""
+
+    def test_stored(self):
+        from app.api.v1.map import _resolve_coords
+        assert _resolve_coords(26.5, 107.5, "都匀市", 1, "村") == (107.5, 26.5, False, "stored")
+
+    def test_township_priority_over_county(self):
+        from app.api.v1.map import _resolve_coords
+        lng, lat, est, src = _resolve_coords(
+            None, None, "都匀市", 1, "新龙村", township="平浪镇"
+        )
+        assert (est, src) == (True, "township")
+        # 平浪镇中心约 (107.403, 26.067)，抖动 ±0.004
+        assert 107.39 < lng < 107.42 and 26.05 < lat < 26.08
+
+    def test_township_without_county(self):
+        from app.api.v1.map import _resolve_coords
+        _lng, _lat, est, src = _resolve_coords(None, None, None, 1, "村", township="平浪镇")
+        assert (est, src) == (True, "township")
+
+    def test_county_then_city_then_fallback(self):
+        from app.api.v1.map import _resolve_coords
+        assert _resolve_coords(None, None, "都匀市", 1, "村")[3] == "county"
+        assert _resolve_coords(None, None, None, 1, "村", city="黔南布依族苗族自治州")[3] == "city"
+        assert _resolve_coords(None, None, None, 1, "村")[3] == "fallback"
+
+    def test_unknown_township_falls_to_county(self):
+        from app.api.v1.map import _resolve_coords
+        _lng, _lat, est, src = _resolve_coords(
+            None, None, "都匀市", 1, "村", township="火星镇"
+        )
+        assert (est, src) == (True, "county")
+
+    def test_unknown_county_and_city_fall_to_fallback(self):
+        from app.api.v1.map import _resolve_coords
+        _lng, _lat, est, src = _resolve_coords(
+            None, None, "火星县", 1, "村", city="火星州"
+        )
+        assert (est, src) == (True, "fallback")
+
+    def test_invalid_stored_falls_back(self):
+        from app.api.v1.map import _resolve_coords
+        lng, lat, est, src = _resolve_coords(0.0, 0.0, "都匀市", 1, "村", township="平浪镇")
+        assert (est, src) == (True, "township")
+        assert 107.39 < lng < 107.42
+
+    def test_two_villages_same_township_are_distinct(self):
+        """同一乡镇的两个村不能落在同一点（否则标记重叠、看起来像少了一个）"""
+        from app.api.v1.map import _resolve_coords
+        a = _resolve_coords(None, None, "都匀市", 1, "新龙村", township="平浪镇")
+        b = _resolve_coords(None, None, "都匀市", 2, "朵罗村", township="平浪镇")
+        assert (a[0], a[1]) != (b[0], b[1])
+
+    def test_legacy_wrapper_returns_three_tuple(self):
+        from app.api.v1.map import _get_coords
+        result = _get_coords(26.5, 107.5, "都匀市", 1, "村")
+        assert result == (107.5, 26.5, False)
 
 
 class TestHaversine:

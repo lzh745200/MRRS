@@ -22,6 +22,7 @@ from app.utils.helpers import safe_json_loads
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from ...core.database import get_db
@@ -329,6 +330,9 @@ def _lookup_place(raw_name: Optional[str]) -> Optional[tuple]:
 # 注意：不要复用本模块已有的 PROVINCE_BBOX（那是瓦片覆盖默认 bbox，语义不同）。
 MARKER_COORD_BBOX = (103.1, 24.1, 110.1, 29.7)
 
+# 地图搜索返回上限（原 50，按乡镇/县搜索会截断长尾结果）
+SEARCH_LIMIT = 500
+
 
 def _coords_usable(lat, lng) -> bool:
     try:
@@ -344,42 +348,144 @@ def _coords_usable(lat, lng) -> bool:
     return min_lon <= lng_f <= max_lon and min_lat <= lat_f <= max_lat
 
 
-def _get_coords(lat, lng, county_or_district, record_id=None, name=""):
-    """获取坐标：优先使用已有坐标，否则根据县市名自动分配
+# ==================== 乡镇级坐标（1261 个乡镇，97.5% 为 OSM 实测） ====================
+_TOWNSHIP_COORDS_PATH = Path(__file__).resolve().parents[2] / "data" / "township_coords.json"
+_TOWNSHIP_CACHE: Optional[dict] = None
 
-    匹配优先级：精确匹配 > 去前缀/去后缀 > 包含匹配（覆盖全省 88 县 + 9 市州）
-    使用确定性偏移（基于 record_id + name 的 hash）确保位置稳定可重现
+_TOWNSHIP_SUFFIX_RE = re.compile(
+    r"(布依族苗族乡|布依族乡|苗族侗族乡|苗族乡|侗族乡|水族乡|土家族乡|彝族乡|回族乡|"
+    r"白族乡|羌族乡|办事处|街道|镇|乡)$"
+)
 
-    Returns:
-        tuple: (lng, lat, is_estimated)
-        is_estimated=True 表示坐标是根据县市估算的，非数据库中存储的真实坐标
+# 估算抖动半径（度）：乡镇 ±0.45km、县/市州 ±0.9km，保证估算点不跨行政区
+TOWNSHIP_MAX_OFFSET = 0.004
+MAX_OFFSET = 0.008
+
+
+def _township_base(name: str) -> str:
+    s = str(name or "").strip().replace(" ", "")
+    return _TOWNSHIP_SUFFIX_RE.sub("", s) or s
+
+
+def _load_township_coords() -> dict:
+    """惰性加载乡镇坐标；缺失时返回空表（调用方回退到县级）。"""
+    global _TOWNSHIP_CACHE
+    if _TOWNSHIP_CACHE is not None:
+        return _TOWNSHIP_CACHE
+    table: dict = {}
+    try:
+        data = json.loads(_TOWNSHIP_COORDS_PATH.read_text(encoding="utf-8"))
+        for name, items in (data.get("townships") or {}).items():
+            if isinstance(items, dict):
+                items = [items]
+            table[_township_base(name)] = [
+                {
+                    "county": str(it.get("county") or ""),
+                    "lng": float(it["lng"]),
+                    "lat": float(it["lat"]),
+                }
+                for it in items
+                if it.get("lng") is not None and it.get("lat") is not None
+            ]
+    except (OSError, ValueError, KeyError, TypeError):
+        logger.warning("乡镇坐标数据加载失败，回退到县级：%s", _TOWNSHIP_COORDS_PATH)
+    _TOWNSHIP_CACHE = table
+    return table
+
+
+def _lookup_township(township: Optional[str], county_hint: Optional[str] = None):
+    """乡镇名 → 中心坐标；同名乡镇按 county_hint 消歧。"""
+    if not township:
+        return None
+    table = _load_township_coords()
+    cands = table.get(_township_base(township))
+    if not cands:
+        return None
+    if len(cands) > 1 and county_hint:
+        hint = str(county_hint).strip().replace(" ", "")
+        for cand in cands:
+            county = cand["county"]
+            if county and (county == hint or county in hint or hint in county):
+                return (cand["lng"], cand["lat"])
+    first = cands[0]
+    return (first["lng"], first["lat"])
+
+
+def _resolve_coords(
+    lat,
+    lng,
+    county_or_district,
+    record_id=None,
+    name="",
+    township=None,
+    city=None,
+):
+    """解析标记坐标，返回 (lng, lat, is_estimated, source)。
+
+    优先级：库里已有坐标（需合法且落在贵州）→ 乡镇 → 县 → 市州 → 兜底。
+    估算点带确定性抖动（md5(record_id:name:county:township)），同一记录每次结果一致。
     """
     if lat is not None and lng is not None:
         if _coords_usable(lat, lng):
-            return (float(lng), float(lat), False)
+            return (float(lng), float(lat), False, "stored")
         logger.warning(
-            "坐标超出贵州范围或非法，按县市重新估算：record_id=%s name=%s county=%s lat=%s lng=%s",
-            record_id, name, county_or_district, lat, lng,
+            "坐标超出贵州范围或非法，按乡镇/县重新估算：record_id=%s name=%s county=%s "
+            "township=%s lat=%s lng=%s",
+            record_id, name, county_or_district, township, lat, lng,
         )
 
-    MAX_OFFSET = 0.008  # ±0.9km，不会跨越县界
+    raw = hashlib.md5(
+        f"{record_id}:{name}:{county_or_district}:{township}".encode(), usedforsecurity=False
+    )
+    rng = random.Random(int(raw.hexdigest()[:8], 16))
 
-    # 确定性随机种子：相同记录始终得到相同偏移
-    raw = hashlib.md5(f"{record_id}:{name}:{county_or_district}".encode(), usedforsecurity=False)
-    seed = int(raw.hexdigest()[:8], 16)
-    rng = random.Random(seed)
+    if township:
+        town = _lookup_township(township, county_or_district)
+        if town:
+            return (
+                town[0] + rng.uniform(-TOWNSHIP_MAX_OFFSET, TOWNSHIP_MAX_OFFSET),
+                town[1] + rng.uniform(-TOWNSHIP_MAX_OFFSET, TOWNSHIP_MAX_OFFSET),
+                True,
+                "township",
+            )
 
     if county_or_district:
-        matched_coords = _lookup_place(county_or_district)
-        if matched_coords:
-            offset_lng = rng.uniform(-MAX_OFFSET, MAX_OFFSET)
-            offset_lat = rng.uniform(-MAX_OFFSET, MAX_OFFSET)
-            return (matched_coords[0] + offset_lng, matched_coords[1] + offset_lat, True)
+        matched = _lookup_place(county_or_district)
+        if matched:
+            return (
+                matched[0] + rng.uniform(-MAX_OFFSET, MAX_OFFSET),
+                matched[1] + rng.uniform(-MAX_OFFSET, MAX_OFFSET),
+                True,
+                "county",
+            )
 
-    logger.warning("无法匹配县市坐标: county_or_district=%s", county_or_district)
-    offset_lng = rng.uniform(-0.05, 0.05)
-    offset_lat = rng.uniform(-0.05, 0.05)
-    return (QIANNAN_CENTER[0] + offset_lng, QIANNAN_CENTER[1] + offset_lat, True)
+    if city:
+        matched = _lookup_place(city)
+        if matched:
+            return (
+                matched[0] + rng.uniform(-MAX_OFFSET, MAX_OFFSET),
+                matched[1] + rng.uniform(-MAX_OFFSET, MAX_OFFSET),
+                True,
+                "city",
+            )
+
+    logger.warning(
+        "无法匹配乡镇/县市坐标: county=%s township=%s city=%s", county_or_district, township, city
+    )
+    return (
+        QIANNAN_CENTER[0] + rng.uniform(-0.05, 0.05),
+        QIANNAN_CENTER[1] + rng.uniform(-0.05, 0.05),
+        True,
+        "fallback",
+    )
+
+
+def _get_coords(lat, lng, county_or_district, record_id=None, name="", township=None, city=None):
+    """兼容旧签名：返回 (lng, lat, is_estimated)。"""
+    lng_v, lat_v, estimated, _source = _resolve_coords(
+        lat, lng, county_or_district, record_id, name, township, city
+    )
+    return (lng_v, lat_v, estimated)
 
 
 @router.get("/config")
@@ -425,7 +531,10 @@ async def get_map_markers(
         villages = v_query.all()
         village_list = []
         for v in villages:
-            coords = _get_coords(v.latitude, v.longitude, v.county, v.id, v.village_name)
+            coords = _resolve_coords(
+                v.latitude, v.longitude, v.county, v.id, v.village_name,
+                township=v.township, city=v.city,
+            )
             village_list.append(
                 {
                     "id": v.id,
@@ -433,7 +542,10 @@ async def get_map_markers(
                     "lng": coords[0],
                     "lat": coords[1],
                     "isEstimated": coords[2],
+                    "coordinateSource": coords[3],
                     "county": v.county,
+                    "city": v.city,
+                    "township": v.township,
                     "department": v.department,
                     "supportUnit": v.support_unit,
                     "regionScope": v.region_scope,
@@ -453,7 +565,7 @@ async def get_map_markers(
         schools = s_query.all()
         school_list = []
         for s in schools:
-            coords = _get_coords(s.latitude, s.longitude, s.district, s.id, s.name)
+            coords = _resolve_coords(s.latitude, s.longitude, s.district, s.id, s.name)
             school_list.append(
                 {
                     "id": s.id,
@@ -757,21 +869,37 @@ async def search_map_markers(
 
     # 搜索帮扶村
     if marker_type in ("all", "villages"):
+        # 支持"都匀市平浪镇新龙村"这类全路径关键词：县+乡镇+村名拼接后一起模糊匹配
+        full_path = func.concat(
+            func.coalesce(SupportedVillage.county, ""),
+            func.coalesce(SupportedVillage.township, ""),
+            SupportedVillage.village_name,
+        )
         v_query = db.query(SupportedVillage).filter(
             SupportedVillage.is_active == True,  # noqa: E712
-            SupportedVillage.village_name.ilike(keyword)
-            | SupportedVillage.county.ilike(keyword)
-            | SupportedVillage.department.ilike(keyword)
-            | SupportedVillage.support_unit.ilike(keyword),
+            or_(
+                SupportedVillage.village_name.ilike(keyword),
+                SupportedVillage.county.ilike(keyword),
+                SupportedVillage.township.ilike(keyword),
+                SupportedVillage.city.ilike(keyword),
+                SupportedVillage.department.ilike(keyword),
+                SupportedVillage.support_unit.ilike(keyword),
+                full_path.ilike(keyword),
+            ),
         )
         v_query = data_scope.filter_by_org_ids(
             v_query,
             SupportedVillage.organization_id,
             created_by_column=SupportedVillage.created_by,
         )
-        villages = v_query.limit(50).all()
+        # 上限由 50 放宽到 500：按乡镇/县搜索时结果常超过 50 条，
+        # 之前的截断会把"搜得到却看不到"的长尾村庄直接丢掉。
+        villages = v_query.limit(SEARCH_LIMIT).all()
         for v in villages:
-            coords = _get_coords(v.latitude, v.longitude, v.county, v.id, v.village_name)
+            coords = _resolve_coords(
+                v.latitude, v.longitude, v.county, v.id, v.village_name,
+                township=v.township, city=v.city,
+            )
             results["villages"].append({
                 "id": v.id,
                 "name": v.village_name,
@@ -779,6 +907,10 @@ async def search_map_markers(
                 "lat": coords[1],
                 "type": "village",
                 "county": v.county,
+                "city": v.city,
+                "township": v.township,
+                "isEstimated": coords[2],
+                "coordinateSource": coords[3],
                 "department": v.department,
                 "supportUnit": v.support_unit,
             })
@@ -792,7 +924,7 @@ async def search_map_markers(
             | School.support_unit.ilike(keyword),
         )
         s_query = data_scope.filter_by_org_ids(s_query, School.organization_id, created_by_column=School.created_by)
-        schools = s_query.limit(50).all()
+        schools = s_query.limit(SEARCH_LIMIT).all()
         for s in schools:
             coords = _get_coords(s.latitude, s.longitude, s.district, s.id, s.name)
             results["schools"].append({

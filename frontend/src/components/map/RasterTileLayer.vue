@@ -112,6 +112,7 @@ import {
   formatTileBytes,
   toDisplayCoord,
 } from '@/utils/mapTiles'
+import { spreadOverlappingMarkers } from '@/utils/mapMarkers'
 
 /**
  * 支持「稀疏原生层级」的瓦片层。
@@ -190,6 +191,8 @@ const loadedTiles = ref(0)
 const failedTiles = ref(0)
 
 let map: L.Map | null = null
+/** 当前瓦片可交互缩放区间（initMap 时按 tileZoomLimits 收紧） */
+let zoomLimits = { min: 0, max: 22 }
 let tileLayer: L.TileLayer | null = null
 let markerLayer: L.LayerGroup | null = null
 let watchdogTimer: ReturnType<typeof setTimeout> | null = null
@@ -332,6 +335,7 @@ function initMap(info: TileInfo) {
   // minZoom=maxZoom=14 会让滚轮/双击/按钮全部无效；这里改为可交互区间 +
   // 原生层级分离，由 Leaflet 自动降采样/超采样。
   const { minZoom, maxZoom, minNativeZoom, maxNativeZoom } = tileZoomLimits(info)
+  zoomLimits = { min: minZoom, max: maxZoom }
 
   map = L.map(containerRef.value as HTMLDivElement, {
     center: displayCenter(),
@@ -452,7 +456,8 @@ function renderMarkers() {
   const group = markerLayer
   group.clearLayers()
   markerEntries = []
-  convertMarkersForTiles(props.markers, gcj02.value).forEach((marker) => {
+  // 坐标重合的标记沿圆环展开：否则完全重叠的村只看得见一个（"少了一个村"）
+  spreadOverlappingMarkers(convertMarkersForTiles(props.markers, gcj02.value)).forEach((marker) => {
     const point = L.circleMarker([marker.lat, marker.lng], {
       radius: 6,
       weight: 1,
@@ -469,7 +474,10 @@ function renderMarkers() {
 
 function applyView() {
   if (!map) return
-  map.setView(displayCenter(), props.zoom)
+  // 外部传入的 zoom 可能超出当前瓦片可交互区间（例如只导入了 z14 包），
+  // 这里按 initMap 记录的区间夹取，避免 setView 跳到边界或被 Leaflet 拒绝。
+  const zoom = Math.min(Math.max(props.zoom, zoomLimits.min), zoomLimits.max)
+  map.setView(displayCenter(), zoom)
 }
 
 function destroyMap() {

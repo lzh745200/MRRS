@@ -65,6 +65,7 @@ def _use_db(client, db):
 def _village(**kw):
     defaults = dict(
         id=1, village_name="幸福村", latitude=None, longitude=None, county="都匀市",
+        city="黔南布依族苗族自治州", township="平浪镇",
         department="某部", support_unit="某单位", region_scope="区内",
         is_three_regions=False, is_key_county=True, is_border_area=False,
         is_provincial_demo=False, is_hundred_village_demo=False, is_revitalization_tier=1,
