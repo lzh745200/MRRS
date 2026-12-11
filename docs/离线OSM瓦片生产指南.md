@@ -428,3 +428,35 @@ python scripts/tiles/pack_guizhou_bundles.py --overview-dir .scratch/osm/tiles-v
 > 若要产出第二档交付包：按 8.1 重新提取（加 `--precision-px 0.25`）→ 渲染加 `--supersample 2`
 > → 重新打包与校验（约 40 分钟）。**注意**：新包与 2026-12-10 已交付包字节不同，
 > 需整包替换（z5–12 + z13/z14 一起），避免跨层级不一致。
+
+### 8.6 路名沿线文字（旋转注记，2026-12-10）
+
+路名注记不再一律横排，而是贴合道路走向：
+
+- 走向取"中点前后各 22px"两点连线（只看中点所在单段会因短线段频繁抖动）；
+- 文字始终保持正向（|angle| ≤ 90°），超过 80° 或 run 短于 40px 时退回横排；
+- 旋转后的外接矩形参与碰撞避让，描边、字号、优先级与去重规则不变；
+- 实测：贵阳 z14 样例 `玉厂路` 沿道路倾斜约 70°，正向可读、描边完整、无重叠。
+
+### 8.7 行政边界坐标系修正（2026-12-10，重要）
+
+`scripts/tiles/audit_boundaries.py`（新增，只读比对）实测结论：
+
+| 口径 | 整体偏移 | 边界最近距离 p50 | 扣除偏移后残差 p50 |
+|---|---|---|---|
+| 原样使用内置 `guizhou.json` | **196.1 m**（z14 ≈ 23 px） | 360.2 m | 65.1 m |
+| 按 GCJ-02 → WGS-84 转换后 | **0.1 m** | 72.9 m | 2.4 m |
+
+即：内置 GeoJSON 来自 DataV GeoAtlas，坐标为 **GCJ-02**，而瓦片与系统标注均为 WGS-84。
+渲染端已修正：`render_osm_tiles.py` 默认 `--boundary-crs gcj02`（读入后转 WGS-84），
+`--boundary-crs wgs84` 可复现旧行为。审计报告见 `deliverables/boundary-audit-20261210.md`。
+
+```bash
+python scripts/tiles/audit_boundaries.py --pbf .scratch/osm/guizhou.osm.pbf \
+  --geojson frontend/src/assets/geo/guizhou.json \
+  --out deliverables/boundary-audit.md --json deliverables/boundary-audit.json
+```
+
+> 说明：OSM 中国行政区划的 `admin_level` 口径为 **省=4、县/区=6、乡镇/街道=8**；
+> 审计脚本按 6 级匹配县级边界。个别县与 OSM 差异较大（现势性差异），
+> 脚本只出报告，**不自动改动业务数据**。

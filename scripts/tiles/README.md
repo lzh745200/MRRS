@@ -64,3 +64,9 @@ python scripts/tiles/import_tiles.py --source D:\tiles.zip --target resources/ma
 （palette = 8bit MAXCOVERAGE 量化 + `compress_level=9`，体积约降 40%，最大通道偏差 6/255），
 并把线要素抽稀改为像素空间欧氏距离 0.75px、水体/公园注记锚点改为内部点、路名注记改为按字宽自适应。
 详见 `docs/离线OSM瓦片生产指南.md` 第八节。
+
+## 边界审计（2026-12-10）
+
+`audit_boundaries.py`：只读比对内置 `frontend/src/assets/geo/guizhou.json` 与 OSM `admin_level=6`
+（县级）边界，输出整体偏移与残差。实测内置边界为 GCJ-02，相对 WGS-84 瓦片整体偏移 196 m；
+渲染端已默认按 `--boundary-crs gcj02` 读入并转 WGS-84（`wgs84` 可复现旧行为）。

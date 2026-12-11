@@ -94,6 +94,11 @@ LABEL_MAX_WIDTH = TILE_SIZE - 12
 # 线要素渲染抽稀阈值（像素）。0.75px 远小于 1px，肉眼不可见；
 # 旧值 2px 在 z14 约 17m，会造成可见折角。
 DECIMATE_PX = 0.75
+# 路名沿线文字（旋转注记）：开启后路名贴合道路走向；接近垂直时退回水平
+ROAD_LABEL_ROTATE = True
+ROAD_LABEL_MAX_ANGLE = 80.0
+# 走向取样窗口（像素）：用中点前后各这么长的两点连线求方向，避免短线段抖动
+ROAD_LABEL_WINDOW = 22.0
 # 抽稀缓存条目上限（内存保护，见 _decimate 内注释）
 DECIMATE_CACHE_MAX = 20000
 
@@ -367,6 +372,81 @@ def tile_of(lon: float, lat: float, z: int) -> Tuple[int, int, float, float]:
 
 
 # ==================== 几何工具 ====================
+
+
+# ── 内置行政边界的坐标系 ────────────────────────────────────────────────────
+# `frontend/src/assets/geo/guizhou.json` 来自 DataV GeoAtlas，坐标为 **GCJ-02**（火星坐标）；
+# 瓦片与系统标注均为 WGS-84。2026-12-10 边界审计实测：不做转换时县级边界相对 OSM
+# 整体偏移 **196 m**（z14 ≈ 23 px），转换后整体偏移 **0.1 m**、残差 p50 2.4 m。
+# 因此渲染端默认按 GCJ-02 读入并转成 WGS-84；`--boundary-crs wgs84` 可关闭转换。
+BOUNDARY_CRS = "gcj02"
+
+_GCJ_A = 6378245.0
+_GCJ_EE = 0.00669342162296594323
+
+
+def _gcj_transform_lat(x: float, y: float) -> float:
+    ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * math.sqrt(abs(x))
+    ret += (20.0 * math.sin(6.0 * x * math.pi) + 20.0 * math.sin(2.0 * x * math.pi)) * 2.0 / 3.0
+    ret += (20.0 * math.sin(y * math.pi) + 40.0 * math.sin(y / 3.0 * math.pi)) * 2.0 / 3.0
+    ret += (160.0 * math.sin(y / 12.0 * math.pi) + 320.0 * math.sin(y * math.pi / 30.0)) * 2.0 / 3.0
+    return ret
+
+
+def _gcj_transform_lon(x: float, y: float) -> float:
+    ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * math.sqrt(abs(x))
+    ret += (20.0 * math.sin(6.0 * x * math.pi) + 20.0 * math.sin(2.0 * x * math.pi)) * 2.0 / 3.0
+    ret += (20.0 * math.sin(x * math.pi) + 40.0 * math.sin(x / 3.0 * math.pi)) * 2.0 / 3.0
+    ret += (150.0 * math.sin(x / 12.0 * math.pi) + 300.0 * math.sin(x / 30.0 * math.pi)) * 2.0 / 3.0
+    return ret
+
+
+def gcj02_to_wgs84(lon: float, lat: float) -> Tuple[float, float]:
+    """GCJ-02 → WGS-84（迭代收敛，误差 < 0.5 m）。"""
+    wlon, wlat = lon, lat
+    for _ in range(6):
+        dlat = _gcj_transform_lat(wlon - 105.0, wlat - 35.0)
+        dlon = _gcj_transform_lon(wlon - 105.0, wlat - 35.0)
+        radlat = math.radians(wlat)
+        magic = 1.0 - _GCJ_EE * math.sin(radlat) ** 2
+        sqrtmagic = math.sqrt(magic)
+        dlat = (dlat * 180.0) / ((_GCJ_A * (1.0 - _GCJ_EE)) / (magic * sqrtmagic) * math.pi)
+        dlon = (dlon * 180.0) / (_GCJ_A / sqrtmagic * math.cos(radlat) * math.pi)
+        wlon = lon - dlon
+        wlat = lat - dlat
+    return wlon, wlat
+
+
+def _convert_coords(node: Any) -> Any:
+    """递归把 GeoJSON 坐标里的 [lon, lat] 转成 WGS-84。"""
+    if isinstance(node, (list, tuple)):
+        if len(node) >= 2 and all(isinstance(v, (int, float)) for v in node[:2]):
+            lon, lat = gcj02_to_wgs84(float(node[0]), float(node[1]))
+            return [lon, lat] + list(node[2:])
+        return [_convert_coords(item) for item in node]
+    return node
+
+
+def _convert_geojson_to_wgs84(data: Dict[str, Any]) -> Dict[str, Any]:
+    for feature in data.get("features") or []:
+        if not isinstance(feature, dict):
+            continue
+        geometry = feature.get("geometry")
+        if isinstance(geometry, dict) and "coordinates" in geometry:
+            geometry["coordinates"] = _convert_coords(geometry["coordinates"])
+        props = feature.get("properties")
+        if isinstance(props, dict):
+            for key in ("centroid", "center"):
+                value = props.get(key)
+                if isinstance(value, (list, tuple)) and len(value) >= 2:
+                    lon, lat = gcj02_to_wgs84(float(value[0]), float(value[1]))
+                    props[key] = [lon, lat] + list(value[2:])
+    return data
+
+
+def set_boundary_crs(value: str) -> None:
+    global BOUNDARY_CRS
+    BOUNDARY_CRS = "wgs84" if str(value).lower() == "wgs84" else "gcj02"
 
 
 def _clean_coords(raw: Any) -> List[Tuple[float, float]]:
@@ -1092,8 +1172,13 @@ def build_admin_boundaries(
 
 
 def load_admin_geo(path: Path) -> Dict[str, Any]:
-    """读取县级 GeoJSON：注记锚点 + 三级边界折线网络。"""
+    """读取县级 GeoJSON：注记锚点 + 三级边界折线网络。
+
+    内置 guizhou.json 为 GCJ-02，默认先转 WGS-84 再参与渲染（见 BOUNDARY_CRS 注释）。
+    """
     data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if BOUNDARY_CRS == "gcj02":
+        data = _convert_geojson_to_wgs84(data)
     features = data.get("features") or []
     counties: List[Dict[str, Any]] = []
     pref_rings: Dict[str, List[List[Tuple[float, float]]]] = {}
@@ -1196,10 +1281,11 @@ class FontBook:
 
 
 class LabelCandidate(object):
-    __slots__ = ("priority", "importance", "text", "x", "y", "size", "color", "marker")
+    __slots__ = ("priority", "importance", "text", "x", "y", "size", "color", "marker", "angle")
 
     def __init__(self, priority: float, importance: float, text: str,
-                 x: float, y: float, size: int, color, marker: bool = False):
+                 x: float, y: float, size: int, color, marker: bool = False,
+                 angle: float = 0.0):
         self.priority = priority
         self.importance = importance
         self.text = text
@@ -1208,6 +1294,8 @@ class LabelCandidate(object):
         self.size = size
         self.color = color
         self.marker = marker
+        # 沿线文字走向角（度，PIL rotate 约定；0 = 水平）。仅路名使用。
+        self.angle = angle
 
 
 class Renderer:
@@ -1376,9 +1464,9 @@ class Renderer:
                 (name, [(x / ss, y / ss) for x, y in run], length / ss)
                 for name, run, length in line_data["road_names"]
             ]
-            self._draw_labels(draw, to_px_1x, z, query_box, rect_1x, road_names_1x)
+            self._draw_labels(img, draw, to_px_1x, z, query_box, rect_1x, road_names_1x)
         else:
-            self._draw_labels(draw, to_px, z, query_box, rect, line_data["road_names"])
+            self._draw_labels(img, draw, to_px, z, query_box, rect, line_data["road_names"])
 
         self._draw_scalebar(img, z, ty)
         if self.attribution:
@@ -1696,17 +1784,55 @@ class Renderer:
         for name, run, length in road_names:
             if len(run) < 2:
                 continue
-            mid = _run_midpoint(run)
+            mid, angle = _run_midpoint_angle(run)
             if not (rect[0] <= mid[0] <= rect[2] and rect[1] <= mid[1] <= rect[3]):
                 continue
             candidates.append(
                 LabelCandidate(
                     LABEL_PRIORITY["road"], length, name[:ROAD_NAME_MAX_CHARS], mid[0], mid[1],
                     9 if z < 12 else 10, LABEL_COLOR_ROAD,
+                    angle=angle if ROAD_LABEL_ROTATE else 0.0,
                 )
             )
 
-    def _draw_labels(self, draw, to_px, z: int, query_box, rect, road_names) -> None:
+    @staticmethod
+    def _prepare_rotated_text(draw, candidate, text: str, font):
+        """预渲染沿线（旋转）文字，返回 (RGBA 图, 包围盒)；失败返回 (None, None)。
+
+        先在透明底上按 1x 画好带描边的文字，再按走向角旋转（expand=True），
+        包围盒取旋转后的外接矩形，用于碰撞避让。
+        """
+        from PIL import Image, ImageDraw as _ImageDraw
+
+        stroke = 2
+        left, top, right, bottom = draw.textbbox(
+            (0, 0), text, font=font, anchor="mm", stroke_width=stroke
+        )
+        width = int(right - left) + 6
+        height = int(bottom - top) + 6
+        if width <= 0 or height <= 0:
+            return None, None
+        canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        pen = _ImageDraw.Draw(canvas)
+        pen.text(
+            (width / 2.0, height / 2.0),
+            text,
+            font=font,
+            fill=tuple(candidate.color) + (255,),
+            anchor="mm",
+            stroke_width=stroke,
+            stroke_fill=LABEL_HALO + (255,),
+        )
+        rotated = canvas.rotate(candidate.angle, resample=Image.BICUBIC, expand=True)
+        box = (
+            candidate.x - rotated.width / 2.0 - 1,
+            candidate.y - rotated.height / 2.0 - 1,
+            candidate.x + rotated.width / 2.0 + 1,
+            candidate.y + rotated.height / 2.0 + 1,
+        )
+        return rotated, box
+
+    def _draw_labels(self, img, draw, to_px, z: int, query_box, rect, road_names) -> None:
         candidates = self._label_candidates(to_px, z, query_box, rect, road_names)
         if not candidates:
             return
@@ -1722,20 +1848,26 @@ class Renderer:
             if font is None:
                 return
             text = _fit_text(draw, candidate.text, font, LABEL_MAX_WIDTH)
-            # POI：左侧 5x5 小方块 + 右侧名称（方框先画，文字左对齐）；其余注记居中
-            text_x = candidate.x + 5 if candidate.marker else candidate.x
-            anchor = "lm" if candidate.marker else "mm"
-            left, top, right, bottom = draw.textbbox(
-                (text_x, candidate.y), text, font=font, anchor=anchor
-            )
-            box = (left - 1, top - 1, right + 1, bottom + 1)
-            if candidate.marker:
-                box = (
-                    min(box[0], candidate.x - 4),
-                    min(box[1], candidate.y - 5),
-                    box[2],
-                    max(box[3], candidate.y + 5),
+            rotated = None
+            if candidate.angle:
+                rotated, box = self._prepare_rotated_text(draw, candidate, text, font)
+                if rotated is None:
+                    continue
+            else:
+                # POI：左侧 5x5 小方块 + 右侧名称（方框先画，文字左对齐）；其余注记居中
+                text_x = candidate.x + 5 if candidate.marker else candidate.x
+                anchor = "lm" if candidate.marker else "mm"
+                left, top, right, bottom = draw.textbbox(
+                    (text_x, candidate.y), text, font=font, anchor=anchor
                 )
+                box = (left - 1, top - 1, right + 1, bottom + 1)
+                if candidate.marker:
+                    box = (
+                        min(box[0], candidate.x - 4),
+                        min(box[1], candidate.y - 5),
+                        box[2],
+                        max(box[3], candidate.y + 5),
+                    )
             if any(
                 not (box[2] < other[0] or box[0] > other[2] or box[3] < other[1] or box[1] > other[3])
                 for other in placed
@@ -1743,6 +1875,16 @@ class Renderer:
                 continue
             placed.append(box)
             drawn.add(candidate.text)
+            if rotated is not None:
+                img.paste(
+                    rotated,
+                    (
+                        int(round(candidate.x - rotated.width / 2.0)),
+                        int(round(candidate.y - rotated.height / 2.0)),
+                    ),
+                    rotated,
+                )
+                continue
             if candidate.marker:
                 draw.rectangle(
                     (candidate.x - 3, candidate.y - 3, candidate.x + 1, candidate.y + 1),
@@ -1825,6 +1967,57 @@ def _run_length(run: Sequence[Tuple[float, float]]) -> float:
     for i in range(len(run) - 1):
         total += _seg_len(run[i], run[i + 1])
     return total
+
+
+def _point_at_length(run: Sequence[Tuple[float, float]], target: float) -> Tuple[float, float]:
+    """折线上弧长 target 处的点（target 夹到 [0, 总长]）。"""
+    total = _run_length(run)
+    if total <= 0:
+        return run[0]
+    target = max(0.0, min(total, target))
+    walked = 0.0
+    for i in range(len(run) - 1):
+        seg = _seg_len(run[i], run[i + 1])
+        if walked + seg >= target:
+            ratio = (target - walked) / seg if seg > 0 else 0.0
+            return (
+                run[i][0] + (run[i + 1][0] - run[i][0]) * ratio,
+                run[i][1] + (run[i + 1][1] - run[i][1]) * ratio,
+            )
+        walked += seg
+    return run[-1]
+
+
+def _run_midpoint_angle(run: Sequence[Tuple[float, float]]) -> Tuple[Tuple[float, float], float]:
+    """折线按长度取中点，并返回该处走向角（度，PIL rotate 约定）。
+
+    - 走向取"中点前后各 ROAD_LABEL_WINDOW 像素"两点连线，而不是中点所在的那一小段：
+      道路折线常由很多 <24px 的短线段组成，只看单段会频繁退回水平；
+    - 文字始终保持正向（|angle| ≤ 90）；接近垂直（> ROAD_LABEL_MAX_ANGLE）退回水平；
+    - 整条 run 短于 40px 或走向夹角 < 5° 时不旋转，避免无意义的重采样。
+    """
+    total = _run_length(run)
+    if total <= 0:
+        return run[0], 0.0
+    half = total / 2.0
+    point = _point_at_length(run, half)
+    if total < 40.0:
+        return point, 0.0
+    window = min(ROAD_LABEL_WINDOW, total / 2.0)
+    before = _point_at_length(run, half - window)
+    after = _point_at_length(run, half + window)
+    dx = after[0] - before[0]
+    dy = after[1] - before[1]
+    if abs(dx) < 1e-6 and abs(dy) < 1e-6:
+        return point, 0.0
+    angle = math.degrees(math.atan2(-dy, dx))
+    if angle > 90.0:
+        angle -= 180.0
+    elif angle < -90.0:
+        angle += 180.0
+    if abs(angle) > ROAD_LABEL_MAX_ANGLE or abs(angle) < 5.0:
+        return point, 0.0
+    return point, angle
 
 
 def _fit_text(draw, text: str, font, max_width: float) -> str:
@@ -2085,9 +2278,11 @@ def _worker_init(
     no_poi: bool = False,
     png_mode: str = "rgb",
     supersample: int = 1,
+    boundary_crs: str = "gcj02",
 ) -> None:
     """并行 worker 初始化：各自加载图层与索引（Windows spawn 下每进程独立）。"""
     global _WORKER_RENDERER, _WORKER_STATE
+    set_boundary_crs(boundary_crs)
     layers = load_layers(Path(input_path))
     if no_poi:
         layers["pois"] = []
@@ -2174,6 +2369,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--preview-dir", default=DEFAULT_PREVIEW_DIR,
                         help=f"预览目录（默认 {DEFAULT_PREVIEW_DIR}）")
     parser.add_argument("--geojson", default=None, help="行政边界 GeoJSON（默认项目内置 guizhou.json）")
+    parser.add_argument("--boundary-crs", choices=("gcj02", "wgs84"), default="gcj02",
+                        help="内置行政边界坐标系：gcj02（默认，读入后转 WGS-84）/ wgs84（原样使用）")
     parser.add_argument("--supersample", type=int, default=1, metavar="N",
                         help="几何层超采样倍数（默认 1；2 = 道路/水系/面/边界全部抗锯齿，"
                              "光栅化偏差 ~0.5px → ~0.25px，渲染耗时约 2~3 倍）")
@@ -2294,6 +2491,7 @@ def _render_parallel(
     no_poi: bool = False,
     png_mode: str = "rgb",
     supersample: int = 1,
+    boundary_crs: str = "gcj02",
 ) -> Tuple[int, int, int, bool, List[Tuple[int, int, int]]]:
     rendered = 0
     skipped = 0
@@ -2307,7 +2505,7 @@ def _render_parallel(
             initializer=_worker_init,
             initargs=(str(input_path), str(geo_path) if geo_path else None,
                       attribution, str(out_dir), skip_existing, no_poi, png_mode,
-                      supersample),
+                      supersample, boundary_crs),
         ) as pool:
             for status, tile in pool.imap_unordered(_worker_render, tiles, chunksize=8):
                 if status == "ok":
@@ -2405,9 +2603,11 @@ def _execute(args) -> int:
         result = _render_parallel(
             tiles, args.jobs, out_dir, input_path, geo_path, args.attribution,
             args.skip_existing, started, total_plan, args.no_poi, args.png_mode,
-            args.supersample,
+            args.supersample, args.boundary_crs,
         )
     else:
+        set_boundary_crs(args.boundary_crs)
+        admin = load_admin_geo(geo_path) if geo_path else None
         result = _render_sequential(
             Renderer(layers, admin, args.attribution, args.supersample), tiles, out_dir,
             args.skip_existing, started, total_plan, args.png_mode,
