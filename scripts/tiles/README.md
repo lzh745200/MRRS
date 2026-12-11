@@ -68,5 +68,6 @@ python scripts/tiles/import_tiles.py --source D:\tiles.zip --target resources/ma
 ## 边界审计（2026-12-10）
 
 `audit_boundaries.py`：只读比对内置 `frontend/src/assets/geo/guizhou.json` 与 OSM `admin_level=6`
-（县级）边界，输出整体偏移与残差。实测内置边界为 GCJ-02，相对 WGS-84 瓦片整体偏移 196 m；
-渲染端已默认按 `--boundary-crs gcj02` 读入并转 WGS-84（`wgs84` 可复现旧行为）。
+（县级）边界，输出整体偏移与残差。实测内置边界原为 GCJ-02，相对 WGS-84 瓦片整体偏移 196 m；
+**2026-12-11 已把 GeoJSON 就地转为 WGS-84**（复核偏移 0.1 m），渲染端默认改为
+`--boundary-crs wgs84`（`gcj02` 仅用于读历史文件）。

@@ -176,6 +176,28 @@ function renderMap() {
     return `hsla(${hues[i] || i * 40}, 35%, 85%, 0.7)`
   })
 
+  // 保留用户当前的平移/缩放：setOption(notMerge=true) 会整体替换配置，
+  // 若每次都写死 center/zoom，标记或区域数据一更新（搜索、筛选、路线计算）
+  // 视图就会跳回默认位置，看起来像"标记消失了"。
+  let viewCenter: [number, number] = [106.71, 26.65]
+  let viewZoom = 1.15
+  try {
+    const current = chart.getOption() as unknown as {
+      geo?: Array<{ center?: unknown; zoom?: unknown }>
+    }
+    const geo = current?.geo?.[0]
+    const center = geo?.center
+    if (Array.isArray(center) && center.length >= 2) {
+      viewCenter = [Number(center[0]), Number(center[1])]
+    }
+    const zoom = geo?.zoom
+    if (typeof zoom === 'number' && Number.isFinite(zoom)) {
+      viewZoom = zoom
+    }
+  } catch {
+    // 首次渲染没有既有 option，用默认值
+  }
+
   const option: echarts.EChartsCoreOption = {
     tooltip: {
       trigger: 'item',
@@ -199,8 +221,8 @@ function renderMap() {
     geo: {
       map: 'guizhou',
       roam: true,
-      zoom: 1.15,
-      center: [106.71, 26.65],
+      zoom: viewZoom,
+      center: viewCenter,
       aspectScale: 0.85,
       label: {
         show: true,

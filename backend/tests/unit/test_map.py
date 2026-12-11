@@ -57,6 +57,79 @@ class TestGetCoords:
         assert 107.505 < lng < 107.522
 
 
+class TestCountyCoordsLookup:
+    """全省 88 县 + 9 市州兜底坐标（2026-12-11 新增）"""
+
+    def test_name_variants(self):
+        from app.api.v1.map import _name_variants
+        v = _name_variants("三都水族自治县")
+        assert "三都水族自治县" in v
+        assert "三都水族县" in v  # 自治县→县
+        assert _name_variants("") == set()
+        assert _name_variants(None) == set()
+        # 整个名称都是后缀时，去后缀结果为空，不应加入空键
+        assert _name_variants("县") == {"县"}
+
+    def test_lookup_exact_and_prefix(self):
+        from app.api.v1.map import _lookup_place
+        assert _lookup_place("南明区") is not None
+        # 市州全称前缀
+        assert _lookup_place("黔南布依族苗族自治州都匀市") is not None
+        # 简称前缀走"包含匹配"兜底
+        assert _lookup_place("黔南州都匀市") is not None
+        # 省份前缀
+        assert _lookup_place("贵州省都匀市") is not None
+
+    def test_lookup_none_and_unknown(self):
+        from app.api.v1.map import _lookup_place
+        assert _lookup_place(None) is None
+        assert _lookup_place("") is None
+        assert _lookup_place("火星县") is None
+        # 市州前缀能剥离但剩余部分仍未知：跳过该前缀继续匹配，
+        # 最终由"包含匹配"落到市州中心（不是 None）
+        assert _lookup_place("黔南布依族苗族自治州火星县") is not None
+
+    def test_load_missing_file_falls_back(self, monkeypatch, tmp_path):
+        import app.api.v1.map as map_mod
+        monkeypatch.setattr(map_mod, "_COUNTY_LOOKUP", None)
+        monkeypatch.setattr(map_mod, "_COUNTY_RAW", None)
+        monkeypatch.setattr(map_mod, "_COUNTY_COORDS_PATH", tmp_path / "missing.json")
+        lookup = map_mod._load_county_coords()
+        assert "都匀市" in lookup  # 内置黔南字典仍可用
+        assert "南明区" not in lookup
+
+    def test_coords_usable(self):
+        from app.api.v1.map import _coords_usable
+        assert _coords_usable(26.5, 107.5) is True
+        assert _coords_usable("26.5", "107.5") is True
+        assert _coords_usable("abc", 107.5) is False
+        assert _coords_usable(float("nan"), 107.5) is False
+        assert _coords_usable(100.0, 107.5) is False  # 纬度越界
+        assert _coords_usable(26.5, 0.0) is False  # 落在贵州外接矩形外
+
+    def test_non_qiannan_county_estimated_in_own_county(self):
+        """非黔南县的無坐标村必须落在本县，而不是被丢到黔南中心"""
+        from app.api.v1.map import _get_coords
+        lng, lat, estimated = _get_coords(None, None, "南明区", 1, "测试村")
+        assert estimated is True
+        assert 106.6 < lng < 106.95 and 26.4 < lat < 26.7
+        lng2, lat2, _ = _get_coords(None, None, "兴义市", 1, "测试村")
+        assert 104.7 < lng2 < 105.1 and 24.8 < lat2 < 25.2
+
+    def test_prefecture_name_estimated(self):
+        from app.api.v1.map import _get_coords
+        lng, lat, estimated = _get_coords(None, None, "贵阳市", 1, "测试村")
+        assert estimated is True
+        assert 106.4 < lng < 107.0 and 26.4 < lat < 27.0
+
+    def test_invalid_stored_coords_fall_back_to_estimate(self):
+        """脏坐标（0,0 / 越界）不能直接返回，否则标记画在地图外等于消失"""
+        from app.api.v1.map import _get_coords
+        lng, lat, estimated = _get_coords(0.0, 0.0, "南明区", 1, "测试村")
+        assert estimated is True
+        assert 106.6 < lng < 106.95 and 26.4 < lat < 26.7
+
+
 class TestHaversine:
     def test_zero_distance(self):
         from app.api.v1.map import _haversine
@@ -175,6 +248,17 @@ class TestGetCountyCoordinates:
         assert "counties" in data
         assert "都匀市" in data["counties"]
         assert "都匀" not in data["counties"]  # should only contain full names with 县/市
+
+    def test_covers_all_counties_and_prefectures(self, client):
+        resp = client.get(f"{BASE}/county-coords")
+        data = resp.json()["data"]
+        assert len(data["counties"]) == 88
+        assert len(data["prefectures"]) == 9
+        assert "南明区" in data["counties"]
+        assert "兴义市" in data["counties"]
+        assert "贵阳市" in data["prefectures"]
+        entry = data["counties"]["南明区"]
+        assert entry["prefecture"] == "贵阳市"
 
 
 class TestGetRegions:

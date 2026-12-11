@@ -375,11 +375,11 @@ def tile_of(lon: float, lat: float, z: int) -> Tuple[int, int, float, float]:
 
 
 # ── 内置行政边界的坐标系 ────────────────────────────────────────────────────
-# `frontend/src/assets/geo/guizhou.json` 来自 DataV GeoAtlas，坐标为 **GCJ-02**（火星坐标）；
-# 瓦片与系统标注均为 WGS-84。2026-12-10 边界审计实测：不做转换时县级边界相对 OSM
-# 整体偏移 **196 m**（z14 ≈ 23 px），转换后整体偏移 **0.1 m**、残差 p50 2.4 m。
-# 因此渲染端默认按 GCJ-02 读入并转成 WGS-84；`--boundary-crs wgs84` 可关闭转换。
-BOUNDARY_CRS = "gcj02"
+# `frontend/src/assets/geo/guizhou.json` 原本来自 DataV GeoAtlas（GCJ-02），2026-12-11
+# 已就地转换为 **WGS-84**（审计实测：转换前相对 OSM 整体偏移 196 m / z14≈23px，
+# 转换后 0.1 m、残差 p50 2.4 m）。因此渲染端默认按 WGS-84 原样使用；
+# `--boundary-crs gcj02` 仍可用于读取历史 GCJ-02 版本的文件。
+BOUNDARY_CRS = "wgs84"
 
 _GCJ_A = 6378245.0
 _GCJ_EE = 0.00669342162296594323
@@ -446,7 +446,7 @@ def _convert_geojson_to_wgs84(data: Dict[str, Any]) -> Dict[str, Any]:
 
 def set_boundary_crs(value: str) -> None:
     global BOUNDARY_CRS
-    BOUNDARY_CRS = "wgs84" if str(value).lower() == "wgs84" else "gcj02"
+    BOUNDARY_CRS = "gcj02" if str(value).lower() == "gcj02" else "wgs84"
 
 
 def _clean_coords(raw: Any) -> List[Tuple[float, float]]:
@@ -2278,7 +2278,7 @@ def _worker_init(
     no_poi: bool = False,
     png_mode: str = "rgb",
     supersample: int = 1,
-    boundary_crs: str = "gcj02",
+    boundary_crs: str = "wgs84",
 ) -> None:
     """并行 worker 初始化：各自加载图层与索引（Windows spawn 下每进程独立）。"""
     global _WORKER_RENDERER, _WORKER_STATE
@@ -2369,8 +2369,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--preview-dir", default=DEFAULT_PREVIEW_DIR,
                         help=f"预览目录（默认 {DEFAULT_PREVIEW_DIR}）")
     parser.add_argument("--geojson", default=None, help="行政边界 GeoJSON（默认项目内置 guizhou.json）")
-    parser.add_argument("--boundary-crs", choices=("gcj02", "wgs84"), default="gcj02",
-                        help="内置行政边界坐标系：gcj02（默认，读入后转 WGS-84）/ wgs84（原样使用）")
+    parser.add_argument("--boundary-crs", choices=("gcj02", "wgs84"), default="wgs84",
+                        help="内置行政边界坐标系：wgs84（默认，仓库内 GeoJSON 已是 WGS-84）/ "
+                             "gcj02（读入后转 WGS-84，仅用于历史 GCJ-02 文件）")
     parser.add_argument("--supersample", type=int, default=1, metavar="N",
                         help="几何层超采样倍数（默认 1；2 = 道路/水系/面/边界全部抗锯齿，"
                              "光栅化偏差 ~0.5px → ~0.25px，渲染耗时约 2~3 倍）")
@@ -2491,7 +2492,7 @@ def _render_parallel(
     no_poi: bool = False,
     png_mode: str = "rgb",
     supersample: int = 1,
-    boundary_crs: str = "gcj02",
+    boundary_crs: str = "wgs84",
 ) -> Tuple[int, int, int, bool, List[Tuple[int, int, int]]]:
     rendered = 0
     skipped = 0

@@ -5,10 +5,12 @@
 
 import asyncio
 import hashlib
+import json
 import logging
 import math
 import os
 import random
+import re
 import sys
 import threading
 from pathlib import Path
@@ -245,10 +247,107 @@ QIANNAN_COUNTY_COORDS = {
 QIANNAN_CENTER = (107.5, 26.3)
 
 
+# ==================== 全量县级坐标（88 县 + 9 市州，WGS-84） ====================
+# 历史问题：只有黔南 12 县的兜底字典，其它市州的无坐标村庄会被统一丢到黔南中心，
+# 地图上表现为"标记聚在一处 / 放大到本市州看不到标记"。
+# 数据源：backend/app/data/county_coords.json（由内置 GeoJSON 的 centroid 生成，
+# 2026-12-11 已随 GeoJSON 一并从 GCJ-02 转为 WGS-84）。
+_COUNTY_COORDS_PATH = Path(__file__).resolve().parents[2] / "data" / "county_coords.json"
+_COUNTY_LOOKUP: Optional[dict] = None
+_COUNTY_RAW: Optional[dict] = None
+
+_PLACE_SUFFIX_RE = re.compile(
+    r"(布依族苗族自治州|苗族侗族自治州|土家族苗族自治州|自治县|自治旗|特区|新区|县|区|市|旗)$"
+)
+
+
+def _name_variants(name: str) -> set:
+    """生成名称匹配用的等价写法（全称 / 去后缀 / 自治县→县）。"""
+    n = str(name or "").strip().replace(" ", "")
+    if not n:
+        return set()
+    out = {n}
+    base = _PLACE_SUFFIX_RE.sub("", n)
+    if base:
+        out.add(base)
+    out.add(n.replace("自治县", "县").replace("自治旗", "旗"))
+    return {v for v in out if v}
+
+
+def _load_county_coords() -> dict:
+    """惰性加载并构建 {写法: (lng, lat)} 查找表；内置黔南字典优先（保持既有行为）。"""
+    global _COUNTY_LOOKUP, _COUNTY_RAW
+    if _COUNTY_LOOKUP is not None:
+        return _COUNTY_LOOKUP
+    lookup: dict = {}
+    for name, coords in QIANNAN_COUNTY_COORDS.items():
+        for key in _name_variants(name):
+            lookup.setdefault(key, coords)
+    raw: dict = {"counties": {}, "prefectures": {}}
+    try:
+        data = json.loads(_COUNTY_COORDS_PATH.read_text(encoding="utf-8"))
+        raw = data
+        for name, item in (data.get("counties") or {}).items():
+            coord = (float(item["lng"]), float(item["lat"]))
+            for key in _name_variants(name):
+                lookup.setdefault(key, coord)
+        for name, item in (data.get("prefectures") or {}).items():
+            coord = (float(item["lng"]), float(item["lat"]))
+            for key in _name_variants(name):
+                lookup.setdefault(key, coord)
+    except (OSError, ValueError, KeyError, TypeError):
+        # 文件缺失/损坏/结构不符时退回内置黔南字典（不阻断启动）
+        logger.warning("县级坐标数据加载失败，仅使用内置黔南字典：%s", _COUNTY_COORDS_PATH)
+    _COUNTY_LOOKUP = lookup
+    _COUNTY_RAW = raw
+    return lookup
+
+
+def _lookup_place(raw_name: Optional[str]) -> Optional[tuple]:
+    """把库里的县/市州名解析成中心坐标；解析不到返回 None。"""
+    if not raw_name:
+        return None
+    lookup = _load_county_coords()
+    name = str(raw_name).strip().replace(" ", "")
+    name = re.sub(r"^贵州省", "", name)
+    if name in lookup:
+        return lookup[name]
+    # 去掉市州前缀（如 "黔南州都匀市" / "黔南布依族苗族自治州都匀市"）
+    for pref in sorted(lookup, key=len, reverse=True):
+        if len(pref) >= 3 and name.startswith(pref) and len(name) > len(pref):
+            trimmed = name[len(pref):]
+            if trimmed in lookup:
+                return lookup[trimmed]
+    for key, coord in lookup.items():
+        if key in name or name in key:
+            return coord
+    return None
+
+
+# 标记坐标合法性外接矩形（贵州 + 0.5° 容差）：超出范围的"已有坐标"多为脏数据
+# （0,0 / 填反 / 录错），画在地图外等于标记消失，改为按县市重新估算并记 warning。
+# 注意：不要复用本模块已有的 PROVINCE_BBOX（那是瓦片覆盖默认 bbox，语义不同）。
+MARKER_COORD_BBOX = (103.1, 24.1, 110.1, 29.7)
+
+
+def _coords_usable(lat, lng) -> bool:
+    try:
+        lat_f = float(lat)
+        lng_f = float(lng)
+    except (TypeError, ValueError):
+        return False
+    if not (math.isfinite(lat_f) and math.isfinite(lng_f)):
+        return False
+    if not (-90.0 <= lat_f <= 90.0 and -180.0 <= lng_f <= 180.0):
+        return False
+    min_lon, min_lat, max_lon, max_lat = MARKER_COORD_BBOX
+    return min_lon <= lng_f <= max_lon and min_lat <= lat_f <= max_lat
+
+
 def _get_coords(lat, lng, county_or_district, record_id=None, name=""):
     """获取坐标：优先使用已有坐标，否则根据县市名自动分配
 
-    匹配优先级：精确匹配 > 包含匹配
+    匹配优先级：精确匹配 > 去前缀/去后缀 > 包含匹配（覆盖全省 88 县 + 9 市州）
     使用确定性偏移（基于 record_id + name 的 hash）确保位置稳定可重现
 
     Returns:
@@ -256,7 +355,12 @@ def _get_coords(lat, lng, county_or_district, record_id=None, name=""):
         is_estimated=True 表示坐标是根据县市估算的，非数据库中存储的真实坐标
     """
     if lat is not None and lng is not None:
-        return (lng, lat, False)
+        if _coords_usable(lat, lng):
+            return (float(lng), float(lat), False)
+        logger.warning(
+            "坐标超出贵州范围或非法，按县市重新估算：record_id=%s name=%s county=%s lat=%s lng=%s",
+            record_id, name, county_or_district, lat, lng,
+        )
 
     MAX_OFFSET = 0.008  # ±0.9km，不会跨越县界
 
@@ -266,14 +370,7 @@ def _get_coords(lat, lng, county_or_district, record_id=None, name=""):
     rng = random.Random(seed)
 
     if county_or_district:
-        matched_coords = None
-        if county_or_district in QIANNAN_COUNTY_COORDS:
-            matched_coords = QIANNAN_COUNTY_COORDS[county_or_district]
-        else:
-            for key, coords in QIANNAN_COUNTY_COORDS.items():
-                if key in county_or_district or county_or_district in key:
-                    matched_coords = coords
-                    break
+        matched_coords = _lookup_place(county_or_district)
         if matched_coords:
             offset_lng = rng.uniform(-MAX_OFFSET, MAX_OFFSET)
             offset_lat = rng.uniform(-MAX_OFFSET, MAX_OFFSET)
@@ -379,14 +476,22 @@ async def get_map_markers(
 
 @router.get("/county-coords")
 async def get_county_coordinates():
-    """获取铴南州12县市坐标（前端地图选点参考用）"""
+    """获取全省 88 个县 + 9 个市州的中心坐标（前端地图选点参考用）"""
+    _load_county_coords()
+    raw = _COUNTY_RAW or {}
+    counties = {
+        name: {"lng": item["lng"], "lat": item["lat"], "prefecture": item.get("prefecture")}
+        for name, item in (raw.get("counties") or {}).items()
+    }
+    prefectures = {
+        name: {"lng": item["lng"], "lat": item["lat"]}
+        for name, item in (raw.get("prefectures") or {}).items()
+    }
+    center = raw.get("provinceCenter") or {"lng": QIANNAN_CENTER[0], "lat": QIANNAN_CENTER[1]}
     return success_response(data={
-        "center": {"lng": QIANNAN_CENTER[0], "lat": QIANNAN_CENTER[1]},
-        "counties": {
-            name: {"lng": coords[0], "lat": coords[1]}
-            for name, coords in QIANNAN_COUNTY_COORDS.items()
-            if "县" in name or "市" in name  # 只返回全称
-        },
+        "center": center,
+        "counties": counties,
+        "prefectures": prefectures,
     })
 
 

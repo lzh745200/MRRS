@@ -448,8 +448,17 @@ python scripts/tiles/pack_guizhou_bundles.py --overview-dir .scratch/osm/tiles-v
 | 按 GCJ-02 → WGS-84 转换后 | **0.1 m** | 72.9 m | 2.4 m |
 
 即：内置 GeoJSON 来自 DataV GeoAtlas，坐标为 **GCJ-02**，而瓦片与系统标注均为 WGS-84。
-渲染端已修正：`render_osm_tiles.py` 默认 `--boundary-crs gcj02`（读入后转 WGS-84），
-`--boundary-crs wgs84` 可复现旧行为。审计报告见 `deliverables/boundary-audit-20261210.md`。
+
+**2026-12-11 已就地修复**：`frontend/src/assets/geo/guizhou.json` 的 27,207 个坐标点
+（geometry + center + centroid）已转换为 WGS-84，审计复核整体偏移 **0.1 m**；
+`render_osm_tiles.py` 默认随之改为 `--boundary-crs wgs84`（`gcj02` 仅用于读历史文件）。
+ECharts 矢量地图、`MapPicker` 取点、瓦片边界三处口径自此一致。
+审计报告见 `deliverables/boundary-audit-20261210.md`。
+
+> 历史坐标迁移：2026-12-11 之前通过 `MapPicker` 在旧（GCJ-02）地图上选取保存的
+> 帮扶村/学校坐标仍是 GCJ-02，会偏移约 200~500 m。确认来源后可用
+> `python scripts/convert_marker_coords_gcj02.py --dry-run` 评估、
+> `--apply --backup <json>` 迁移（脚本默认不写库）。
 
 ```bash
 python scripts/tiles/audit_boundaries.py --pbf .scratch/osm/guizhou.osm.pbf \
