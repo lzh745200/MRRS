@@ -16,14 +16,20 @@ enableAutoUnmount(afterEach)
 const mocks = vi.hoisted(() => {
   let seriesClickHandler: any = null
   let zrClickHandler: any = null
+  let roamHandler: any = null
 
   const zrOn = vi.fn((_e: string, cb: any) => {
     zrClickHandler = cb
   })
 
   const mockChart = {
-    on: vi.fn((_e: string, _type: string, cb: any) => {
-      seriesClickHandler = cb
+    // on(event, type, cb) = 系列点击；on(event, cb) = georoam 等全局事件
+    on: vi.fn((_e: string, typeOrCb: any, maybeCb?: any) => {
+      if (typeof typeOrCb === 'function') {
+        roamHandler = typeOrCb
+        return
+      }
+      seriesClickHandler = maybeCb
     }),
     getZr: vi.fn(() => ({ on: zrOn })),
     setOption: vi.fn((option: any) => {
@@ -54,7 +60,7 @@ const mocks = vi.hoisted(() => {
     registerMap: vi.fn(),
   }
 
-  return { mockChart, mockEcharts, get seriesClickHandler() { return seriesClickHandler }, set seriesClickHandler(v: any) { seriesClickHandler = v }, get zrClickHandler() { return zrClickHandler }, set zrClickHandler(v: any) { zrClickHandler = v } }
+  return { mockChart, mockEcharts, get seriesClickHandler() { return seriesClickHandler }, set seriesClickHandler(v: any) { seriesClickHandler = v }, get zrClickHandler() { return zrClickHandler }, set zrClickHandler(v: any) { zrClickHandler = v }, get roamHandler() { return roamHandler }, set roamHandler(v: any) { roamHandler = v } }
 })
 
 const { mockChart, mockEcharts } = mocks
@@ -106,8 +112,70 @@ describe('OfflineMap.vue', () => {
   beforeEach(() => {
     mocks.seriesClickHandler = null
     mocks.zrClickHandler = null
+    mocks.roamHandler = null
     vi.clearAllMocks()
     mockChart.convertFromPixel.mockReturnValue([107.5, 26.5])
+  })
+
+  it('缩放自适应：默认级别细虚线，放大后改实线并放大边界与注记', async () => {
+    mountMap({ geoJsonData: geo, markers, routeLines })
+    await flushPromises()
+    let option = mockChart.setOption.mock.calls.at(-1)![0]
+    expect(option.geo.itemStyle.borderType).toBe('dashed')
+    expect(option.geo.itemStyle.borderWidth).toBe(0.54)
+    expect(option.geo.label.fontSize).toBe(9)
+
+    const chartAny = mockChart as unknown as Record<string, unknown>
+    chartAny.getOption = vi.fn(() => ({ geo: [{ center: [106.7, 26.6], zoom: 4 }] }))
+    try {
+      mountMap({ geoJsonData: geo, markers, routeLines })
+      await flushPromises()
+      option = mockChart.setOption.mock.calls.at(-1)![0]
+      expect(option.geo.itemStyle.borderType).toBe('solid')
+      expect(option.geo.itemStyle.borderWidth).toBe(1)
+      expect(option.geo.label.fontSize).toBe(15)
+      expect(option.geo.emphasis.itemStyle.borderWidth).toBe(3.5)
+      expect(option.geo.emphasis.label.fontSize).toBe(18)
+      const scatter = option.series.find((s: any) => s.type === 'scatter')
+      expect(scatter.label.fontSize).toBe(14)
+      expect(scatter.symbolSize([1, 2, 3])).toBeCloseTo(20 * 1.6, 5)
+      const lines = option.series.find((s: any) => s.type === 'lines')
+      expect(lines.lineStyle.width).toBe(4)
+      expect(lines.label.fontSize).toBe(15)
+    } finally {
+      delete chartAny.getOption
+    }
+  })
+
+  it('georoam 缩放后防抖重绘；连续触发只重绘一次', async () => {
+    mountMap({ geoJsonData: geo, markers })
+    await flushPromises()
+    const before = mockChart.setOption.mock.calls.length
+    vi.useFakeTimers()
+    try {
+      mocks.roamHandler()
+      mocks.roamHandler()
+      expect(mockChart.setOption.mock.calls.length).toBe(before)
+      vi.advanceTimersByTime(200)
+      expect(mockChart.setOption.mock.calls.length).toBe(before + 1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('卸载时清理未触发的缩放重绘定时器', async () => {
+    const wrapper = mountMap({ geoJsonData: geo, markers })
+    await flushPromises()
+    vi.useFakeTimers()
+    try {
+      mocks.roamHandler()
+      wrapper.unmount()
+      const before = mockChart.setOption.mock.calls.length
+      vi.advanceTimersByTime(200)
+      expect(mockChart.setOption.mock.calls.length).toBe(before)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('重渲染时保留用户当前平移/缩放（复用 geo center/zoom）', async () => {

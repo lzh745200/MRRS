@@ -140,6 +140,9 @@ function initChart() {
     }
   })
 
+  // 缩放/平移结束后按新的缩放级别重绘（防抖，避免拖动过程中反复重建配置）
+  chart.on('georoam', handleRoam)
+
   window.addEventListener('resize', handleResize)
 }
 
@@ -213,6 +216,8 @@ function renderMap() {
     }
   }
 
+  const style = styleForZoom(viewZoom)
+
   const option: echarts.EChartsCoreOption = {
     tooltip: {
       trigger: 'item',
@@ -241,22 +246,22 @@ function renderMap() {
       aspectScale: 0.85,
       label: {
         show: true,
-        fontSize: 8,
+        fontSize: style.labelFontSize,
         color: '#555',
       },
       emphasis: {
         focus: 'self',
-        label: { show: true, fontSize: 13, fontWeight: 'bold', color: '#222' },
+        label: { show: true, fontSize: style.emphasisLabelSize, fontWeight: 'bold', color: '#222' },
         itemStyle: {
           areaColor: '#ffe082',
           borderColor: '#e65100',
-          borderWidth: 2,
+          borderWidth: style.emphasisBorderWidth,
         },
       },
       itemStyle: {
         borderColor: '#999',
-        borderWidth: 0.5,
-        borderType: 'dashed' as const,
+        borderWidth: style.borderWidth,
+        borderType: style.borderType,
         areaColor: '#f8f8f8',
       },
     },
@@ -275,11 +280,11 @@ function renderMap() {
         type: 'scatter',
         coordinateSystem: 'geo',
         data: scatterData,
-        symbolSize: (val: any) => Math.min(Math.max((val[2] || 1) * 8, 6), 20),
+        symbolSize: (val: any) => Math.min(Math.max((val[2] || 1) * 8, 6), 20) * style.symbolScale,
         label: {
           show: true,
           position: 'right',
-          fontSize: 10,
+          fontSize: style.markerLabelSize,
           color: '#333',
           formatter: (p: any) => p.name,
         },
@@ -293,7 +298,7 @@ function renderMap() {
         data: [{ coords: line.coords }],
         lineStyle: {
           color: chartColor('warning'),
-          width: 2,
+          width: style.lineWidth,
           type: 'dashed' as const,
           opacity: 0.7,
         },
@@ -307,7 +312,7 @@ function renderMap() {
         label: {
           show: true,
           position: 'middle' as const,
-          fontSize: 11,
+          fontSize: style.routeLabelSize,
           color: chartColor('warning'),
           formatter: (_p: any) => line.label,
         },
@@ -345,6 +350,30 @@ function renderMap() {
   chart.setOption(option, true)
 }
 
+/**
+ * 缩放自适应样式：线宽 / 边界 / 注记随当前缩放级别变化。
+ *
+ * ECharts 的 geo 边框与注记字号单位是屏幕像素，**不会**随地图缩放自动放大，
+ * 于是放大到县/乡镇级时 0.5px 虚线与 8px 县名会显得又细又小。
+ * 这里按 sqrt(zoom) 亚线性放大（避免高倍时过粗过大），并夹在合理区间内。
+ */
+function styleForZoom(zoom: number) {
+  const k = Math.min(Math.max(zoom, 0.6), 8)
+  const root = Math.sqrt(k)
+  return {
+    borderWidth: Number(Math.min(Math.max(0.5 * root, 0.5), 1.8).toFixed(2)),
+    // 放大到一定程度后虚线在屏幕上会碎成点，改实线更清晰
+    borderType: (k >= 2.5 ? 'solid' : 'dashed') as 'solid' | 'dashed',
+    labelFontSize: Math.round(Math.min(Math.max(8 * root, 8), 15)),
+    emphasisBorderWidth: Number(Math.min(Math.max(2 * root, 2), 3.5).toFixed(2)),
+    emphasisLabelSize: Math.round(Math.min(Math.max(13 * root, 13), 18)),
+    markerLabelSize: Math.round(Math.min(Math.max(10 * root, 9), 14)),
+    symbolScale: Number(Math.min(Math.max(root, 0.9), 1.6).toFixed(2)),
+    lineWidth: Number(Math.min(Math.max(2 * root, 1.5), 4).toFixed(2)),
+    routeLabelSize: Math.round(Math.min(Math.max(11 * root, 10), 15)),
+  }
+}
+
 function getMarkerColor(type: string): string {
   // canvas 无法解析 var()，运行时取 tokens.scss 语义色计算值
   const colorMap: Record<string, string> = {
@@ -359,6 +388,15 @@ function getMarkerColor(type: string): string {
 
 function handleResize() {
   chart?.resize()
+}
+
+let roamTimer: ReturnType<typeof setTimeout> | null = null
+function handleRoam() {
+  if (roamTimer) clearTimeout(roamTimer)
+  roamTimer = setTimeout(() => {
+    roamTimer = null
+    renderMap()
+  }, 180)
 }
 
 watch(
@@ -387,6 +425,10 @@ watch(
 
 onUnmounted(() => {
   window.removeEventListener('resize', handleResize)
+  if (roamTimer) {
+    clearTimeout(roamTimer)
+    roamTimer = null
+  }
   chart?.dispose()
   chart = null
 })

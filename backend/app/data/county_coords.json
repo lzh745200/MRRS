@@ -1,10 +1,66 @@
 {
   "schemaVersion": 1,
-  "source": "frontend/src/assets/geo/guizhou.json 的 centroid（2026-12-11 已由 GCJ-02 转为 WGS-84）",
+  "source": "frontend/src/assets/geo/guizhou.json 的 centroid（官方 DataV 区划，GCJ-02→WGS-84）",
   "coordinateSystem": "WGS-84",
   "provinceCenter": {
-    "lng": 106.71,
-    "lat": 26.65
+    "lng": 107.0,
+    "lat": 26.81
+  },
+  "prefectures": {
+    "贵阳市": {
+      "lng": 106.684725,
+      "lat": 26.751952,
+      "countyCount": 10,
+      "adcode": 520100
+    },
+    "六盘水市": {
+      "lng": 104.963013,
+      "lat": 26.269552,
+      "countyCount": 4,
+      "adcode": 520200
+    },
+    "遵义市": {
+      "lng": 107.08935,
+      "lat": 28.10723,
+      "countyCount": 14,
+      "adcode": 520300
+    },
+    "安顺市": {
+      "lng": 105.936124,
+      "lat": 26.057456,
+      "countyCount": 6,
+      "adcode": 520400
+    },
+    "毕节市": {
+      "lng": 105.399787,
+      "lat": 27.078331,
+      "countyCount": 8,
+      "adcode": 520500
+    },
+    "铜仁市": {
+      "lng": 108.635365,
+      "lat": 27.866811,
+      "countyCount": 10,
+      "adcode": 520600
+    },
+    "黔西南布依族苗族自治州": {
+      "lng": 105.418912,
+      "lat": 25.346272,
+      "countyCount": 8,
+      "adcode": 522300
+    },
+    "黔东南苗族侗族自治州": {
+      "lng": 108.435436,
+      "lat": 26.60977,
+      "countyCount": 16,
+      "adcode": 522600
+    },
+    "黔南布依族苗族自治州": {
+      "lng": 107.239111,
+      "lat": 26.090955,
+      "countyCount": 12,
+      "adcode": 522700
+    }
   },
   "counties": {
     "南明区": {
@@ -534,53 +590,6 @@
       "lat": 25.849645,
       "prefecture": "黔南布依族苗族自治州",
       "adcode": 522732
-    }
-  },
-  "prefectures": {
-    "贵阳市": {
-      "lng": 106.684725,
-      "lat": 26.751952,
-      "countyCount": 10
-    },
-    "六盘水市": {
-      "lng": 104.963013,
-      "lat": 26.269552,
-      "countyCount": 4
-    },
-    "遵义市": {
-      "lng": 107.08935,
-      "lat": 28.10723,
-      "countyCount": 14
-    },
-    "安顺市": {
-      "lng": 105.936124,
-      "lat": 26.057456,
-      "countyCount": 6
-    },
-    "毕节市": {
-      "lng": 105.399787,
-      "lat": 27.078331,
-      "countyCount": 8
-    },
-    "铜仁市": {
-      "lng": 108.635365,
-      "lat": 27.866811,
-      "countyCount": 10
-    },
-    "黔西南布依族苗族自治州": {
-      "lng": 105.418912,
-      "lat": 25.346272,
-      "countyCount": 8
-    },
-    "黔东南苗族侗族自治州": {
-      "lng": 108.435436,
-      "lat": 26.60977,
-      "countyCount": 16
-    },
-    "黔南布依族苗族自治州": {
-      "lng": 107.239111,
-      "lat": 26.090955,
-      "countyCount": 12
     }
   }
 }
