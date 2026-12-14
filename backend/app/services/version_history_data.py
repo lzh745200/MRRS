@@ -5021,4 +5021,21 @@ VERSION_HISTORY_DATA = [
             ),
         ],
     },
+    {
+        "version": "1.19.4",
+        "date": "2026-12-14",
+        "description": "麒麟系统签发账户包「服务器错误」修复",
+        "features": [
+            "国产麒麟（Kylin V10）电脑上签发账户包提示\"服务器错误\"、导致账户设置失败（重点）",
+            (
+                "麒麟机器码漂移（关联异常）：uuid.getnode() 在取不到真实网卡 MAC 时会返回随机节点号（多播位被置位），每次进程启动都不同 → 账号包绑定的目标机器码、登录机器校验都会失效"
+                "。新增 _collect_linux_stable_ids() / _mac_is_random()：MAC 不可信时改用 systemd machine-id与 DMI product_"
+                "uuid。"
+            ),
+            (
+                "备份列表健壮性（关联异常）：DB 有记录但文件已缺失（升级/清理/换数据目录）时，不再抛 FileNotFoundError 刷屏 crash.log，改为显式返回 exists=fals"
+                "e 并跳过读盘。"
+            ),
+        ],
+    },
 ]

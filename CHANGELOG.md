@@ -1,3 +1,43 @@
+## [1.19.4] - 2026-12-14 — 麒麟系统签发账户包「服务器错误」修复
+
+> 本版为 v1.19.3 的修复版：**无数据库结构变更**，可直接覆盖安装。
+
+### Fixed
+
+- **国产麒麟（Kylin V10）电脑上签发账户包提示"服务器错误"、导致账户设置失败**（重点）：
+  - **根因 1 — bcrypt PyO3 二次初始化**：`core/security.py` 旧实现在 `_hash_bcrypt` / `_verify_bcrypt`
+    函数体内 `import bcrypt`。bcrypt 的 C 扩展是 PyO3 模块，**同一解释器进程内只能初始化一次**；
+    一旦 `sys.modules` 中的 `bcrypt` 被清除（测试隔离、模块热重载、部分打包环境的导入器实现），
+    函数内再次 import 会抛 `ImportError: PyO3 modules compiled for CPython 3.8 or older may only be
+    initialized once per interpreter process`。该异常冒泡后，**账号包签发（为每个账号生成初始口令哈希）、
+    登录校验、改密全部返回 500**，页面只显示"服务器错误"，管理员无从下手。
+    新增 `_bcrypt_impl()`：优先复用模块级对象 → builtins 进程级缓存 → `sys.modules`，
+    全部缺失时抛**可诊断**的 `RuntimeError` 而非裸 `ImportError`。
+  - **根因 2 — 未处理异常冒泡为裸 500**：`account_package_keys.local_private_key()` 的 `generate_keypair()`
+    此前在 `try` 之外，熵源/密码学库异常直接冒泡；`account_package_service` 抽出
+    `_seal_or_fail` / `_write_or_fail` / `_inspect_or_fail` / `_commit_or_fail` / `_safe_fingerprint`，
+    把密码学异常收敛为 `AP_CRYPTO_ERROR`、写盘 `OSError` 收敛为 `AP_IO_ERROR`（提示数据目录权限与磁盘空间）、
+    落库异常收敛为 `AP_DB_ERROR`、指纹计算失败降级为空串；API 层**签发审计写入失败不再让已成功的签发变成 500**
+    （否则会误导管理员重签并留下孤儿包）。
+  - **签发前置自检**：`/account-packages/can-issue` 新增数据目录可写性探测（返回 `package_dir_writable` /
+    `package_dir_error`，不可写时 `reason_code=AP_IO_ERROR`），密钥读取的未知异常收敛为可诊断原因；
+    `/account-packages/signing-keys` 读取失败改为返回 `ready=false` + `error` 而非 500。
+- **麒麟机器码漂移**（关联异常）：`uuid.getnode()` 在取不到真实网卡 MAC 时会返回**随机**节点号
+  （多播位被置位），每次进程启动都不同 → 账号包绑定的目标机器码、登录机器校验都会失效。
+  新增 `_collect_linux_stable_ids()` / `_mac_is_random()`：MAC 不可信时改用 systemd `machine-id`
+  与 DMI `product_uuid`。
+- **备份列表健壮性**（关联异常）：DB 有记录但文件已缺失（升级/清理/换数据目录）时，
+  不再抛 `FileNotFoundError` 刷屏 crash.log，改为显式返回 `exists=false` 并跳过读盘。
+
+### Verification
+
+- 真实接口端到端（隔离临时目录 + 内存库，源机/目标机分进程）：**签发 200**（包 ID、一次性口令 32 位十六进制、
+  下载 1761 字节、magic `ACCTPKG1`）→ **目标机 preview 200 / confirm 成功** → 导入账号用一次性口令登录 200
+  → 强制改密 → 重登 200 → 菜单按授权矩阵收窄；重复导入 409、篡改包 403 签名校验失败、用户表未被污染。
+- 新增 `tests/unit/test_account_package_kylin_hardening.py`（29 例，新增行与分支 100% 覆盖）；
+  账户包/机器码/备份 **188 passed**、认证安全与密码 **287 passed**；
+  后端 **16,300** 用例、前端 **354** 文件 / **7,677** 用例；静态门禁 **42/42**；技术债棘轮未恶化。
+
 ## [1.19.3] - 2026-12-11 — 地图标记完整性与坐标精度修复 + Z14 瓦片第二档精度
 
 > 本版为 v1.19.2 的修复版：**无数据库结构变更**，可直接覆盖安装。

@@ -1,8 +1,8 @@
 {
-  "version": "1.19.3",
-  "build": "20261211",
-  "release_date": "2026-12-11",
-  "description": "地图标记完整性与坐标精度修复 + Z14 瓦片第二档精度",
+  "version": "1.19.4",
+  "build": "20261214",
+  "release_date": "2026-12-14",
+  "description": "麒麟系统签发账户包「服务器错误」修复",
   "features": [
     "安装 TEMP 兜底：Helper 同目录查找 + Install-MRRS.cmd；",
     "刷新令牌统一为 30 天长期会话；",
