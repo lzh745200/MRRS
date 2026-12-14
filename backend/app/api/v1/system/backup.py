@@ -48,7 +48,12 @@ def _check_database_included(file_path: str, is_encrypted: bool):
     """
     if is_encrypted:
         return True
+    # 2026-12-14：文件已不存在时直接返回 None（未知），不再抛 FileNotFoundError
+    # 刷屏 crash.log（麒麟现场升级/清理后 DB 仍有记录、文件已不在）。
     try:
+        if not os.path.isfile(file_path):
+            logger.warning("备份文件缺失，跳过完整性检查: %s", file_path)
+            return None
         import zipfile
 
         with zipfile.ZipFile(file_path, "r") as _zf:
@@ -426,18 +431,24 @@ async def list_backups(
         for r in records:
             # 检测是否为加密备份（读文件头标记），供前端决定是否提示输入解密密码
             is_encrypted = False
-            try:
-                from app.services.backup_service import BackupService
+            # 2026-12-14：DB 有记录但文件已不在（升级/清理/换数据目录）时，
+            # 明确标记 exists=False 并跳过读盘，避免 FileNotFoundError 刷屏 crash.log。
+            file_exists = bool(r.file_path) and os.path.isfile(r.file_path)
+            if file_exists:
+                try:
+                    from app.services.backup_service import BackupService
 
-                with open(r.file_path, "rb") as _f:
-                    is_encrypted = (
-                        _f.read(len(BackupService._ENCRYPTED_MARKER))
-                        == BackupService._ENCRYPTED_MARKER
-                    )
-            except Exception as exc:  # noqa: BLE001 - 兜底但必须留痕
-                logger.warning('list_backups 兜底失败（已降级）: %s', exc, exc_info=True)
-                # 文件缺失/不可读/记录为 mock 路径时按未加密处理
-                is_encrypted = False
+                    with open(r.file_path, "rb") as _f:
+                        is_encrypted = (
+                            _f.read(len(BackupService._ENCRYPTED_MARKER))
+                            == BackupService._ENCRYPTED_MARKER
+                        )
+                except Exception as exc:  # noqa: BLE001 - 兜底但必须留痕
+                    logger.warning('list_backups 兜底失败（已降级）: %s', exc, exc_info=True)
+                    # 文件不可读/记录为 mock 路径时按未加密处理
+                    is_encrypted = False
+            else:
+                logger.warning("备份记录对应的文件缺失: %s", r.file_path)
 
             items.append({
                 "backup_id": r.backup_id,
@@ -452,7 +463,11 @@ async def list_backups(
                 "created_at": r.created_at.isoformat(),
                 "backup_type": r.backup_type,
                 "is_encrypted": is_encrypted,
-                "database_included": _check_database_included(r.file_path, is_encrypted),
+                # 2026-12-14：显式告知文件是否仍在，便于前端提示/清理孤儿记录。
+                "exists": file_exists,
+                "database_included": (
+                    _check_database_included(r.file_path, is_encrypted) if file_exists else None
+                ),
             })
 
         return ok_list(items=items, total=len(items))

@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.core import account_package_keys
 from app.core.account_package import (
+    AccountPackageError,
     build_manifest,
     generate_otp,
     inspect_package,
@@ -56,6 +57,77 @@ class AccountPackageBusinessError(RuntimeError):
 
 def _normalize_machine(code: Optional[str]) -> str:
     return (code or "").strip().upper()
+
+
+def _seal_or_fail(manifest: Dict[str, Any], password: str, private_key_hex: str) -> bytes:
+    """封装+签名；非业务异常统一收敛为 AP_CRYPTO_ERROR（2026-12-14）。"""
+    try:
+        return seal_package(
+            manifest,
+            password=password,
+            private_key_hex=private_key_hex,
+            iterations=settings.ACCOUNT_PACKAGE_KDF_ITERATIONS,
+        )
+    except (AccountPackageBusinessError, AccountPackageError):
+        raise
+    except Exception as exc:  # noqa: BLE001 - 密码学异常此前冒泡为裸 500"服务器错误"
+        logger.exception("账号包封装失败（%s）", type(exc).__name__)
+        raise AccountPackageBusinessError(
+            f"账号包加密/签名失败（{type(exc).__name__}），请重试或联系管理员",
+            code="AP_CRYPTO_ERROR",
+            status=500,
+        ) from exc
+
+
+def _write_or_fail(path: Path, raw: bytes) -> None:
+    """写盘；权限/磁盘/只读介质等 OSError 收敛为可操作的 AP_IO_ERROR。"""
+    try:
+        path.write_bytes(raw)
+    except OSError as exc:
+        logger.exception("账号包写入失败: %s", path)
+        raise AccountPackageBusinessError(
+            f"账号包写入失败（{exc.strerror or exc}），请检查数据目录 {path.parent} 的写入权限与磁盘空间",
+            code="AP_IO_ERROR",
+            status=500,
+        ) from exc
+
+
+def _inspect_or_fail(raw: bytes) -> Dict[str, Any]:
+    """自检包头；异常收敛为 AP_BAD_PACKAGE。"""
+    try:
+        return inspect_package(raw)
+    except (AccountPackageBusinessError, AccountPackageError):
+        raise
+    except Exception as exc:  # noqa: BLE001 - 自检异常同样不得冒泡为裸 500
+        logger.exception("账号包自检失败")
+        raise AccountPackageBusinessError(
+            f"账号包自检失败（{type(exc).__name__}）", code="AP_BAD_PACKAGE", status=500
+        ) from exc
+
+
+def _commit_or_fail(db: Session, record: Any) -> None:
+    """台账落库；数据库异常收敛为 AP_DB_ERROR。"""
+    db.add(record)
+    try:
+        safe_commit(db)
+    except Exception as exc:  # noqa: BLE001 - 数据库异常此前冒泡为裸 500
+        logger.exception("账号包台账写入失败")
+        raise AccountPackageBusinessError(
+            f"账号包台账写入失败（{type(exc).__name__}），文件已生成但未登记，请重试",
+            code="AP_DB_ERROR",
+            status=500,
+        ) from exc
+
+
+def _safe_fingerprint(public_key: Any) -> str:
+    """签发公钥指纹；格式异常时返回空串而不是让签发整体 500。"""
+    if not public_key:
+        return ""
+    try:
+        return account_package_keys.key_fingerprint(str(public_key))
+    except Exception:  # noqa: BLE001 - 指纹仅用于展示，失败不得阻断签发
+        logger.warning("签发公钥指纹计算失败", exc_info=True)
+        return ""
 
 
 def _safe_name(item: Dict[str, Any]) -> Dict[str, Any]:
@@ -391,20 +463,15 @@ class AccountPackageService:
             credential_valid_days=settings.ACCOUNT_PACKAGE_CREDENTIAL_VALID_DAYS,
             items=items,
         )
-        raw = seal_package(
-            manifest,
-            password=password,
-            private_key_hex=private_key_hex,
-            iterations=settings.ACCOUNT_PACKAGE_KDF_ITERATIONS,
-        )
+        raw = _seal_or_fail(manifest, password, private_key_hex)
         issuer_org = None
         if getattr(issued_by, "organization_id", None):
             issuer_org = self.db.query(Organization).filter(
                 Organization.id == issued_by.organization_id
             ).first()
         path = self.package_path(package_id)
-        path.write_bytes(raw)
-        head = inspect_package(raw)
+        _write_or_fail(path, raw)
+        head = _inspect_or_fail(raw)
         record = AccountPackageExport(
             package_id=package_id,
             format_version=1,
@@ -419,8 +486,7 @@ class AccountPackageService:
             state="active",
             meta={"item_count": len(items), "grant_count": len(grants), "package_password_set": True},
         )
-        self.db.add(record)
-        safe_commit(self.db)
+        _commit_or_fail(self.db, record)
         return {
             "package_id": package_id,
             "file_name": path.name,
@@ -432,9 +498,7 @@ class AccountPackageService:
             "authorization": authorization_summary(grants),
             "download_path": f"/api/v1/account-packages/{package_id}/download",
             "signer_public_key": head.get("signer_public_key") or "",
-            "signer_fingerprint": account_package_keys.key_fingerprint(
-                str(head.get("signer_public_key") or "")
-            ) if head.get("signer_public_key") else "",
+            "signer_fingerprint": _safe_fingerprint(head.get("signer_public_key")),
         }
 
     def preview(self, raw: bytes, *, password: str, machine_code: str) -> Dict[str, Any]:

@@ -104,8 +104,11 @@ def local_private_key(*, create: bool = False) -> str:
     if not create:
         return ""
 
-    private_hex, _ = generate_keypair()
+    # 2026-12-14 修复：generate_keypair() 此前在 try 之外，密码学库/系统熵源异常会
+    # 直接冒泡为未处理 500（前端只显示"服务器错误"，签发与账户设置全部失败）。
+    # 现统一收敛为可读的 AP_SIGNING_MISSING。
     try:
+        private_hex, _ = generate_keypair()
         return runtime_secrets.get_or_create_secret(
             LOCAL_PRIVATE_KEY_NAME,
             generate=lambda: private_hex,
@@ -113,7 +116,7 @@ def local_private_key(*, create: bool = False) -> str:
         )
     except Exception as exc:  # noqa: BLE001 - 统一转为可读的密钥错误
         raise AccountPackageKeyError(
-            "无法生成并持久化本机签发密钥，请检查数据目录写入权限"
+            f"无法生成并持久化本机签发密钥（{type(exc).__name__}），请检查数据目录写入权限与密码学依赖"
         ) from exc
 
 

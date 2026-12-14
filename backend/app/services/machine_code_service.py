@@ -111,6 +111,46 @@ class MachineCodeService:
             return None
 
     @staticmethod
+    def _collect_linux_stable_ids() -> list:
+        """Linux/麒麟稳定机器标识（systemd machine-id、DMI product_uuid）。
+
+        2026-12-14 新增：`uuid.getnode()` 在取不到真实网卡 MAC 时会返回**随机**节点号
+        （多播位被置位），每次进程启动都不同 → 机器码漂移：账号包绑定的目标机器码、
+        登录时的机器校验都会失效（麒麟现场表现为"签发/导入后用不了"）。
+        这里提供与网卡无关的稳定来源，仅在 MAC 不可信时启用。
+        """
+        if platform.system() == "Windows":  # pragma: no cover - 平台守卫
+            return []
+        ids: list = []
+        for path in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+            try:
+                with open(path, "r", encoding="utf-8") as fh:
+                    value = fh.read().strip()
+            except OSError:
+                continue
+            if value:
+                ids.append(f"machine-id:{value}")
+                break
+        try:
+            with open("/sys/class/dmi/id/product_uuid", "r", encoding="utf-8") as fh:
+                value = fh.read().strip()
+            if value:
+                ids.append(f"product-uuid:{value}")
+        except OSError:
+            pass
+        return ids
+
+    @staticmethod
+    def _mac_is_random() -> bool:
+        """uuid.getnode() 是否退化成了随机值（多播位被置位）。"""
+        try:
+            node = uuid.getnode()
+        except Exception:  # noqa: BLE001 - 探测失败按"不可信"处理
+            logger.warning("读取网卡 MAC 失败，按不可信处理", exc_info=True)
+            return True
+        return bool((node >> 40) & 0x01)
+
+    @staticmethod
     def _get_computer_name() -> Optional[str]:
         try:
             name = platform.node()
@@ -138,7 +178,15 @@ class MachineCodeService:
 
         mac = MachineCodeService._get_mac_address()
         if mac:
-            machine_info.append(mac)
+            # MAC 可信才采用；不可信（随机）时改用 Linux 稳定标识，避免机器码漂移。
+            if MachineCodeService._mac_is_random():
+                stable = MachineCodeService._collect_linux_stable_ids()
+                if stable:
+                    machine_info.extend(stable)
+                else:
+                    machine_info.append(mac)
+            else:
+                machine_info.append(mac)
 
         computer_name = MachineCodeService._get_computer_name()
         if computer_name:

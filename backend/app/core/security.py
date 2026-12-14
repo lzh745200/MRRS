@@ -14,6 +14,7 @@ import os
 import re
 import secrets
 import string
+import sys
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -24,8 +25,26 @@ logger = logging.getLogger(__name__)
 # bcrypt 5.x 移除了 __about__ 模块，导致 passlib 无法读取版本号而回退到纯 Python
 # 实现（验证密码耗时 20-60 秒），见: https://github.com/pyca/bcrypt/issues/684
 # 注意：bcrypt>=4.2.0 已在 requirements.txt 中声明，以下补丁在 4.1+ 上为活代码。
+# 2026-12-14：bcrypt 的 C 扩展是 **PyO3 模块，同一解释器进程内只能初始化一次**。
+# 一旦 `sys.modules` 中的 `bcrypt` / `bcrypt._bcrypt` 被清除（模块热重载、测试隔离、
+# 部分打包环境的导入器实现），后续任何 `import bcrypt` 都会抛
+# `ImportError: PyO3 modules compiled for CPython 3.8 or older may only be
+# initialized once per interpreter process`。
+# 旧实现把这个异常吞掉，随后 `_hash_bcrypt`/`_verify_bcrypt` 在**函数体内再次
+# `import bcrypt`**，必然二次初始化失败 → 账号包签发、登录校验、改密全部返回
+# 500「服务器内部错误」，页面只显示"服务器错误"，管理员无从下手。
+#
+# 修复：首次成功导入后把模块对象**钉在 builtins 上**（不随 sys.modules 清除而失效），
+# 本模块被重新导入时直接复用该对象，永不触发二次初始化。
+_BCRYPT_CACHE_KEY = "_mrrs_bcrypt_module"
+_bcrypt_import_error = None
 try:
     import bcrypt as _bcrypt
+
+    import builtins as _builtins
+
+    if getattr(_builtins, _BCRYPT_CACHE_KEY, None) is None:
+        setattr(_builtins, _BCRYPT_CACHE_KEY, _bcrypt)
 
     # bcrypt 5.x: 注入缺失的 __about__ 让 passlib 正常识别版本并加载 C 扩展。
     # 用 setattr/getattr 而不是属性赋值：__about__ 是运行时注入的动态属性，
@@ -55,7 +74,8 @@ try:
         _pb._BcryptCommon._finalize_backend_mixin = classmethod(_patched_finalize)
 except ValueError:
     logger.debug("bcrypt版本兼容检测跳过（版本不匹配），不影响正常使用")
-except Exception as e:
+except Exception as e:  # noqa: BLE001 - 兜底：任何异常都不得让安全模块导入失败
+    _bcrypt_import_error = e
     logger.error("安全模块bcrypt兼容补丁异常: %s", e, exc_info=True)
 
 from fastapi import Depends, HTTPException, Request, status  # noqa: E402
@@ -157,23 +177,65 @@ def _truncate_password(password: str) -> str:
     return password
 
 
+def _bcrypt_impl():
+    """取 bcrypt 模块：**优先复用模块级已导入对象**，仅在缺失时才真导入。
+
+    2026-12-14 修复（麒麟现场「签发账户包提示服务器错误」的根因之一）：
+    旧实现在每个函数体内 `import bcrypt as _bcrypt_impl`。bcrypt 的 C 扩展是
+    PyO3 模块，**同一解释器进程内只能初始化一次**；一旦 `sys.modules` 中的
+    `bcrypt` / `bcrypt._bcrypt` 被清除（测试隔离、模块热重载、部分打包环境
+    的导入器实现都会这样做），函数内的再次 import 会重新初始化 PyO3 扩展并抛
+    `ImportError: PyO3 modules compiled for CPython 3.8 or older may only be
+    initialized once per interpreter process`。
+
+    该 ImportError 冒泡后，账号包签发（`get_password_hash` 为每个账号生成初始口令
+    哈希）、登录校验、改密等**全部密码操作**都会返回 500「服务器内部错误」，
+    页面只显示"服务器错误"，管理员无从下手。
+
+    现改为复用模块级对象（模块级导入只发生一次），彻底规避二次初始化。
+    """
+    # ① 模块级已导入对象（正常路径）
+    module = globals().get("_bcrypt")
+    if module is not None:
+        return module
+    # ② builtins 上的进程级缓存：本模块被重新导入、且 sys.modules 已清除 bcrypt 时，
+    #    复用首次导入的对象，避免 PyO3 二次初始化。
+    import builtins
+
+    module = getattr(builtins, _BCRYPT_CACHE_KEY, None)
+    if module is not None:
+        return module
+    # ③ sys.modules 中仍有
+    module = sys.modules.get("bcrypt")
+    if module is not None:
+        return module
+    # ④ 全部缺失：此时再 import 会重新初始化 PyO3 扩展并抛 ImportError，
+    #    这里主动拦截并给出**可诊断**的错误，而不是让 500 冒泡到页面。
+    raise RuntimeError(
+        "bcrypt 模块不可用（"
+        + (f"模块级导入失败: {type(_bcrypt_import_error).__name__}: {_bcrypt_import_error}"
+           if _bcrypt_import_error is not None else "sys.modules 中不存在且无法重新导入")
+        + "）。密码学依赖缺失或被重复初始化，请检查 bcrypt 安装与运行环境"
+    )
+
+
 def _hash_bcrypt(password: str) -> str:
     """bcrypt 直连哈希（替代 passlib，规避其后端版本探测的不稳定性）。
 
     产物格式与 passlib 完全一致（`$2b$<cost>$`），历史哈希无需迁移。
     """
-    import bcrypt as _bcrypt_impl
+    impl = _bcrypt_impl()
 
     encoded = _truncate_password(password).encode("utf-8")
-    return _bcrypt_impl.hashpw(encoded, _bcrypt_impl.gensalt(rounds=_config.BCRYPT_ROUNDS)).decode("ascii")
+    return impl.hashpw(encoded, impl.gensalt(rounds=_config.BCRYPT_ROUNDS)).decode("ascii")
 
 
 def _verify_bcrypt(plain_password: str, hashed_password: str) -> bool:
     """bcrypt 直连校验；哈希格式非法时抛 ValueError（由调用方转成 False）。"""
-    import bcrypt as _bcrypt_impl
+    impl = _bcrypt_impl()
 
     encoded = _truncate_password(plain_password).encode("utf-8")
-    return _bcrypt_impl.checkpw(encoded, hashed_password.encode("utf-8"))
+    return impl.checkpw(encoded, hashed_password.encode("utf-8"))
 
 
 def get_password_hash(password: str) -> str:

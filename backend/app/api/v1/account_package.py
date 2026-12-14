@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from typing import Any, Optional
 
@@ -35,6 +36,8 @@ from app.services.machine_code_service import MachineCodeService
 from app.utils.audit_logger import AuditAction, AuditLogger
 
 router = APIRouter(prefix="/account-packages", tags=["账号开通包"])
+
+logger = logging.getLogger(__name__)
 
 
 def _require_admin(current_user: User = Depends(get_current_user)) -> User:
@@ -71,6 +74,23 @@ class RevokeAccountPackageRequest(BaseModel):
 
 class TrustSigningKeyRequest(BaseModel):
     public_key: str = Field(..., min_length=64, max_length=128)
+
+
+def _probe_package_dir_writable() -> tuple[bool, str]:
+    """探测账号包目录是否可写（签发前置自检）。
+
+    麒麟现场最常见的"服务器错误"根因是数据目录不可写（权限/只读介质/磁盘满），
+    提前探测可让页面直接给出可操作的原因，而不是等提交后 500。
+    """
+    try:
+        probe_dir = AccountPackageService.package_dir()
+        probe = probe_dir / f".write-probe-{uuid.uuid4().hex}"
+        probe.write_bytes(b"ok")
+        probe.unlink()
+        return True, ""
+    except Exception as exc:  # noqa: BLE001 - 探测失败即视为不可写
+        logger.warning("账号包目录可写性探测失败", exc_info=True)
+        return False, f"{type(exc).__name__}: {exc}"
 
 
 def _fail(exc: Exception) -> AccountPackageBusinessError:
@@ -144,20 +164,25 @@ def export_account_package(
         service.record_attempt_failure(subject, err.code)
         _raise_http_error(err)
     service.record_attempt_success(subject)
-    AuditLogger.log(
-        action=AuditAction.ACCOUNT_PACKAGE_EXPORT,
-        user_id=getattr(current_user, "id", None),
-        username=getattr(current_user, "username", None),
-        resource_type="account_package",
-        resource_id=package_id,
-        details={
-            "target_org": body.organization_code,
-            "target_machine_code": body.target_machine_code,
-            "account_count": len(result.get("accounts") or []),
-            "signer_fingerprint": result.get("signer_fingerprint", ""),
-            **(result.get("authorization") or {}),
-        },
-    )
+    # 2026-12-14：审计写入失败不得让"已成功签发"变成 500——包已落盘，页面再报错会
+    # 误导管理员重签（并留下孤儿包）。审计失败只记日志。
+    try:
+        AuditLogger.log(
+            action=AuditAction.ACCOUNT_PACKAGE_EXPORT,
+            user_id=getattr(current_user, "id", None),
+            username=getattr(current_user, "username", None),
+            resource_type="account_package",
+            resource_id=package_id,
+            details={
+                "target_org": body.organization_code,
+                "target_machine_code": body.target_machine_code,
+                "account_count": len(result.get("accounts") or []),
+                "signer_fingerprint": result.get("signer_fingerprint", ""),
+                **(result.get("authorization") or {}),
+            },
+        )
+    except Exception:  # noqa: BLE001 - 审计失败不阻断主流程
+        logger.warning("账号包签发审计写入失败", exc_info=True)
     return success_response(data=result)
 
 
@@ -234,26 +259,41 @@ def account_package_can_issue(
         "ready": False,
     }
     key_error = False
+    key_error_detail = ""
     if enabled and superuser:
         try:
             key_info = account_package_keys.signing_key_info(create=True)
-        except account_package_keys.AccountPackageKeyError:
+        except account_package_keys.AccountPackageKeyError as exc:
             key_error = True
+            key_error_detail = str(exc)
+        except Exception as exc:  # noqa: BLE001 - 2026-12-14：未知异常此前直接 500，页面只显示"服务器错误"
+            logger.warning(
+                "读取本机签发密钥信息失败", exc_info=True
+            )
+            key_error = True
+            key_error_detail = f"{type(exc).__name__}: {exc}"
     signing = bool(key_info.get("ready"))
+    writable, writable_detail = _probe_package_dir_writable()
     if not enabled:
         reason, code = "账号开通包功能未启用", "AP_DISABLED"
     elif not superuser:
         reason, code = "仅超级管理员可签发账号包", "AP_FORBIDDEN"
+    elif not writable:
+        reason, code = f"账号包目录不可写（{writable_detail}）", "AP_IO_ERROR"
     elif not signing:
+        # 保留既有措辞（含"写入权限"），仅在有细节时追加，便于现场定位。
+        base = "本机签发密钥不可用，请检查数据目录写入权限" if key_error else "本机签发密钥不可用"
         reason, code = (
-            "本机签发密钥不可用，请检查数据目录写入权限" if key_error else "本机签发密钥不可用",
+            f"{base}（{key_error_detail}）" if key_error_detail else base,
             "AP_SIGNING_MISSING",
         )
     else:
         reason, code = "", None
     return success_response(
         data={
-            "can_issue": enabled and signing and superuser,
+            "can_issue": enabled and signing and superuser and writable,
+            "package_dir_writable": writable,
+            "package_dir_error": writable_detail,
             "enabled": enabled,
             "signing_key_configured": signing,
             "is_superuser": superuser,
@@ -271,11 +311,23 @@ def account_package_signing_keys(
     _current_user: User = Depends(_require_admin),
 ):
     """本机签发密钥与已信任的签发机公钥（供页面展示/复制/核对）。"""
-    info = account_package_keys.signing_key_info(create=False)
+    try:
+        info = account_package_keys.signing_key_info(create=False)
+        trusted = account_package_keys.trusted_key_info()
+    except Exception as exc:  # noqa: BLE001 - 2026-12-14：展示型接口不得 500 阻断页面
+        logger.warning("读取签发密钥信息失败", exc_info=True)
+        info = {
+            "public_key": "",
+            "fingerprint": "",
+            "source": "none",
+            "ready": False,
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+        trusted = []
     return success_response(
         data={
             **info,
-            "trusted_keys": account_package_keys.trusted_key_info(),
+            "trusted_keys": trusted,
         }
     )
 
