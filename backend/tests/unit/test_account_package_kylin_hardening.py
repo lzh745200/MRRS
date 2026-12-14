@@ -523,3 +523,46 @@ def test_get_machine_code_without_mac_and_name(monkeypatch):
         MachineCodeService, "_collect_wmic_info", staticmethod(lambda: [])
     )
     assert len(MachineCodeService.get_machine_code()) == 64
+
+
+def test_list_backups_unreadable_file_degrades(tmp_path, monkeypatch):
+    """文件存在但读取失败时必须降级为未加密，且不得让整个列表 500。"""
+    import asyncio
+    import builtins as _builtins
+    from datetime import datetime
+
+    from app.api.v1.system import backup as backup_mod
+
+    target = tmp_path / "boom.zip"
+    target.write_bytes(b"x")
+    record = SimpleNamespace(
+        backup_id="b1",
+        file_name="boom.zip",
+        file_path=str(target),
+        file_size=1,
+        description="d",
+        created_at=datetime(2026, 1, 1),
+        backup_type="manual",
+    )
+    monkeypatch.setattr(
+        backup_mod,
+        "get_backup_service",
+        lambda db: SimpleNamespace(list_backups=lambda: [record]),
+    )
+    real_open = _builtins.open
+
+    def _fake_open(path, *a, **k):
+        if str(path) == str(target):
+            raise PermissionError("denied")
+        return real_open(path, *a, **k)
+
+    monkeypatch.setattr(_builtins, "open", _fake_open)
+
+    result = asyncio.run(
+        backup_mod.list_backups(request=SimpleNamespace(), db=None, operator="test")
+    )
+    payload = result["data"] if isinstance(result, dict) and "data" in result else result
+    item = payload["items"][0]
+    assert item["is_encrypted"] is False
+    assert item["exists"] is True
+    assert item["database_included"] is None  # 读取失败 → 未知，不抛异常
