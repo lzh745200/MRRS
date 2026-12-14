@@ -115,8 +115,10 @@ def local_private_key(*, create: bool = False) -> str:
             require_persisted=True,
         )
     except Exception as exc:  # noqa: BLE001 - 统一转为可读的密钥错误
+        # W1-T8：异常类名/文本不得随错误消息出站（can-issue 会把它放进 reason），详情只写日志。
+        logger.warning("生成并持久化本机签发密钥失败", exc_info=True)
         raise AccountPackageKeyError(
-            f"无法生成并持久化本机签发密钥（{type(exc).__name__}），请检查数据目录写入权限与密码学依赖"
+            "无法生成并持久化本机签发密钥，请检查数据目录写入权限与密码学依赖（详见服务端日志）"
         ) from exc
 
 

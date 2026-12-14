@@ -88,9 +88,10 @@ def _probe_package_dir_writable() -> tuple[bool, str]:
         probe.write_bytes(b"ok")
         probe.unlink()
         return True, ""
-    except Exception as exc:  # noqa: BLE001 - 探测失败即视为不可写
+    except Exception:  # noqa: BLE001 - 探测失败即视为不可写
+        # W1-T8：异常类名/文本/服务器路径一律不进响应，详情只写日志。
         logger.warning("账号包目录可写性探测失败", exc_info=True)
-        return False, f"{type(exc).__name__}: {exc}"
+        return False, "数据目录不可写（详见服务端日志）"
 
 
 def _fail(exc: Exception) -> AccountPackageBusinessError:
@@ -266,12 +267,12 @@ def account_package_can_issue(
         except account_package_keys.AccountPackageKeyError as exc:
             key_error = True
             key_error_detail = str(exc)
-        except Exception as exc:  # noqa: BLE001 - 2026-12-14：未知异常此前直接 500，页面只显示"服务器错误"
+        except Exception:  # noqa: BLE001 - 2026-12-14：未知异常此前直接 500，页面只显示"服务器错误"
             logger.warning(
                 "读取本机签发密钥信息失败", exc_info=True
             )
+            # W1-T8：只给稳定错误码与固定文案，异常细节写日志供现场排查。
             key_error = True
-            key_error_detail = f"{type(exc).__name__}: {exc}"
     signing = bool(key_info.get("ready"))
     writable, writable_detail = _probe_package_dir_writable()
     if not enabled:
@@ -314,14 +315,14 @@ def account_package_signing_keys(
     try:
         info = account_package_keys.signing_key_info(create=False)
         trusted = account_package_keys.trusted_key_info()
-    except Exception as exc:  # noqa: BLE001 - 2026-12-14：展示型接口不得 500 阻断页面
+    except Exception:  # noqa: BLE001 - 2026-12-14：展示型接口不得 500 阻断页面
         logger.warning("读取签发密钥信息失败", exc_info=True)
         info = {
             "public_key": "",
             "fingerprint": "",
             "source": "none",
             "ready": False,
-            "error": f"{type(exc).__name__}: {exc}",
+            "error": "读取签发密钥信息失败（详见服务端日志）",
         }
         trusted = []
     return success_response(

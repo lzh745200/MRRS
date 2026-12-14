@@ -235,7 +235,9 @@ def test_probe_package_dir_writable_ok_and_fail(tmp_path, monkeypatch):
 
     monkeypatch.setattr(AccountPackageService, "package_dir", classmethod(_boom))
     ok, detail = api_mod._probe_package_dir_writable()
-    assert ok is False and "PermissionError" in detail
+    # W1-T8：异常类名/文本不得出站，只给固定文案
+    assert ok is False and "详见服务端日志" in detail
+    assert "PermissionError" not in detail and "read-only" not in detail
 
 
 def test_can_issue_reports_unwritable_dir(tmp_path, monkeypatch):
@@ -272,7 +274,8 @@ def test_signing_keys_endpoint_never_500(monkeypatch):
     assert payload["source"] == "none"
     assert payload["public_key"] == ""
     assert payload["trusted_keys"] == []
-    assert "RuntimeError" in payload["error"] and "boom" in payload["error"]
+    assert "详见服务端日志" in payload["error"]
+    assert "RuntimeError" not in payload["error"] and "boom" not in payload["error"]
 
 
 # ───────────────────────── 4. Linux 机器码稳定性 ─────────────────────────
@@ -413,7 +416,9 @@ def test_can_issue_reports_unknown_key_error(monkeypatch):
     payload = api_mod.account_package_can_issue(current_user=_superuser())["data"]
     assert payload["can_issue"] is False
     assert payload["reason_code"] == "AP_SIGNING_MISSING"
-    assert "RuntimeError" in payload["reason"] and "crypto lib missing" in payload["reason"]
+    assert "详见服务端日志" not in payload["reason"]  # 密钥不可用走固定文案
+    assert "RuntimeError" not in payload["reason"] and "crypto lib missing" not in payload["reason"]
+    assert "写入权限" in payload["reason"]
 
 
 def test_can_issue_reports_unwritable_dir_reason(monkeypatch):
@@ -429,7 +434,8 @@ def test_can_issue_reports_unwritable_dir_reason(monkeypatch):
     assert payload["can_issue"] is False
     assert payload["package_dir_writable"] is False
     assert payload["reason_code"] == "AP_IO_ERROR"
-    assert "PermissionError" in payload["reason"]
+    assert "数据目录不可写" in payload["reason"]
+    assert "PermissionError" not in payload["reason"] and "read-only" not in payload["reason"]
 
 
 def test_export_audit_failure_does_not_break_issuance(monkeypatch):

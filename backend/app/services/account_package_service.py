@@ -71,9 +71,9 @@ def _seal_or_fail(manifest: Dict[str, Any], password: str, private_key_hex: str)
     except (AccountPackageBusinessError, AccountPackageError):
         raise
     except Exception as exc:  # noqa: BLE001 - 密码学异常此前冒泡为裸 500"服务器错误"
-        logger.exception("账号包封装失败（%s）", type(exc).__name__)
+        logger.exception("账号包封装失败")
         raise AccountPackageBusinessError(
-            f"账号包加密/签名失败（{type(exc).__name__}），请重试或联系管理员",
+            "账号包加密/签名失败，请重试或联系管理员（详见服务端日志）",
             code="AP_CRYPTO_ERROR",
             status=500,
         ) from exc
@@ -86,7 +86,7 @@ def _write_or_fail(path: Path, raw: bytes) -> None:
     except OSError as exc:
         logger.exception("账号包写入失败: %s", path)
         raise AccountPackageBusinessError(
-            f"账号包写入失败（{exc.strerror or exc}），请检查数据目录 {path.parent} 的写入权限与磁盘空间",
+            "账号包写入失败，请检查数据目录写入权限与磁盘空间（详见服务端日志）",
             code="AP_IO_ERROR",
             status=500,
         ) from exc
@@ -101,7 +101,7 @@ def _inspect_or_fail(raw: bytes) -> Dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 - 自检异常同样不得冒泡为裸 500
         logger.exception("账号包自检失败")
         raise AccountPackageBusinessError(
-            f"账号包自检失败（{type(exc).__name__}）", code="AP_BAD_PACKAGE", status=500
+            "账号包自检失败（详见服务端日志）", code="AP_BAD_PACKAGE", status=500
         ) from exc
 
 
@@ -113,7 +113,7 @@ def _commit_or_fail(db: Session, record: Any) -> None:
     except Exception as exc:  # noqa: BLE001 - 数据库异常此前冒泡为裸 500
         logger.exception("账号包台账写入失败")
         raise AccountPackageBusinessError(
-            f"账号包台账写入失败（{type(exc).__name__}），文件已生成但未登记，请重试",
+            "账号包台账写入失败，文件已生成但未登记，请重试（详见服务端日志）",
             code="AP_DB_ERROR",
             status=500,
         ) from exc

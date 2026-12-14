@@ -20,8 +20,11 @@
     落库异常收敛为 `AP_DB_ERROR`、指纹计算失败降级为空串；API 层**签发审计写入失败不再让已成功的签发变成 500**
     （否则会误导管理员重签并留下孤儿包）。
   - **签发前置自检**：`/account-packages/can-issue` 新增数据目录可写性探测（返回 `package_dir_writable` /
-    `package_dir_error`，不可写时 `reason_code=AP_IO_ERROR`），密钥读取的未知异常收敛为可诊断原因；
+    `package_dir_error`，不可写时 `reason_code=AP_IO_ERROR`），密钥读取的未知异常收敛为稳定错误码；
     `/account-packages/signing-keys` 读取失败改为返回 `ready=false` + `error` 而非 500。
+  - **安全红线（W1-T8）**：以上所有兜底**响应只给稳定错误码与固定中文文案**，异常类名、异常文本与
+    服务器路径**一律不进响应**，完整细节只写服务端日志（`logger.warning/exc_info`），
+    由 `tests/unit/api/test_no_error_detail_leak.py` 源码扫描门禁守护。
 - **麒麟机器码漂移**（关联异常）：`uuid.getnode()` 在取不到真实网卡 MAC 时会返回**随机**节点号
   （多播位被置位），每次进程启动都不同 → 账号包绑定的目标机器码、登录机器校验都会失效。
   新增 `_collect_linux_stable_ids()` / `_mac_is_random()`：MAC 不可信时改用 systemd `machine-id`
