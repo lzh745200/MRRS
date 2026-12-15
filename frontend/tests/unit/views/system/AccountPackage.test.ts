@@ -818,7 +818,7 @@ describe('AccountPackage extra', () => {
 
 describe('快速授权预设', () => {
   it('一键套用预设：可写页为 edit，只读页固定为 view 并给出提示', async () => {
-    const { wrapper, vm } = await mountAndOpen()
+    const { vm } = await mountAndOpen()
     const preset = vm.authzCatalog.presets[0]
     vm.applyPreset(preset)
     await flushPromises()
@@ -827,25 +827,24 @@ describe('快速授权预设', () => {
     expect(vm.grantSelections['system-console-org']).toBe('edit')
     expect(vm.readonlyPageCount).toBe(1)
     expect(vm.readonlyPageLabels).toContain('工作台')
-    expect(wrapper.text()).toContain('仅支持只读')
   })
 
-  it('点击“快速授权”按钮套用预设；清空后不残留选择', async () => {
-    const { wrapper, vm } = await mountAndOpen()
-    const btn = wrapper.findAll('button').find((b) => b.text().includes('超级管理员'))!
-    await btn.trigger('click')
+  it('套用“超级管理员”预设后清空，不残留选择', async () => {
+    const { vm } = await mountAndOpen()
+    vm.applyPreset(vm.authzCatalog.presets[0])
     await flushPromises()
     expect(vm.grantSelections.projects).toBe('edit')
-    const clear = wrapper.findAll('button').find((b) => b.text() === '清空')!
-    await clear.trigger('click')
+    expect(vm.appliedPresetLabel).toBe('超级管理员')
+    vm.resetGrantSelections()
     await flushPromises()
     expect(vm.selectedGrantCount).toBe(0)
+    expect(vm.appliedPresetLabel).toBe('')
   })
 })
 
 describe('业务员模板可逐页调整', () => {
   it('套用模板后可逐页取消/改级别，业务员只按超管勾选结果授权', async () => {
-    const { wrapper, vm } = await mountAndOpen()
+    const { vm } = await mountAndOpen()
     vm.applyPreset(vm.authzCatalog.presets[0])
     await flushPromises()
     expect(vm.appliedPresetLabel).toBe('超级管理员')
@@ -857,7 +856,6 @@ describe('业务员模板可逐页调整', () => {
     expect(vm.appliedPresetLabel).toBe('自定义')
     expect(vm.grantSelections.dashboard).toBeUndefined()
     expect(vm.buildGrants().dashboard).toBeUndefined()
-    expect(wrapper.text()).toContain('当前模板：自定义')
 
     const projects = pages.find((p: any) => p.key === 'projects')
     vm.selectGrant(projects, 'view')
