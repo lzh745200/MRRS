@@ -44,7 +44,7 @@ from app.models.supported_village import (
 )
 from app.core.data_permission import check_record_access
 from app.core.data_permission import apply_scope_filter
-from app.api.v1.deps import enforce_admin_include_deleted, build_viewable_because
+from app.api.v1.deps import enforce_admin_include_deleted, build_viewable_because, require_action
 from app.schemas.supported_village import SupportedVillageCreate, SupportedVillageUpdate
 from app.core.transaction import safe_commit, savepoint
 from app.services.approval_workflow_service import ApprovalWorkflowService
@@ -936,7 +936,7 @@ async def get_village(
     return success_response(data=data)
 
 
-@router.post("")
+@router.post("", dependencies=[Depends(require_action("villages:write", module="villages"))])
 async def create_village(
     data: SupportedVillageCreate,
     current_user: User = Depends(get_current_user),
@@ -961,7 +961,7 @@ async def create_village(
     return success_response(data={"id": village.id}, message="创建成功")
 
 
-@router.put("/{village_id}")
+@router.put("/{village_id}", dependencies=[Depends(require_action("villages:write", module="villages"))])
 async def update_village(
     village_id: int,
     data: SupportedVillageUpdate,
@@ -1040,7 +1040,7 @@ async def update_village(
     return success_response(data={"id": village.id}, message="更新成功")
 
 
-@router.delete("/{village_id}")
+@router.delete("/{village_id}", dependencies=[Depends(require_action("villages:write", module="villages"))])
 async def delete_village(
     village_id: int,
     current_user: User = Depends(get_current_user),

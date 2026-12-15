@@ -38,11 +38,10 @@ _BEARER_PREFIX = "bearer "
 
 
 def current_mode() -> str:
-    """读当前模式（非法值按 off 处理，避免配置写错就把全站写接口锁死）。"""
-    from app.core.config import settings
+    """读当前模式（集中走 perm_modes，非法值按 off 处理，避免配置写错就把全站写接口锁死）。"""
+    from app.core import perm_modes
 
-    raw = str(getattr(settings, "GRANT_GUARD_MODE", MODE_OFF) or MODE_OFF).strip().lower()
-    return raw if raw in VALID_MODES else MODE_OFF
+    return perm_modes.grant_mode()
 
 
 def _decode(token: str):
@@ -137,5 +136,60 @@ async def enforce_write_grant(request: Request) -> None:
         policy_mode = evaluate_org_policy(db, user, module)
         if policy_mode:
             _deny(mode, request, "org_policy:%s" % policy_mode, module)
+    finally:
+        db.close()
+
+
+# 视为"读取"的 HTTP 方法（与外层路由认证互不替代：本守卫只做模块级收窄）
+READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+async def enforce_read_grant(request: Request) -> None:
+    """读接口观察/强制守卫（默认 off，零行为变化）。
+
+    - ``off``：直接返回；
+    - ``shadow``：单位已下发授权矩阵且模块不可见时只记 WARNING；
+    - ``enforce``（或模块在 ``PERM_ENFORCE_MODULES`` 灰度清单中）：返回 403。
+
+    未映射到模块的读路径在观察期只记日志并放行（避免误拦首页/菜单等）；
+    映射缺口由 ``scripts/report_read_route_dependencies.py`` 补齐后再收紧。
+    """
+    from app.core import perm_modes
+
+    base_mode = perm_modes.read_mode()
+    if base_mode == MODE_OFF:
+        return
+    if str(request.method).upper() not in READ_METHODS:
+        return
+    path = request.url.path
+    if is_exempt(path):
+        return
+
+    module = resolve_module(path)
+    mode = perm_modes.effective_mode(base_mode, module)
+    if module is None:
+        logger.warning(
+            "读守卫[%s] %s %s module=- reason=unmapped", mode, request.method, path
+        )
+        return
+
+    from app.core.database import SessionLocal
+    from app.services.effective_grant_service import get_grant_matrix
+
+    db = SessionLocal()
+    try:
+        user = resolve_user(request, db)
+        if user is None:
+            return
+        matrix = get_grant_matrix(db, user)
+        if not matrix.active:
+            return
+        if not matrix.can_view(module):
+            logger.warning(
+                "读守卫[%s] %s %s module=%s reason=level=%s",
+                mode, request.method, path, module, matrix.level(module),
+            )
+            if mode == MODE_ENFORCE:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权访问该模块")
     finally:
         db.close()

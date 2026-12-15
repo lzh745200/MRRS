@@ -44,7 +44,7 @@ from starlette.types import Scope
 from app.core.audit_middleware import AuditMiddleware
 from app.core.config import settings
 from app.core.exceptions import register_exception_handlers
-from app.core.grant_guard import enforce_write_grant
+from app.core.grant_guard import enforce_read_grant, enforce_write_grant
 from app.core.logging_config import init_logging
 from app.core.security import SecurityHeadersMiddleware
 from app.core.static_files import setup_static_files
@@ -124,7 +124,7 @@ app = FastAPI(
     # R33 单位授权守卫（app 级依赖，覆盖全部路由）。
     # 默认 GRANT_GUARD_MODE=off → 函数首行即返回，零开销、零行为变化；
     # 切 shadow/enforce 才真正裁决写接口。
-    dependencies=[Depends(enforce_write_grant)],
+    dependencies=[Depends(enforce_write_grant), Depends(enforce_read_grant)],
 )
 
 register_exception_handlers(app)

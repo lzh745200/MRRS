@@ -893,6 +893,14 @@ jobs:
       - name: Permission action catalog gate
         working-directory: backend
         run: python ../scripts/check_permission_catalog.py
+      # 动作权限守卫覆盖棘轮：require_action 挂载路由只增不减、权限码必须在目录内。
+      - name: Action permission guard coverage gate
+        working-directory: backend
+        run: python ../scripts/check_action_coverage.py
+      # 内置边界坐标系防回归：guizhou.json 已是 WGS-84，渲染默认必须 wgs84，
+      # 前端地图组件不得再引入 wgs84ToGcj02 / gcj02ToWgs84（重复转换会偏 ~426m）。
+      - name: Boundary CRS regression gate
+        run: python scripts/check_boundary_crs.py
       # 文档数字漂移门禁：CLAUDE.md 里的 API 端点数 / 路由模块数 / 前端测试文件数 /
       # 后端测试用例数必须与实测一致。缘起（2026-10-26 体检）：文档写"14,726 用例"，
       # 实测 14,731→14,757，而这行数字此前**从未接进 CI**，只有人手工跑 --full 才发现，

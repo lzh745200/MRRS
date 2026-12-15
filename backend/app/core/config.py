@@ -191,6 +191,14 @@ class Settings(BaseSettings):
     # 默认 off 保证升级零行为变化；上线时先切 shadow 收集"将被拦"清单，确认后再 enforce。
     GRANT_GUARD_MODE: str = "off"
 
+    # 动作权限守卫（按钮级/接口级；见 app/core/perm_modes.py）：
+    #   off / shadow（默认，只记日志不拦截）/ enforce；PERM_ENFORCE_MODULES 可按模块灰度。
+    ACTION_GUARD_MODE: str = "shadow"
+    # 读接口跨模块观察守卫：off（默认）/ shadow（只记日志）/ enforce，按模块灰度同上。
+    READ_GUARD_MODE: str = "off"
+    # 模块级灰度清单（逗号/分号分隔）：shadow 模式下命中的模块直接 enforce。
+    PERM_ENFORCE_MODULES: str = ""
+
     # 组织模块策略执行模式（短期改进第 5 项，2026-10-31 全面审查报告）：
     # 按 org_module_policies.edit_mode 对写接口（POST/PUT/PATCH/DELETE）收窄：
     #   off     - 不拦截（零额外行为）；

@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import logging
+from typing import Optional
+
 from fastapi import Depends, Header, HTTPException, Query, Request
 
 from app.core.database import get_db  # noqa: F401 — 统一从 database.py re-export
 from app.core.security import get_current_user, verify_password
 from app.core.permission_utils import is_admin, is_superuser  # noqa: F401 — re-export
 from app.core.constants import ADMIN_ROLES  # noqa: F401 — 单一来源：app.core.constants
+
+logger = logging.getLogger(__name__)
 
 # 别名,兼容新代码
 get_current_active_user = get_current_user
@@ -183,3 +188,47 @@ def require_confirm_password(
 ) -> None:
     """FastAPI 依赖：高风险端点必须携带当前用户密码。"""
     verify_confirm_password_value(request, confirm_password, current_user)
+
+
+def require_action(permission: str, *, module: Optional[str] = None):
+    """动作权限守卫的薄包装（不新增权限实现）。
+
+    行为由 `app/core/perm_modes.py` 统一决定：
+    - ``off``：直接放行（零开销）
+    - ``shadow``（默认）：解析有效权限，缺权限只记 WARNING，不拦截
+    - ``enforce``（或模块在 ``PERM_ENFORCE_MODULES`` 灰度清单）：返回 403
+
+    权限判定复用 `effective_permission_service.resolve()`（不重写 RBAC / 授权矩阵），
+    超管（super_admin / is_superuser）始终豁免。
+    """
+    module_key = module or permission.partition(":")[0]
+
+    async def dependency(
+        current_user=Depends(get_current_user),
+        db=Depends(get_db),
+    ):
+        from app.core import perm_modes
+
+        mode = perm_modes.action_mode_for(module_key)
+        if mode == perm_modes.MODE_OFF:
+            return current_user
+        if is_superuser(current_user):
+            return current_user
+
+        from app.services import effective_permission_service
+
+        resolved = await effective_permission_service.resolve(db, current_user)
+        if resolved.has(permission):
+            return current_user
+
+        logger.warning(
+            "动作守卫[%s] permission=%s user=%s module=%s denied",
+            mode, permission, getattr(current_user, "username", "-"), module_key,
+        )
+        if mode == perm_modes.MODE_ENFORCE:
+            raise HTTPException(status_code=403, detail=f"缺少权限: {permission}")
+        return current_user
+
+    dependency.__action_permission__ = permission  # type: ignore[attr-defined]
+    dependency.__action_module__ = module_key  # type: ignore[attr-defined]
+    return dependency
