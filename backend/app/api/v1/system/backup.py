@@ -33,6 +33,13 @@ from app.services.backup_service import (
 from app.services.system_config_service import get_config, get_int_config, set_config
 from app.utils.time_utils import parse_local_wallclock
 
+from app.api.v1.system.backup_schemas import (  # noqa: F401 — 拆分后保持原模块导出契约
+    CreateBackupRequest,
+    RestoreBackupRequest,
+    DeleteBackupRequest,
+)
+
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/backup", tags=["备份管理"])
@@ -64,35 +71,6 @@ def _check_database_included(file_path: str, is_encrypted: bool):
 
 
 # ==================== Pydantic 模型 ====================
-
-class CreateBackupRequest(BaseModel):
-    """创建备份请求"""
-    description: str = Field("手动备份", description="备份描述")
-    include_uploads: bool = Field(True, description="是否包含上传文件")
-    password: Optional[str] = Field(None, description="加密密码（可选）")
-    target_dir: Optional[str] = Field(None, description="备份目标目录（可选，缺省用配置 backup_target_dir，再缺省用应用数据目录）")
-    trigger: str = Field(
-        "manual",
-        description="触发来源：auto=自动（由 backup_interval_days 决定是否落盘）；manual=手动（无条件执行）",
-    )
-
-
-class RestoreBackupRequest(BaseModel):
-    """恢复备份请求"""
-    filename: str = Field(..., description="备份文件名")
-    password: Optional[str] = Field(None, description="加密密码（加密备份必需）")
-    allow_key_mismatch: bool = Field(
-        False,
-        description=(
-            "备份的 PII 密钥指纹与本机不一致时是否强制恢复。默认 False："
-            "拒绝并提示敏感字段将不可读；确认使用旧密钥时才可置 True。"
-        ),
-    )
-
-
-class DeleteBackupRequest(BaseModel):
-    """删除备份请求"""
-    filename: str = Field(..., description="备份文件名")
 
 
 def _resolve_auto_backup_password(provided: Optional[str]) -> Optional[str]:

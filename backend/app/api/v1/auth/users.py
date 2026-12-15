@@ -8,7 +8,6 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.data_permission import DataScope, apply_scope_filter, get_data_scope
@@ -39,6 +38,17 @@ from app.core.response import success_response
 from app.utils.pagination import clamp_offset_limit, coerce_page_param
 from app.utils.time_utils import as_utc, to_local, utcnow
 from app.utils.upload_helper import read_upload_with_limit
+
+from app.api.v1.auth.users_schemas import (  # noqa: F401 — 拆分后保持原模块导出契约
+    ProfileUpdate,
+    UserCreateBody,
+    UserPermissionsUpdate,
+    UserUpdateBody,
+    ChangePasswordBody,
+    AdminResetPasswordBody,
+    StaffItem,
+)
+
 
 logger = logging.getLogger(__name__)
 
@@ -85,85 +95,6 @@ PERMISSION_OPTIONS = [
 ]
 
 # ==================== Schemas ====================
-
-
-class ProfileUpdate(BaseModel):
-    """个人资料更新"""
-
-    full_name: Optional[str] = None
-    email: Optional[str] = None
-    phone: Optional[str] = None
-    department: Optional[str] = None
-    position: Optional[str] = None
-    avatar: Optional[str] = None
-    gender: Optional[str] = None
-    birthday: Optional[str] = None
-    address: Optional[str] = None
-    remark: Optional[str] = None
-
-
-class UserCreateBody(BaseModel):
-    """创建用户请求体"""
-
-    username: str
-    password: str
-    email: Optional[str] = None
-    full_name: Optional[str] = None
-    role: Optional[str] = "user"
-    organization_id: Optional[int] = None
-    data_scope: Optional[str] = "org"
-    permissions: Optional[str] = ""  # 兼容旧格式，逗号分隔
-    department: Optional[str] = None
-    position: Optional[str] = None
-    phone: Optional[str] = None
-    is_active: Optional[bool] = True
-    allowed_permissions: Optional[str] = None  # 新格式，JSON数组字符串
-
-
-class UserPermissionsUpdate(BaseModel):
-    """用户权限分配请求体"""
-
-    role: Optional[str] = None
-    organization_id: Optional[int] = None
-    data_scope: Optional[str] = None
-    permissions: Optional[str] = None
-    is_active: Optional[bool] = None
-    department: Optional[str] = None
-    position: Optional[str] = None
-    machine_binding_required: Optional[bool] = None
-    allowed_permissions: Optional[str] = None
-
-
-class UserUpdateBody(BaseModel):
-    """更新用户基本信息请求体（不包含权限分配）"""
-
-    email: Optional[str] = None
-    full_name: Optional[str] = None
-    phone: Optional[str] = None
-    department: Optional[str] = None
-    position: Optional[str] = None
-    avatar: Optional[str] = None
-    gender: Optional[str] = None
-    birthday: Optional[str] = None
-    address: Optional[str] = None
-    remark: Optional[str] = None
-    role: Optional[str] = None
-    organization_id: Optional[int] = None
-    data_scope: Optional[str] = None
-    is_active: Optional[bool] = None
-
-
-class ChangePasswordBody(BaseModel):
-    """修改密码请求体"""
-
-    old_password: str
-    new_password: str
-
-
-class AdminResetPasswordBody(BaseModel):
-    """管理员重置密码请求体"""
-
-    new_password: str
 
 
 VALID_SCOPES = set(DATA_SCOPES)
@@ -536,19 +467,6 @@ async def get_pending_users(
         ],
         total=len(pending_users),
     )
-
-
-class StaffItem(BaseModel):
-    """人员列表项"""
-
-    id: int
-    username: str
-    name: str
-    full_name: Optional[str] = None
-    role: Optional[str] = None
-    department: Optional[str] = None
-    position: Optional[str] = None
-    avatar: Optional[str] = None
 
 
 @router.get("/staff-list", summary="获取人员列表（公开）")
