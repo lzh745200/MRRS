@@ -2,32 +2,23 @@
 """动作守卫薄包装（deps.require_action）单测：off/shadow/enforce/超管/灰度。"""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
 
 from app.api.v1 import deps
-from app.core import perm_modes
-
-
-def _resolved(allowed: bool):
-    return SimpleNamespace(has=lambda code: allowed)
 
 
 @pytest.fixture
 def patched(monkeypatch):
-    state = SimpleNamespace(resolve=AsyncMock(return_value=_resolved(True)))
-    monkeypatch.setattr("app.services.effective_permission_service.resolve", state.resolve)
+    state = SimpleNamespace(allowed=True, calls=[])
+    def fake_check(user, resource, action):
+        state.calls.append((resource, action))
+        return state.allowed
+    monkeypatch.setattr(deps, "check_permission", fake_check)
     monkeypatch.setattr("app.core.config.settings",
                         SimpleNamespace(ACTION_GUARD_MODE="shadow", PERM_ENFORCE_MODULES=""))
     return state
-
-
-def _dep(mode, user, state, permission="villages:write"):
-    dep = deps.require_action(permission, module="villages")
-    dep = dep.__wrapped__ if hasattr(dep, "__wrapped__") else dep
-    return dep
 
 
 class TestMetadata:
@@ -42,14 +33,14 @@ class TestMetadata:
 
 
 @pytest.mark.asyncio
-async def test_off_short_circuits_without_resolve(patched, monkeypatch):
+async def test_off_short_circuits_without_check(patched, monkeypatch):
     monkeypatch.setattr("app.core.config.settings",
                         SimpleNamespace(ACTION_GUARD_MODE="off", PERM_ENFORCE_MODULES=""))
     user = SimpleNamespace(role="user", username="u")
     dep = deps.require_action("villages:write", module="villages")
-    result = await dep(current_user=user, db=MagicMock())
+    result = await dep(current_user=user)
     assert result is user
-    patched.resolve.assert_not_awaited()
+    assert patched.calls == []
 
 
 @pytest.mark.asyncio
@@ -57,30 +48,31 @@ async def test_superuser_exempt(patched, monkeypatch):
     monkeypatch.setattr(deps, "is_superuser", lambda _u: True)
     user = SimpleNamespace(role="super_admin", username="admin")
     dep = deps.require_action("villages:write", module="villages")
-    result = await dep(current_user=user, db=MagicMock())
+    result = await dep(current_user=user)
     assert result is user
-    patched.resolve.assert_not_awaited()
+    assert patched.calls == []
 
 
 @pytest.mark.asyncio
 async def test_shadow_denied_logs_but_returns_user(patched, caplog):
-    patched.resolve.return_value = _resolved(False)
+    patched.allowed = False
     user = SimpleNamespace(role="user", username="alice")
     dep = deps.require_action("villages:write", module="villages")
-    result = await dep(current_user=user, db=MagicMock())
+    result = await dep(current_user=user)
     assert result is user
     assert "动作守卫[shadow]" in caplog.text
+    assert patched.calls == [("villages", "write")]
 
 
 @pytest.mark.asyncio
 async def test_enforce_denied_raises_403(patched, monkeypatch):
     monkeypatch.setattr("app.core.config.settings",
                         SimpleNamespace(ACTION_GUARD_MODE="enforce", PERM_ENFORCE_MODULES=""))
-    patched.resolve.return_value = _resolved(False)
+    patched.allowed = False
     user = SimpleNamespace(role="user", username="alice")
     dep = deps.require_action("villages:write", module="villages")
     with pytest.raises(HTTPException) as exc:
-        await dep(current_user=user, db=MagicMock())
+        await dep(current_user=user)
     assert exc.value.status_code == 403
     assert "villages:write" in exc.value.detail
 
@@ -89,9 +81,9 @@ async def test_enforce_denied_raises_403(patched, monkeypatch):
 async def test_allowed_returns_user_without_warning(patched, caplog):
     user = SimpleNamespace(role="user", username="alice")
     dep = deps.require_action("villages:write", module="villages")
-    result = await dep(current_user=user, db=MagicMock())
+    result = await dep(current_user=user)
     assert result is user
-    patched.resolve.assert_awaited_once()
+    assert patched.calls == [("villages", "write")]
     assert "动作守卫" not in caplog.text
 
 
@@ -100,12 +92,36 @@ async def test_gray_module_enforces_in_shadow_base(patched, monkeypatch):
     monkeypatch.setattr("app.core.config.settings",
                         SimpleNamespace(ACTION_GUARD_MODE="shadow",
                                         PERM_ENFORCE_MODULES="villages"))
-    patched.resolve.return_value = _resolved(False)
+    patched.allowed = False
     user = SimpleNamespace(role="user", username="alice")
     dep = deps.require_action("villages:write", module="villages")
     with pytest.raises(HTTPException) as exc:
-        await dep(current_user=user, db=MagicMock())
+        await dep(current_user=user)
     assert exc.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_check_permission_error_treated_as_denied(monkeypatch, caplog):
+    def boom(_u, _r, _a):
+        raise TypeError("Mock permissions")
+
+    monkeypatch.setattr(deps, "check_permission", boom)
+    monkeypatch.setattr("app.core.config.settings",
+                        SimpleNamespace(ACTION_GUARD_MODE="shadow", PERM_ENFORCE_MODULES=""))
+    user = SimpleNamespace(role="user", username="alice")
+    dep = deps.require_action("villages:write", module="villages")
+    assert await dep(current_user=user) is user
+    assert "动作守卫[shadow]" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_permission_without_colon_is_denied_not_crash(patched):
+    patched.allowed = False
+    user = SimpleNamespace(role="user", username="alice")
+    dep = deps.require_action("plain", module="villages")
+    result = await dep(current_user=user)
+    assert result is user
+    assert patched.calls == [("plain", "")]
 
 
 def test_village_write_routes_are_wrapped():

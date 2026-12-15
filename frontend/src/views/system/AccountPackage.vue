@@ -219,9 +219,9 @@
         </div>
         <div class="open-flow-hint">
           <strong>开通流程（3 步）：</strong>
-          ① 选模板（业务员 / 超级管理员），需要时逐页勾选/取消 →
-          ② 填写账号（业务员建议角色 user，超级管理员建议 admin）→
-          ③ 设置包口令并生成开通包，到目标机导入后首次登录设置本机管理员新密码。
+          ① 选模板（业务员 / 超级管理员），需要时逐页勾选/取消 → ② 填写账号（业务员建议角色
+          user，超级管理员建议 admin）→ ③
+          设置包口令并生成开通包，到目标机导入后首次登录设置本机管理员新密码。
         </div>
         <el-form-item label="页面授权">
           <div class="grant-block">
@@ -244,7 +244,9 @@
               </span>
             </div>
             <div v-if="readonlyPageCount" class="grant-hint grant-readonly-hint">
-              其中 {{ readonlyPageCount }} 个页面仅支持只读（不可设为可操作），预设已按只读授权：{{ readonlyPageLabels }}
+              其中 {{ readonlyPageCount }} 个页面仅支持只读（不可设为可操作），预设已按只读授权：{{
+                readonlyPageLabels
+              }}
             </div>
             <el-scrollbar max-height="320px" class="grant-scroll">
               <div
@@ -1304,8 +1306,8 @@ defineExpose({
   padding: 8px 12px;
   font-size: 13px;
   line-height: 1.6;
-  color: var(--text-secondary, #555);
-  background: var(--bg-subtle, #f7f7f7);
+  color: var(--color-text-regular);
+  background: var(--color-bg-hover);
   border-radius: 4px;
 }
 
@@ -1324,7 +1326,7 @@ defineExpose({
 
 .grant-preset-state {
   font-size: 12px;
-  color: var(--text-secondary, #888);
+  color: var(--color-text-secondary);
 }
 
 .grant-readonly-hint {

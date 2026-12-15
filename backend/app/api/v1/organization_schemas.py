@@ -5,9 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
-
-from app.core.constants import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
+from pydantic import BaseModel, ConfigDict
 
 
 class OrganizationBase(BaseModel):
@@ -92,12 +90,3 @@ class OrganizationTreeNode(BaseModel):
     children: List["OrganizationTreeNode"] = []
 
     model_config = ConfigDict(from_attributes=True)
-
-
-class OrganizationListResponse(BaseModel):
-    """分页响应"""
-
-    items: List[OrganizationResponse] = []
-    total: int = 0
-    page: int = 1
-    page_size: int = Field(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE)

@@ -97,8 +97,8 @@ defineExpose({ catalog, presets, readonlyPages, loadCatalog })
   margin-bottom: 12px;
   padding: 8px 12px;
   font-size: 13px;
-  color: var(--text-secondary, #555);
-  background: var(--bg-subtle, #f5f7fa);
+  color: var(--color-text-regular);
+  background: var(--color-bg-hover);
   border-radius: 4px;
 }
 
@@ -117,12 +117,12 @@ defineExpose({ catalog, presets, readonlyPages, loadCatalog })
 .policy-table th,
 .policy-table td {
   padding: 6px 8px;
-  border: 1px solid var(--border-color-light, #ebeef5);
+  border: 1px solid var(--color-border-light);
   text-align: left;
 }
 
 .policy-table th {
-  background: var(--bg-subtle, #f5f7fa);
+  background: var(--color-bg-hover);
   font-weight: 600;
 }
 
@@ -135,14 +135,14 @@ defineExpose({ catalog, presets, readonlyPages, loadCatalog })
 .policy-tag {
   padding: 2px 8px;
   font-size: 12px;
-  color: var(--text-secondary, #606266);
-  background: var(--bg-subtle, #f4f4f5);
+  color: var(--color-text-regular);
+  background: var(--color-bg-hover);
   border-radius: 3px;
 }
 
 .policy-empty {
   font-size: 13px;
-  color: var(--text-secondary, #888);
+  color: var(--color-text-secondary);
 }
 
 .policy-links {

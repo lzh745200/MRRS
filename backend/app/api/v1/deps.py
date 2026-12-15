@@ -9,7 +9,7 @@ from fastapi import Depends, Header, HTTPException, Query, Request
 
 from app.core.database import get_db  # noqa: F401 — 统一从 database.py re-export
 from app.core.security import get_current_user, verify_password
-from app.core.permission_utils import is_admin, is_superuser  # noqa: F401 — re-export
+from app.core.permission_utils import check_permission, is_admin, is_superuser  # noqa: F401 — re-export
 from app.core.constants import ADMIN_ROLES  # noqa: F401 — 单一来源：app.core.constants
 
 logger = logging.getLogger(__name__)
@@ -198,15 +198,12 @@ def require_action(permission: str, *, module: Optional[str] = None):
     - ``shadow``（默认）：解析有效权限，缺权限只记 WARNING，不拦截
     - ``enforce``（或模块在 ``PERM_ENFORCE_MODULES`` 灰度清单）：返回 403
 
-    权限判定复用 `effective_permission_service.resolve()`（不重写 RBAC / 授权矩阵），
+    权限判定薄包装 `permission_utils.check_permission`（不新增实现，不触库）；
     超管（super_admin / is_superuser）始终豁免。
     """
     module_key = module or permission.partition(":")[0]
 
-    async def dependency(
-        current_user=Depends(get_current_user),
-        db=Depends(get_db),
-    ):
+    async def dependency(current_user=Depends(get_current_user)):
         from app.core import perm_modes
 
         mode = perm_modes.action_mode_for(module_key)
@@ -215,10 +212,13 @@ def require_action(permission: str, *, module: Optional[str] = None):
         if is_superuser(current_user):
             return current_user
 
-        from app.services import effective_permission_service
-
-        resolved = await effective_permission_service.resolve(db, current_user)
-        if resolved.has(permission):
+        resource, _sep, action = permission.partition(":")
+        try:
+            allowed = check_permission(current_user, resource, action)
+        except (TypeError, ValueError):
+            # 脏数据/替身对象的 permissions 不可迭代：按无权限处理（shadow 仅记日志）
+            allowed = False
+        if allowed:
             return current_user
 
         logger.warning(

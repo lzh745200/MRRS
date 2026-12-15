@@ -77,7 +77,7 @@ defineExpose({ activeTab, onTabChange, normalizeTab })
 .settings-tabs {
   display: flex;
   gap: 4px;
-  border-bottom: 1px solid var(--border-color-light, #e4e7ed);
+  border-bottom: 1px solid var(--color-border-light);
   overflow-x: auto;
 }
 
@@ -87,18 +87,18 @@ defineExpose({ activeTab, onTabChange, normalizeTab })
   border-bottom: 2px solid transparent;
   background: transparent;
   font-size: 14px;
-  color: var(--text-secondary, #606266);
+  color: var(--color-text-regular);
   cursor: pointer;
   white-space: nowrap;
 }
 
 .settings-tab:hover {
-  color: var(--primary-color, #409eff);
+  color: var(--color-primary);
 }
 
 .settings-tab.is-active {
-  color: var(--primary-color, #409eff);
-  border-bottom-color: var(--primary-color, #409eff);
+  color: var(--color-primary);
+  border-bottom-color: var(--color-primary);
   font-weight: 600;
 }
 

@@ -136,20 +136,24 @@ class TestReservedOverlays:
 
 class TestRendererAvoidance:
     def test_label_in_reserved_area_is_skipped(self):
-        from PIL import Image, ImageDraw
+        from PIL import Image, ImageDraw, ImageFont
 
         import render_osm_tiles as R
 
-        renderer = R.Renderer({"lines": [], "polys": [], "places": []}, None, "© OSM")
+        renderer = R.Renderer({"lines": [], "polys": [], "places": []}, None, "OSM")
+        # CI Linux 可能没有中文字体：显式注入 Pillow 内置字体 + ASCII 文本，断言跨平台
+        font = ImageFont.load_default()
+        renderer.fonts.available = True
+        renderer.fonts._cache[9] = font
+        renderer.fonts._cache[10] = font
         img = Image.new("RGB", (R.TILE_SIZE, R.TILE_SIZE), R.COLOR_BACKGROUND)
         draw = ImageDraw.Draw(img)
-        reserved = R.collect_reserved_boxes(draw, 14, 6938, renderer.attribution,
-                                            renderer.fonts.get(9))
+        reserved = R.collect_reserved_boxes(draw, 14, 6938, "OSM", font)
         assert reserved, "应有比例尺/署名占位"
         sx = (reserved[0][0] + reserved[0][2]) / 2.0
         sy = (reserved[0][1] + reserved[0][3]) / 2.0
-        inside = R.LabelCandidate(0, 1, "测", sx, sy, 10, R.LABEL_COLOR_PLACE)
-        outside = R.LabelCandidate(0, 1, "外", 20.0, 20.0, 10, R.LABEL_COLOR_PLACE)
+        inside = R.LabelCandidate(0, 1, "IN", sx, sy, 10, R.LABEL_COLOR_PLACE)
+        outside = R.LabelCandidate(0, 1, "OUT", 20.0, 20.0, 10, R.LABEL_COLOR_PLACE)
         renderer._label_candidates = lambda *a, **k: [inside, outside]
         renderer._draw_labels(img, draw, lambda lon, lat: (0, 0), 14, 6938,
                               (0, 0, 256, 256), (0, 0, 256, 256), [])

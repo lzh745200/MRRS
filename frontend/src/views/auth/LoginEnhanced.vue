@@ -33,7 +33,6 @@
           </p>
         </div>
 
-
         <!--
           结构化提示条（W27）：原实现把所有失败压成一条红字，
           用户被锁定/限流时不知道还要等多久。现按类型分色 + 倒计时 + 可选直达动作。
@@ -159,7 +158,6 @@
             </div>
           </template>
         </form>
-
 
         <!-- 权限包导入对话框 -->
         <el-dialog
@@ -705,7 +703,6 @@ const goToForgotPassword = () => {
 const goToMachineCode = () => {
   pushSafe('/get-machine-code')
 }
-
 </script>
 
 <style lang="scss" scoped>

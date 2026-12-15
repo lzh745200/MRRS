@@ -12,11 +12,12 @@ from typing import Any, List, Optional, cast
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ...core.cache import cache_manager
+from ...core.constants import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from ...core.database import get_db
 from ...core.logging import logger
 from ...core.permission_utils import is_superuser
@@ -43,7 +44,6 @@ from app.api.v1.organization_schemas import (  # noqa: F401 — 拆分后保持�
     OrganizationResponse,
     OrganizationEnvelopeResponse,
     OrganizationTreeNode,
-    OrganizationListResponse,
 )
 
 
@@ -141,6 +141,15 @@ def _invalidate_dashboard_cache_safe() -> None:
 
 
 # ==================== Pydantic模型 ====================
+
+
+class OrganizationListResponse(BaseModel):
+    """分页响应"""
+
+    items: List[OrganizationResponse] = []
+    total: int = 0
+    page: int = 1
+    page_size: int = Field(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE)
 
 
 # ==================== API端点 ====================
