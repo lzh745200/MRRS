@@ -1,3 +1,69 @@
+## [1.19.5] - 2026-12-15 — 账号包与权限体验收口、权限守卫灰度、离线瓦片 tiles-v2
+
+> 本版为 v1.19.4 的功能与修复混合版：**无数据库结构变更**，可直接覆盖安装；
+> 安装包内置离线瓦片升级为 Release `tiles-v2`（较旧资产减小 24.6 MB）。
+
+### Fixed
+
+- **账号包页面读取失败不再裸 500「服务器错误」**：
+  - 签发台账（`GET /account-packages`）与导入回执（`GET /account-packages/receipts`）读取异常
+    统一收敛为 `AP_DB_ERROR`（HTTP 503）并给出可读中文提示，详情只写服务端日志；
+  - 授权目录构建失败降级为空目录（不再让开通页整页 500）；数据目录可写性探测收窄异常类型并给出原因；
+  - 本机开通写入审计失败不再让已成功的开通变成 500（避免管理员重复开通）。
+- **登录页与首用引导收敛**：移除登录页重复的首启提示条与三步指引（保留「导入权限包」入口），
+  登录后首用引导统一为 7 步，避免两处指引重复/相互遮挡。
+- **离线瓦片资产与修复后的内置边界一致**：旧 `tiles-v1` 仍按 GCJ-02 原样绘制边界（偏移约 196 m）
+  且缺 11 个县的多部件几何；新资产 `map-tiles-v2.zip`（仅 z5–12，5,623 张 PNG，38,902,874 B，
+  SHA256 `f66275f88df10f6f39d87901f89cd7551f3e3ea465ae42d892b16f3bdbafe696`）边界正确、无缺块。
+  Windows / 麒麟 Electron / 麒麟 standalone 三条构建链已同步 release、pattern 与 SHA256。
+
+### Added
+
+- **「账号与权限」设置中心**（`/system/settings-center`，管理端）：快速开通 / 本机账户 / 权限口径三个页签，
+  页签支持路由 query 记忆与切换。
+- **账号包快速授权模板**：仅保留 `business_edit`（业务员，54 项）与 `all_edit`（超级管理员，75 项）
+  两种预设；只读页固定为 view；21 个无页面归属写模块归入「接口模块（高级授权）」分组；
+  矩阵激活时按模块 edit 推导 write/delete/manage_roles，普通 `user` 角色业务员可写业务接口；
+  `/api/v1/dashboard/recent-activities` 加入写守卫豁免。
+- **单机版本机直接开通**：`POST /api/v1/account-packages/local-open`（仅超管），
+  选择已有单位 + 页面授权 + 账号一次提交，直接在本机建号并写入单位授权矩阵。
+- **签发页开通流程**：补充 3 步开通指引与角色推荐提示，快速授权模板可逐页调整并显示当前模板/自定义状态。
+
+### Security
+
+- **守卫模式集中读取**：新增 `app/core/perm_modes.py` 作为 `GRANT_GUARD_MODE` / `ACTION_GUARD_MODE` /
+  `READ_GUARD_MODE` / `PERM_ENFORCE_MODULES` 的单一事实源；非法值回落，写/读默认 `off`、动作默认 `shadow`，
+  支持按模块灰度 enforce。
+- **动作权限守卫**：`deps.require_action(permission, module=...)` 薄包装接入帮扶村写路由（默认 shadow
+  只记日志不拦截）；读接口守卫 `grant_guard.enforce_read_grant` 挂到应用依赖（默认 off）。
+- **权限面板双通道收敛**：`PermissionTreePanel` 读取时把旧单数前缀 / `:manage` 归一为规范码，
+  写入只落规范码、未知码原样保留；新增 `scripts/migrate_legacy_permissions.py`（默认 dry-run，
+  `--apply` 必须 `--backup`，幂等）。
+- **数据范围矩阵回归**：`test_data_scope_matrix.py` 覆盖四入口 × 七角色（部门 admin 即使
+  `data_scope=all` 也不得跨组织）。
+- **新增门禁**：`check_action_coverage.py`（动作守卫覆盖棘轮，基线 guarded 3/865）、
+  `check_boundary_crs.py`（边界坐标系防回归）；`run_gates.py` 42 → 44 道。
+- 账号包 5 处宽泛异常收窄为具体异常；技术债基线 `mypy 70 → 69`、`broad_except 832 → 831`。
+
+### Changed
+
+- **离线渲染质量**：注记避让右下角比例尺 / 左下角署名（抽样 200 张、348 条注记 0 条压占）；
+  全量重渲 z5–14 共 86,945 张 0 失败；交付包 `deliverables/osm-tiles-20261215/`（13 包，
+  取代 `20261212`，后者保留作回滚对照）；整包替换口径为先导 `guizhou-all_z5-12.zip` 再导 z13/z14。
+- **渲染纯函数抽离**：`scripts/tiles/tile_core.py` + `test_tile_core.py`（16 例），`render_osm_tiles.py` 再导出同名函数。
+- **热点路由模块保守拆分**：`users` / `backup` / `organization` / `menus` / `school` 的请求响应模型与
+  菜单载荷纯函数外提到 `*_schemas.py` / `menus_payload.py` 并再导出（路由签名与行为不变）。
+- **工程化**：`scripts/README.md` 44 道门禁索引；pre-commit 宽提交钩子（>15 文件或非约定前缀需
+  `--allow-broad`）；`.github/CODEOWNERS`；`scripts/setup_dev_env.ps1`；`scripts/index_deliverables.py`；
+  `check_account_package_readiness.py`；`report_read_route_dependencies.py`。
+
+### Verification
+
+- 后端 **16,435** 用例（CI 4 分片 + 覆盖率门禁 100%）、前端 **356** 文件全绿；静态门禁 **44/44**；
+  ESLint / vue-tsc / flake8 均 0；`npm audit --omit=dev --audit-level=high` 零高危。
+- PR Checks 全绿；tag `v1.19.5` 双平台构建成功，Release 6 个资产齐全且 `verify-release` 摘要校验通过；
+  安装包内置后端自包含冒烟（/health、迁移到 head）与「无测试文件」载荷校验通过。
+
 ## [1.19.4] - 2026-12-14 — 麒麟系统签发账户包「服务器错误」修复
 
 > 本版为 v1.19.3 的修复版：**无数据库结构变更**，可直接覆盖安装。

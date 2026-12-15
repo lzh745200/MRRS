@@ -5038,4 +5038,46 @@ VERSION_HISTORY_DATA = [
             ),
         ],
     },
+    {
+        "version": "1.19.5",
+        "date": "2026-12-15",
+        "description": "账号包与权限体验收口、权限守卫灰度、离线瓦片 tiles-v2",
+        "features": [
+            "账号包页面读取失败不再裸 500「服务器错误」",
+            "登录页与首用引导收敛：移除登录页重复的首启提示条与三步指引（保留「导入权限包」入口），登录后首用引导统一为 7 步，避免两处指引重复/相互遮挡。",
+            (
+                "离线瓦片资产与修复后的内置边界一致：旧 tiles-v1 仍按 GCJ-02 原样绘制边界（偏移约 196 m）且缺 11 个县的多部件几何；新资产 map-tiles-v2.zip（仅 "
+                "z5–12，5,623 张 PNG，38,902,874 B，SHA256 f66275f88df10f6f39d87901f89cd7551f3e3ea465ae42d892b16f3b"
+                "dbafe696）边界正确、无缺块。"
+            ),
+            "「账号与权限」设置中心（/system/settings-center，管理端）：快速开通 / 本机账户 / 权限口径三个页签，页签支持路由 query 记忆与切换。",
+            (
+                "账号包快速授权模板：仅保留 business_edit（业务员，54 项）与 all_edit（超级管理员，75 项）两种预设；只读页固定为 view；21 个无页面归属写模块归入「接口模"
+                "块（高级授权）」分组；矩阵激活时按模块 edit 推导 write/delete/manage_roles，普通 user 角色业务员可写业务接口；/api/v1/dashboard/re"
+                "cent-activities 加入写守卫豁免。"
+            ),
+            (
+                "单机版本机直接开通：POST /api/v1/account-packages/local-open（仅超管），选择已有单位 + 页面授权 + 账号一次提交，直接在本机建号并写入单位授权矩"
+                "阵。"
+            ),
+            "签发页开通流程：补充 3 步开通指引与角色推荐提示，快速授权模板可逐页调整并显示当前模板/自定义状态。",
+            (
+                "守卫模式集中读取：新增 app/core/perm_modes.py 作为 GRANT_GUARD_MODE / ACTION_GUARD_MODE /READ_GUARD_MODE / "
+                "PERM_ENFORCE_MODULES 的单一事实源；非法值回落，写/读默认 off、动作默认 shadow，支持按模块灰度 enforce。"
+            ),
+            (
+                "动作权限守卫：deps.require_action(permission, module=...) 薄包装接入帮扶村写路由（默认 shadow只记日志不拦截）；读接口守卫 grant_g"
+                "uard.enforce_read_grant 挂到应用依赖（默认 off）。"
+            ),
+            (
+                "权限面板双通道收敛：PermissionTreePanel 读取时把旧单数前缀 / :manage 归一为规范码，写入只落规范码、未知码原样保留；新增 scripts/migrate_le"
+                "gacy_permissions.py（默认 dry-run，--apply 必须 --backup，幂等）。"
+            ),
+            "数据范围矩阵回归：test_data_scope_matrix.py 覆盖四入口 × 七角色（部门 admin 即使data_scope=all 也不得跨组织）。",
+            (
+                "新增门禁：check_action_coverage.py（动作守卫覆盖棘轮，基线 guarded 3/865）、check_boundary_crs.py（边界坐标系防回归）；run_g"
+                "ates.py 42 → 44 道。"
+            ),
+        ],
+    },
 ]

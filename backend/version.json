@@ -1,8 +1,8 @@
 {
-  "version": "1.19.4",
-  "build": "20261214",
-  "release_date": "2026-12-14",
-  "description": "麒麟系统签发账户包「服务器错误」修复",
+  "version": "1.19.5",
+  "build": "20261215",
+  "release_date": "2026-12-15",
+  "description": "账号包与权限体验收口、权限守卫灰度、离线瓦片 tiles-v2",
   "features": [
     "安装 TEMP 兜底：Helper 同目录查找 + Install-MRRS.cmd；",
     "刷新令牌统一为 30 天长期会话；",
