@@ -110,7 +110,7 @@ def _commit_or_fail(db: Session, record: Any) -> None:
     db.add(record)
     try:
         safe_commit(db)
-    except Exception as exc:  # noqa: BLE001 - 数据库异常此前冒泡为裸 500
+    except (SQLAlchemyError, RuntimeError) as exc:  # 数据库异常此前冒泡为裸 500
         logger.exception("账号包台账写入失败")
         raise AccountPackageBusinessError(
             "账号包台账写入失败，文件已生成但未登记，请重试（详见服务端日志）",
@@ -125,7 +125,7 @@ def _safe_fingerprint(public_key: Any) -> str:
         return ""
     try:
         return account_package_keys.key_fingerprint(str(public_key))
-    except Exception:  # noqa: BLE001 - 指纹仅用于展示，失败不得阻断签发
+    except (account_package_keys.AccountPackageKeyError, ValueError, TypeError, AttributeError):  # 指纹仅用于展示，失败不得阻断签发
         logger.warning("签发公钥指纹计算失败", exc_info=True)
         return ""
 
@@ -322,8 +322,18 @@ class AccountPackageService:
 
     @staticmethod
     def package_dir() -> Path:
-        path = get_runtime_uploads_path("account_packages")
-        path.mkdir(parents=True, exist_ok=True)
+        # 2026-12-15：数据目录不可创建（只读介质/权限/磁盘满）此前为裸 OSError → 500
+        # "服务器内部错误"。收敛为可操作的 AP_IO_ERROR（下载/签发共用）。
+        try:
+            path = get_runtime_uploads_path("account_packages")
+            path.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            logger.exception("账号包目录不可用")
+            raise AccountPackageBusinessError(
+                "账号包目录不可用，请检查数据目录写入权限与磁盘空间",
+                code="AP_IO_ERROR",
+                status=500,
+            ) from exc
         return path
 
     @classmethod
@@ -499,6 +509,86 @@ class AccountPackageService:
             "download_path": f"/api/v1/account-packages/{package_id}/download",
             "signer_public_key": head.get("signer_public_key") or "",
             "signer_fingerprint": _safe_fingerprint(head.get("signer_public_key")),
+        }
+
+    def local_open(
+        self,
+        *,
+        organization_id: int,
+        grants: Dict[str, str],
+        accounts: Optional[List[Dict[str, str]]] = None,
+    ) -> Dict[str, Any]:
+        """单机版「本机直接开通」：在同一台机器建号并把页面授权写入单位矩阵。
+
+        完全单机的麒麟部署没有第二台机器可导入，而跨机账号包的导入要求“目标组织
+        不存在”——同一台机器上目标组织已存在，整条签发/导入链在单机版根本走不通。
+        这里复用同一套授权推导（:func:`validate_manifest_grants`）、账号校验与口令
+        哈希（``_build_export_accounts``），只跳过加密包、机器码绑定与包口令。
+        """
+        if not settings.ACCOUNT_PACKAGE_ENABLED:
+            raise AccountPackageBusinessError(
+                "账号开通包功能未启用", code="AP_DISABLED", status=403
+            )
+        org = self.db.query(Organization).filter(Organization.id == organization_id).first()
+        if org is None:
+            raise AccountPackageBusinessError("目标组织不存在", code="AP_ORG_NOT_FOUND", status=404)
+        grants = _normalize_grants(grants)
+        if not grants:
+            raise AccountPackageBusinessError(
+                "请至少勾选一个页面或功能再开通", code="AP_GRANT_EMPTY"
+            )
+        if not accounts:
+            raise AccountPackageBusinessError("请至少填写一个待开通账号", code="AP_ACCOUNTS_EMPTY")
+        credentials, items = _build_export_accounts(self.db, accounts, grants)
+        user_service = UserService(self.db)
+        credential_expires_at = utcnow() + timedelta(
+            days=settings.ACCOUNT_PACKAGE_CREDENTIAL_VALID_DAYS
+        )
+        users = []
+        for item in items:
+            try:
+                users.append(
+                    user_service.create_user_with_password_hash(
+                        item["username"],
+                        item["credential_hash"],
+                        role=item["role"],
+                        organization_id=org.id,
+                        data_scope=item["data_scope"],
+                        full_name=item.get("full_name"),
+                        credential_expires_at=credential_expires_at,
+                        allowed_menus=item.get("allowed_menus"),
+                        commit=False,
+                    )
+                )
+            except ValueError as exc:
+                self.db.rollback()
+                raise AccountPackageBusinessError(
+                    str(exc), code="AP_USERNAME_TAKEN", status=409
+                ) from exc
+        # 与「单位授权」同一张表（org_grants）：本页授权即该单位最终生效矩阵（替换语义）。
+        self.db.query(OrgGrant).filter(OrgGrant.organization_id == org.id).delete()
+        for module_key, level in grants.items():
+            self.db.add(OrgGrant(organization_id=org.id, module_key=module_key, level=level))
+        org.grant_version = int(org.grant_version or 0) + 1
+        try:
+            self.db.commit()
+        except SQLAlchemyError as exc:
+            self.db.rollback()
+            logger.error("本机开通账号落库失败", exc_info=True)
+            raise AccountPackageBusinessError(
+                "账号开通写入数据库失败，请稍后重试或联系管理员",
+                code="AP_DB_ERROR",
+                status=500,
+            ) from exc
+        clear_cache()
+        return {
+            "is_local": True,
+            "organization_id": org.id,
+            "organization_code": org.code,
+            "organization_name": org.name,
+            "grant_version": org.grant_version,
+            "accounts": credentials,
+            "authorization": authorization_summary(grants),
         }
 
     def preview(self, raw: bytes, *, password: str, machine_code: str) -> Dict[str, Any]:

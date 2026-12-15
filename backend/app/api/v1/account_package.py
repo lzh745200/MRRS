@@ -14,6 +14,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.v1.permission_package import _client_is_loopback, _optional_current_user
@@ -72,6 +73,14 @@ class RevokeAccountPackageRequest(BaseModel):
     reason: str = Field("", max_length=500)
 
 
+class LocalOpenRequest(BaseModel):
+    """单机版「本机直接开通」：选已有单位 + 页面授权 + 账号，直接在本机建号。"""
+
+    organization_id: int = Field(..., ge=1)
+    grants: dict[str, str] = Field(default_factory=dict)
+    accounts: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class TrustSigningKeyRequest(BaseModel):
     public_key: str = Field(..., min_length=64, max_length=128)
 
@@ -88,7 +97,7 @@ def _probe_package_dir_writable() -> tuple[bool, str]:
         probe.write_bytes(b"ok")
         probe.unlink()
         return True, ""
-    except Exception:  # noqa: BLE001 - 探测失败即视为不可写
+    except (OSError, AccountPackageBusinessError):  # 探测失败即视为不可写
         # W1-T8：异常类名/文本/服务器路径一律不进响应，详情只写日志。
         logger.warning("账号包目录可写性探测失败", exc_info=True)
         return False, "数据目录不可写（详见服务端日志）"
@@ -187,6 +196,46 @@ def export_account_package(
     return success_response(data=result)
 
 
+@router.post("/local-open")
+def local_open_accounts(
+    body: LocalOpenRequest,
+    current_user: User = Depends(_require_superuser),
+    db: Session = Depends(get_db),
+):
+    """单机版「本机直接开通」：选已有单位 → 页面授权 → 账号，立即在本机建号。
+
+    单机部署没有第二台机器做导入，跨机账号包整条链不可用；此入口把「开通账号」
+    与「单位授权矩阵」合并为一次提交（授权写入 org_grants，与「单位授权」同表）。
+    """
+    service = AccountPackageService(db)
+    try:
+        result = service.local_open(
+            organization_id=body.organization_id,
+            grants=body.grants,
+            accounts=body.accounts or None,
+        )
+    except (AccountPackageBusinessError, AccountPackageError) as exc:
+        _raise_http_error(_fail(exc))
+    # 审计失败不得让"已成功开通"变成 500（账号已落库，页面再报错会误导重复开通）。
+    try:
+        AuditLogger.log(
+            action=AuditAction.ACCOUNT_PACKAGE_LOCAL_OPEN,
+            user_id=getattr(current_user, "id", None),
+            username=getattr(current_user, "username", None),
+            resource_type="account_package",
+            resource_id=str(result.get("organization_id", "")),
+            details={
+                "organization_code": result.get("organization_code", ""),
+                "account_count": len(result.get("accounts") or []),
+                "grant_version": result.get("grant_version"),
+                **(result.get("authorization") or {}),
+            },
+        )
+    except Exception:  # noqa: BLE001 - 审计失败不阻断主流程
+        logger.warning("本机开通账号审计写入失败", exc_info=True)
+    return success_response(data=result)
+
+
 @router.get("/{package_id}/download")
 def download_account_package(
     package_id: str,
@@ -212,13 +261,22 @@ def list_account_packages(
     db: Session = Depends(get_db),
 ):
     issuer_org = None
-    if not is_superuser(current_user):
-        org = db.query(Organization).filter(
-            Organization.id == getattr(current_user, "organization_id", None)
-        ).first()
-        issuer_org = getattr(org, "code", None) or "__none__"
-    rows = AccountPackageService(db).list_exports(issuer_org, limit=limit)
-    return success_response(data={"items": [row.to_dict(camel_case=False) for row in rows], "total": len(rows)})
+    try:
+        if not is_superuser(current_user):
+            org = db.query(Organization).filter(
+                Organization.id == getattr(current_user, "organization_id", None)
+            ).first()
+            issuer_org = getattr(org, "code", None) or "__none__"
+        rows = AccountPackageService(db).list_exports(issuer_org, limit=limit)
+        items = [row.to_dict(camel_case=False) for row in rows]
+    except (SQLAlchemyError, RuntimeError):  # 台账读取失败不得是裸 500"服务器内部错误"
+        logger.warning("读取账号包签发记录失败", exc_info=True)
+        _raise_http_error(
+            AccountPackageBusinessError(
+                "读取账号包签发记录失败，请检查数据库后重试", code="AP_DB_ERROR", status=503
+            )
+        )
+    return success_response(data={"items": items, "total": len(items)})
 
 
 @router.get("/receipts")
@@ -229,10 +287,20 @@ def list_account_package_receipts(
     db: Session = Depends(get_db),
 ):
     service = AccountPackageService(db)
-    rows = service.list_receipts(limit=limit, offset=offset)
+    try:
+        rows = service.list_receipts(limit=limit, offset=offset)
+        total = service.count_receipts()
+        items = [row.to_dict(camel_case=False) for row in rows]
+    except (SQLAlchemyError, RuntimeError):  # 回执读取失败给可读错误码而非裸 500
+        logger.warning("读取账号包导入回执失败", exc_info=True)
+        _raise_http_error(
+            AccountPackageBusinessError(
+                "读取账号包导入回执失败，请检查数据库后重试", code="AP_DB_ERROR", status=503
+            )
+        )
     return success_response(data={
-        "items": [row.to_dict(camel_case=False) for row in rows],
-        "total": service.count_receipts(),
+        "items": items,
+        "total": total,
         "limit": limit,
         "offset": offset,
     })
@@ -243,7 +311,12 @@ def account_package_authorization_catalog(
     _current_user: User = Depends(_require_admin),
 ):
     """页面/模块授权目录；超管用它勾选，普通管理员只读查看。"""
-    return success_response(data=get_authorization_catalog())
+    try:
+        catalog = get_authorization_catalog()
+    except Exception:  # noqa: BLE001 - 2026-12-15：目录构建失败不得让开通页整页 500
+        logger.warning("账号包授权目录构建失败", exc_info=True)
+        catalog = {"catalog_version": "", "sections": [], "pages": [], "modules": []}
+    return success_response(data=catalog)
 
 
 @router.get("/can-issue")

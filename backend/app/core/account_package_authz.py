@@ -33,6 +33,76 @@ GRANT_LEVELS: frozenset[str] = frozenset({GRANT_VIEW, GRANT_EDIT})
 # dashboard 视为可写模块（存在布局类写接口），但对账号包授权而言它不表达“功能权限”。
 READ_ONLY_PAGES: frozenset[str] = frozenset({"dashboard", "bigscreen"})
 
+# 页面 key 与后端写模块 key 不同名的页面（2026-12-15）。
+#
+# 此前“可操作”只认「页面 key 恰好等于写模块名」或 6 个 console 页，导致 20 个
+# 确实带写接口的页面（经费台账 / 审批 / 成效评估 / 数据包 …）在授权树里只能选
+# “不开放/只读”。这里显式声明 页面 → 归属后端模块（模块 key 取自
+# write_route_map.MODULE_RULES），页面勾“可操作”时按这些模块推导授权。
+#
+# 未列入且无同名写模块的页面（工作台 / 汇报大屏 / 数据概览 / 数据校验 / 地图可视化）
+# 是只读展示页：只能“不开放”或“只读”，推导成 edit 会被整单拒绝（AP_GRANT_INVALID）。
+PAGE_MODULE_ALIASES: dict[str, tuple[str, ...]] = {
+    # 资金类页面共用 /api/v1/funds 与 /api/v1/fund-lifecycle 两个写模块
+    "funds-admin": ("funds",),
+    "funds-user": ("funds",),
+    "funds-analysis": ("funds",),
+    "funds-report": ("funds",),
+    "funds-settlement": ("funds-lifecycle",),
+    "funds-contract": ("funds-lifecycle",),
+    "funds-transfer": ("funds-lifecycle",),
+    "funds-anomaly": ("funds-lifecycle",),
+    # 审批中心四个视图共用 /api/v1/approval
+    "approval-overview": ("approval",),
+    "approval-pending": ("approval",),
+    "approval-my": ("approval",),
+    "approval-history": ("approval",),
+    "analytics-dashboard": ("analytics",),
+    "work-analysis": ("rural-works",),
+    "effectiveness-rankings": ("effectiveness",),
+    "effectiveness-evaluate": ("effectiveness",),
+    "data-sync-export": ("data-sync-import",),
+    "comprehensive-entry": ("villages",),
+    "data-package-receive": ("data-package",),
+    "data-package-version": ("data-package",),
+}
+
+# 没有页面归属的写模块（如 funds/households/approval 由页面映射覆盖不到的部分）：
+# 在授权目录里作为「接口模块」授权项显式暴露，超管可直接勾选只读/可操作。
+MODULE_GRANT_LABELS: dict[str, str] = {
+    "batch-import": "批量导入",
+    "cache": "缓存管理",
+    "checkin": "签到打卡",
+    "chunked-upload": "分块上传",
+    "config-package": "配置包",
+    "control-package": "管控包",
+    "data": "数据管理",
+    "data-tier": "数据分级",
+    "email": "邮件通知",
+    "encryption": "加密管理",
+    "health-check": "健康检查",
+    "households": "农户管理",
+    "machine-code": "机器码管理",
+    "map-tiles": "地图瓦片",
+    "menus": "菜单配置",
+    "pass-code": "通行码管理",
+    "secrets": "密钥管理",
+    "sentiment": "舆情管理",
+    "system-permission-packs": "权限包管理",
+    "validation-rules": "校验规则",
+    "zero-trust": "零信任策略",
+}
+
+# 业务模块：纳入「业务页面（可操作优先）」预设；其余模块只在「全部页面」预设里开放。
+BUSINESS_MODULE_GRANTS: tuple[str, ...] = (
+    "batch-import",
+    "checkin",
+    "chunked-upload",
+    "data",
+    "households",
+    "sentiment",
+)
+
 # 与设计文档一致的稳定错误码；调用方会映射为 HTTP 400/409。
 ERR_UNKNOWN_KEY = "AP_GRANT_INVALID"
 ERR_INVALID_LEVEL = "AP_GRANT_INVALID"
@@ -110,9 +180,17 @@ def _modules_of_page(page_key: str) -> tuple[str, ...]:
         catalog = get_catalog()
         # 只有真正带 write/delete 的页面才允许“可操作”。dashboard 等只读页
         # 在 permission_catalog 里也可能返回自身 key，不能仅凭 key 存在就判定可写。
-        if "write" not in catalog.actions_of_page(page_key):
-            return ()
-        return tuple(sorted(catalog.modules_of_page(page_key)))
+        if "write" in catalog.actions_of_page(page_key):
+            mods = set(catalog.modules_of_page(page_key))
+            # 页面自身即写模块（dashboard / system-console-ops / system-console-security）：
+            # 写路由把它归属到同名模块，映射里必须包含自己，否则这些模块永远授不到。
+            from app.core.write_route_map import MODULE_RULES
+
+            if page_key in {module for _prefix, module in MODULE_RULES}:
+                mods.add(page_key)
+            return tuple(sorted(mods))
+        # 页面 key 与模块 key 不同名的页面走显式别名表（见 PAGE_MODULE_ALIASES）
+        return PAGE_MODULE_ALIASES.get(page_key, ())
     except (ImportError, AttributeError, KeyError, TypeError, ValueError, RuntimeError):
         # 目录构建失败不应把整个授权接口打成 500；该页面按“无写操作”处理。
         logger.warning("账号包授权目录构建失败：page=%s", page_key, exc_info=True)
@@ -204,6 +282,25 @@ def _catalog_snapshot() -> dict[str, Any]:
         module for page in pages_by_key.values() for module in page.modules
     )
     modules = sorted(all_modules)
+    covered_modules = {module for page in pages_by_key.values() for module in page.modules}
+    module_grants: list[dict[str, Any]] = [
+        {
+            "key": module,
+            "label": MODULE_GRANT_LABELS.get(module, module),
+            "section": "module-grants",
+            "section_label": "接口模块（高级授权）",
+            "kind": "module",
+            "modules": [module],
+            "can_edit": True,
+            "tabs": [],
+        }
+        for module in modules
+        if module not in covered_modules
+    ]
+    if module_grants and pages:
+        tree_sections.append(
+            {"key": "module-grants", "label": "接口模块（高级授权）", "items": module_grants}
+        )
     canonical = json.dumps(
         {"sections": tree_sections, "modules": modules},
         ensure_ascii=False,
@@ -215,6 +312,7 @@ def _catalog_snapshot() -> dict[str, Any]:
         "sections": tree_sections,
         "pages": pages,
         "modules": modules,
+        "module_grants": module_grants,
         "pages_by_key": pages_by_key,
         "module_keys": frozenset(modules),
         "write_module_keys": frozenset(write_modules),
@@ -225,6 +323,81 @@ def clear_authorization_catalog_cache() -> None:
     _catalog_snapshot.cache_clear()
 
 
+def build_presets(
+    pages: list[dict[str, Any]], module_grants: list[dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
+    """快速授权预设：一次选择一组页面，免去逐页勾选（单机版超管开通账号用）。
+
+    口径与签发界面一致：
+    - 只有 ``can_edit=True`` 的页面才能给 ``edit``；**仅支持只读的页面**（can_edit=False）
+      在“可操作”预设里也只给 ``view``，并在 ``readonly_keys`` 中显式列出，便于界面提示；
+    - 预设只是页面级 grants，交给 :func:`derive_grants` 时会自动补齐接口模块授权。
+    """
+    def _is_console(page: dict[str, Any]) -> bool:
+        return page.get("kind") == "console" or str(page.get("key", "")).startswith("system-console")
+
+    def _make(
+        key: str,
+        label: str,
+        description: str,
+        selected: list[dict[str, Any]],
+        allow_edit: bool,
+    ) -> dict[str, Any]:
+        grants = {
+            page["key"]: (GRANT_EDIT if allow_edit and page.get("can_edit") else GRANT_VIEW)
+            for page in selected
+        }
+        return {
+            "key": key,
+            "label": label,
+            "description": description,
+            "grants": grants,
+            "edit_count": sum(1 for level in grants.values() if level == GRANT_EDIT),
+            "view_count": sum(1 for level in grants.values() if level == GRANT_VIEW),
+            "readonly_keys": [page["key"] for page in selected if not page.get("can_edit")],
+        }
+
+    business = [page for page in pages if not _is_console(page)]
+    extras = list(module_grants or [])
+    business_grants = [item for item in extras if item["key"] in BUSINESS_MODULE_GRANTS]
+
+    def _with_modules(base: dict[str, Any], items: list[dict[str, Any]], allow_edit: bool) -> dict[str, Any]:
+        grants = dict(base["grants"])
+        for item in items:
+            grants[item["key"]] = GRANT_EDIT if allow_edit else GRANT_VIEW
+        return {
+            **base,
+            "grants": grants,
+            "edit_count": sum(1 for level in grants.values() if level == GRANT_EDIT),
+            "view_count": sum(1 for level in grants.values() if level == GRANT_VIEW),
+        }
+
+    return [
+        _with_modules(
+            _make(
+                "business_edit",
+                "业务员（推荐）",
+                "业务页面：可写页面设为可操作，仅支持只读的页面设为只读；不含系统控制台",
+                business,
+                allow_edit=True,
+            ),
+            business_grants,
+            allow_edit=True,
+        ),
+        _with_modules(
+            _make(
+                "all_edit",
+                "超级管理员",
+                "全部页面 + 系统控制台 + 接口模块：可写页面设为可操作，仅支持只读的页面设为只读",
+                pages,
+                allow_edit=True,
+            ),
+            extras,
+            allow_edit=True,
+        ),
+    ]
+
+
 def get_authorization_catalog() -> dict[str, Any]:
     """返回可 JSON 序列化的授权目录（不含内部索引）。"""
     snapshot = _catalog_snapshot()
@@ -233,6 +406,8 @@ def get_authorization_catalog() -> dict[str, Any]:
         "sections": snapshot["sections"],
         "pages": snapshot["pages"],
         "modules": snapshot["modules"],
+        "module_grants": snapshot["module_grants"],
+        "presets": build_presets(snapshot["pages"], snapshot["module_grants"]),
     }
 
 

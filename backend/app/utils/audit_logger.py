@@ -89,6 +89,7 @@ class AuditAction(str, Enum):
 
     # 账号开通包（P1-b）
     ACCOUNT_PACKAGE_EXPORT = "account_package_export"
+    ACCOUNT_PACKAGE_LOCAL_OPEN = "account_package_local_open"
     ACCOUNT_PACKAGE_REVOKE = "account_package_revoke"
     ACCOUNT_PACKAGE_CONFIRM = "account_package_confirm"
     ACCOUNT_PACKAGE_IMPORT_FAILED = "account_package_import_failed"
