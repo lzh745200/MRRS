@@ -52,25 +52,25 @@ describe('FirstUseGuide.vue', () => {
     const wrapper = await mountGuide()
 
     expect(wrapper.find('.first-use-guide').exists()).toBe(true)
-    expect(wrapper.text()).toContain('第 1 / 4 步')
+    expect(wrapper.text()).toContain('第 1 / 7 步')
     expect(wrapper.text()).toContain('欢迎使用工作台')
     // 第一步调用“上一步”是安全空操作
     ;(wrapper.vm as any).goPrev()
-    expect(wrapper.text()).toContain('第 1 / 4 步')
+    expect(wrapper.text()).toContain('第 1 / 7 步')
 
     await wrapper.findAll('.guide-btn-primary')[0].trigger('click')
     await nextTick()
-    expect(wrapper.text()).toContain('第 2 / 4 步')
+    expect(wrapper.text()).toContain('第 2 / 7 步')
 
     await wrapper
       .findAll('.guide-btn-text')
       .find((b) => b.text() === '上一步')!
       .trigger('click')
     await nextTick()
-    expect(wrapper.text()).toContain('第 1 / 4 步')
+    expect(wrapper.text()).toContain('第 1 / 7 步')
 
-    // 依次走完 4 步，最后一步按钮为“完成”
-    for (let i = 0; i < 3; i++) {
+    // 依次走完 7 步，最后一步按钮为“完成”
+    for (let i = 0; i < 6; i++) {
       await wrapper.findAll('.guide-btn-primary')[0].trigger('click')
       await nextTick()
     }

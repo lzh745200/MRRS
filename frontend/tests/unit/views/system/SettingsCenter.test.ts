@@ -1,11 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { nextTick, reactive } from 'vue'
 
-const { replaceMock, routeState, getMock } = vi.hoisted(() => ({
+const { replaceMock, getMock } = vi.hoisted(() => ({
   replaceMock: vi.fn(),
-  routeState: { query: {} as Record<string, unknown> },
   getMock: vi.fn(),
 }))
+
+let routeState = reactive<{ query: Record<string, unknown> }>({ query: {} })
 
 vi.mock('vue-router', () => ({
   useRoute: () => routeState,
@@ -62,7 +64,7 @@ describe('三页签账号与权限设置中心', () => {
     replaceMock.mockClear()
     getMock.mockReset()
     getMock.mockResolvedValue(catalog)
-    routeState.query = {}
+    routeState = reactive({ query: {} })
   })
 
   it('三个页签均渲染：快速开通 / 本机账户 / 权限口径', async () => {
@@ -103,6 +105,59 @@ describe('三页签账号与权限设置中心', () => {
     await flushPromises()
     ;(w.vm as any).onTabChange('quick')
     expect(replaceMock).not.toHaveBeenCalled()
+  })
+
+  it('路由 query 变化时同步激活页签（含相同值不重复赋值）', async () => {
+    const w = mountComp()
+    await flushPromises()
+    const vm = w.vm as any
+    expect(vm.activeTab).toBe('quick')
+    routeState.query = { tab: 'accounts' }
+    await nextTick()
+    expect(vm.activeTab).toBe('accounts')
+    routeState.query = { tab: 'accounts' }
+    await nextTick()
+    expect(vm.activeTab).toBe('accounts')
+    routeState.query = { tab: 'policy' }
+    await nextTick()
+    expect(vm.activeTab).toBe('policy')
+  })
+
+  it('路由 query 已是目标 tab 时切页签不重复 replace；模板点击切换也生效', async () => {
+    routeState.query = { tab: 'accounts' }
+    const w = mountComp()
+    await flushPromises()
+    const vm = w.vm as any
+    // 不等待 watch flush：activeTab 仍为 accounts，但 route.query.tab 已改为 quick
+    routeState.query = { tab: 'quick' }
+    vm.onTabChange('quick')
+    expect(vm.activeTab).toBe('quick')
+    expect(replaceMock).not.toHaveBeenCalled()
+
+    await nextTick()
+    const buttons = w.findAll('button.settings-tab')
+    await buttons[2].trigger('click')
+    await flushPromises()
+    expect(vm.activeTab).toBe('policy')
+    expect(replaceMock).toHaveBeenCalled()
+  })
+
+  it('权限口径目录返回空值时回落空目录对象', async () => {
+    routeState.query = { tab: 'policy' }
+    getMock.mockResolvedValueOnce(null)
+    const w = mountComp()
+    await flushPromises()
+    expect(w.find('.permission-policy-tab').exists()).toBe(true)
+    expect(w.text()).not.toContain('仅支持只读的页面列表')
+  })
+
+  it('权限口径目录加载失败时静默降级为空目录', async () => {
+    routeState.query = { tab: 'policy' }
+    getMock.mockRejectedValueOnce(new Error('catalog unavailable'))
+    const w = mountComp()
+    await flushPromises()
+    expect(w.find('.permission-policy-tab').exists()).toBe(true)
+    expect(w.text()).not.toContain('仅支持只读的页面列表')
   })
 
   it('权限口径页签加载目录并列出只读页', async () => {

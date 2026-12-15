@@ -829,6 +829,19 @@ describe('快速授权预设', () => {
     expect(vm.readonlyPageLabels).toContain('工作台')
   })
 
+  it('授权目录缺 pages 或为空时只读统计安全降级', async () => {
+    const { vm } = await mountAndOpen()
+    vm.authzCatalog = { ...vm.authzCatalog, pages: undefined }
+    await flushPromises()
+    expect(vm.readonlyPageCount).toBe(0)
+    expect(vm.readonlyPageLabels).toBe('')
+
+    vm.authzCatalog = null
+    await flushPromises()
+    expect(vm.readonlyPageCount).toBe(0)
+    expect(vm.readonlyPageLabels).toBe('')
+  })
+
   it('套用“超级管理员”预设后清空，不残留选择', async () => {
     const { vm } = await mountAndOpen()
     vm.applyPreset(vm.authzCatalog.presets[0])
