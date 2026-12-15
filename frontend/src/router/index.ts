@@ -593,6 +593,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '用户与系统角色', roles: ['admin', 'super_admin'] },
       },
       {
+        path: '/system/settings-center',
+        name: 'SystemSettingsCenter',
+        component: () => retryImport(() => import('@/views/system/SettingsCenter.vue')),
+        meta: { title: '账号与权限', roles: ['admin', 'super_admin'] },
+      },
+      {
         path: '/system/permission-packs',
         name: 'SystemPermissionPacks',
         component: () => retryImport(() => import('@/views/system/PermissionPacks.vue')),
