@@ -174,3 +174,54 @@ scripts\start-all.bat
 ---
 
 **最后更新**: 2026-10-19（v1.15.5：W24 构建/启动脚本可复现性修复）
+
+## 门禁索引（scripts/run_gates.py，共 44 道）
+
+> 本地一条命令 `python scripts/run_gates.py` 与 CI 同款；`--list` / `--only <名>` / `--json` 便于排查。
+
+| 门禁 | 工作目录 | 命令 | 说明 |
+|---|---|---|---|
+| `changelog` | `.` | `scripts/check_changelog.py` | 当前版本必须已记录 |
+| `doc_numbers` | `.` | `scripts/check_doc_numbers.py --full` | 文档数字与实测一致 |
+| `pr_shard_parity` | `.` | `scripts/check_pr_shard_parity.py` | PR 矩阵分片覆盖 1..12 无漏段 |
+| `office_formats` | `.` | `scripts/check_office_formats.py` | WPS 导入/导出格式 |
+| `menu_alignment` | `.` | `scripts/check_menu_alignment.py` | 菜单单一源 |
+| `console_tab` | `.` | `scripts/check_console_tab_mapping.py` | console tab 与组件一致 |
+| `hardcoded_styles` | `.` | `scripts/check_hardcoded_styles.py` | 硬编码色棘轮 |
+| `stack_alignment` | `backend` | `../scripts/check_stack_alignment.py` | 前后端/库四层对齐 |
+| `route_auth` | `backend` | `../scripts/check_route_auth.py` | 路由认证覆盖 |
+| `permission_catalog` | `backend` | `../scripts/check_permission_catalog.py` | 动作权限目录：页面/模块/别名/敏感越权一致 |
+| `action_coverage` | `backend` | `../scripts/check_action_coverage.py` | 动作守卫覆盖棘轮：已挂守卫路由只增、未覆盖只减、权限码合法 |
+| `boundary_crs` | `.` | `scripts/check_boundary_crs.py` | 内置边界坐标系防回归（渲染默认 wgs84 / 前端无二次转换） |
+| `type_debt` | `backend` | `../scripts/check_type_debt.py --no-mypy` | 技术债棘轮（本地快速档，不含 mypy） |
+| `error_leaks` | `.` | `scripts/check_error_message_leaks.py` | 错误文案不泄技术细节 |
+| `raw_sql_fstrings` | `.` | `scripts/check_raw_sql_fstrings.py` | 裸 SQL f-string 豁免理由 |
+| `update_log` | `.` | `scripts/check_update_log.py` | 应用内更新日志与 CHANGELOG 一致 |
+| `broad_except` | `.` | `scripts/check_broad_except_reasons.py` | noqa: BLE001 必须注明理由（零容忍） |
+| `frontend_api_usage` | `.` | `scripts/check_frontend_api_usage.py` | 前端 API 使用率棘轮（防覆盖率虚高） |
+| `fk_indexes` | `.` | `scripts/check_fk_indexes.py` | 外键索引棘轮（需 app.models/sqlalchemy，本地请用 backend venv 的 python 跑） |
+| `async_service` | `.` | `scripts/check_async_service_usage.py` | 禁止新增 AsyncSession 服务（主链路是同步 Session） |
+| `constants_sync` | `.` | `scripts/check_constants_sync.py` | 常量漂移 |
+| `css_vars` | `.` | `scripts/check_css_vars.py` | CSS 变量引用 |
+| `tokens_sync` | `.` | `scripts/check_tokens_sync.py` | 设计 Token 同步 |
+| `migrations` | `.` | `scripts/check_migrations.py` | Alembic 迁移健康 |
+| `unused_scope` | `.` | `scripts/check_unused_scope_params.py` | 作用域形参未使用 |
+| `userdata_path` | `.` | `scripts/check_userdata_path_consistency.py` | userData 目录口径 |
+| `no_print` | `.` | `scripts/check_no_print.py` | 生产代码不得 print（Logger 唯一出口） |
+| `dist_size` | `.` | `scripts/check_dist_size.py` | 前端产物体积棘轮 |
+| `pagination_cap` | `backend` | `scripts/check_pagination_cap.py --root .` | 分页硬上限 |
+| `soft_delete` | `backend` | `scripts/check_soft_delete_usage.py` | 软删除过滤 |
+| `no_assert_tests` | `backend` | `scripts/check_no_assert_tests.py` | 零断言测试棘轮 |
+| `foreign_keys` | `backend` | `scripts/check_foreign_keys.py` | 外键一致性 |
+| `sync_coverage` | `backend` | `scripts/check_sync_coverage.py` | 同步链覆盖 |
+| `os_exit` | `backend` | `scripts/check_os_exit.py` | 禁止 os._exit |
+| `unbounded_read` | `backend` | `scripts/check_unbounded_read.py` | 禁止无界读取 |
+| `upload_endpoints` | `backend` | `scripts/check_upload_endpoints.py` | 上传端点限长 |
+| `subprocess_encoding` | `backend` | `scripts/check_subprocess_encoding.py` | 子进程编码 |
+| `dir_replace` | `backend` | `scripts/check_dir_replace.py` | 目录替换安全 |
+| `scheduler_reg` | `backend` | `scripts/check_scheduler_registration.py` | 定时任务注册 |
+| `silent_swallow` | `backend` | `scripts/check_silent_swallow.py` | except Exception 必须留痕或显式豁免（棘轮） |
+| `mojibake` | `.` | `scripts/scan_mojibake.py --check` | 乱码/NUL/非 UTF-8 |
+| `pragma_reasons` | `.` | `scripts/check_pragma_reasons.py --diff-base auto --allow-missing-base --max-bare 0` | pragma 豁免必须写理由 |
+| `migration_evidence` | `.` | `scripts/check_migration_self_evidence.py` | 会改 schema 的迁移必须自带旧库自证测试 |
+| `package_contract` | `backend` | `scripts/check_package_contract.py` | 数据包 manifest 字段契约棘轮（删字段/改类型/改必填即红） |

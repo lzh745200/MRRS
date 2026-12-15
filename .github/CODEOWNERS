@@ -1,0 +1,23 @@
+# 代码评审责任人（3.7：安全关键路径强制评审）
+# 说明：单维护者仓库先统一由仓库所有者评审；新增协作者后把对应路径负责人替换为团队。
+
+* @lzh745200
+
+# 安全关键路径（权限 / 授权 / 审计 / 账号包 / 数据范围）
+/backend/app/core/security.py          @lzh745200
+/backend/app/core/permission_utils.py  @lzh745200
+/backend/app/core/permission_catalog.py @lzh745200
+/backend/app/core/grant_guard.py       @lzh745200
+/backend/app/core/perm_modes.py        @lzh745200
+/backend/app/core/data_permission.py   @lzh745200
+/backend/app/core/account_package_authz.py @lzh745200
+/backend/app/core/account_package_keys.py  @lzh745200
+/backend/app/api/v1/account_package.py @lzh745200
+/backend/app/api/v1/deps.py            @lzh745200
+/backend/app/services/effective_permission_service.py @lzh745200
+
+# 构建与门禁（改这里可能绕过所有检查或改交付物）
+/.github/workflows/                    @lzh745200
+/scripts/check_*.py                    @lzh745200
+/scripts/run_gates.py                  @lzh745200
+/scripts/tiles/                        @lzh745200

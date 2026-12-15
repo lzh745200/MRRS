@@ -1,6 +1,39 @@
 """Cross-platform pre-commit hooks (replaces bash-only hooks)."""
+import re
 import subprocess
 import sys
+
+# 宽提交防护（3.7 工程化）：暂存文件数超过上限或提交标题不符合约定前缀时，
+# 必须在提交信息里显式写 --allow-broad 才能通过。
+BROAD_FILE_LIMIT = 15
+CONVENTIONAL_PREFIX = re.compile(
+    r"^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\(.+\))?!?: "
+)
+
+
+def staged_files_count() -> int:
+    """当前暂存区（已 git add）的文件数。"""
+    result = subprocess.run(
+        ["git", "diff", "--cached", "--name-only"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    return len([line for line in (result.stdout or "").splitlines() if line.strip()])
+
+
+def evaluate_broad_commit(staged_count: int, message: str, limit: int = BROAD_FILE_LIMIT):
+    """返回 None 表示允许；否则返回拒绝原因。"""
+    if "--allow-broad" in (message or ""):
+        return None
+    subject = (message or "").strip().splitlines()[0] if (message or "").strip() else ""
+    if staged_count > limit:
+        return f"暂存文件数 {staged_count} > {limit}（宽提交需在提交信息中加 --allow-broad）"
+    if subject and not (
+        CONVENTIONAL_PREFIX.match(subject)
+        or subject.startswith("Merge ")
+        or subject.startswith('Revert "')
+    ):
+        return f"提交标题缺少约定前缀（feat/fix/docs/test/chore...）: {subject[:60]}"
+    return None
 
 
 def run(args, **kwargs):
@@ -42,6 +75,22 @@ if __name__ == "__main__":
 
     elif hook == "vue_tsc":
         run("npx vue-tsc --noEmit", cwd="frontend", shell=True)
+
+    elif hook == "check_broad_commit":
+        import pathlib
+
+        msg_path = sys.argv[2] if len(sys.argv) > 2 else None
+        message = ""
+        if msg_path:
+            try:
+                message = pathlib.Path(msg_path).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                message = ""
+        problem = evaluate_broad_commit(staged_files_count(), message)
+        if problem:
+            print("ERROR: " + problem)
+            sys.exit(1)
+        sys.exit(0)
 
     else:
         print(f"Unknown hook: {hook}")

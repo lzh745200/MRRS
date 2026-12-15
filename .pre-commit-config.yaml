@@ -155,3 +155,11 @@ repos:
 # - pre-push 阶段: flake8, bandit, vue-tsc (全量质量门禁)
 # - 推荐配合 lint-staged (见 frontend/package.json):
 #   npx lint-staged  # 仅检查 git 暂存文件
+
+  - repo: local
+    hooks:
+      - id: check-broad-commit
+        name: block broad/unconventional commits (use --allow-broad to override)
+        entry: python scripts/pre_commit_hooks.py check_broad_commit
+        language: python
+        stages: [commit-msg]
