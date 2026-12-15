@@ -805,12 +805,9 @@ describe('LoginEnhanced.vue', () => {
       const vm = w.vm as any
       expect(vm.publicConfig.lockout_minutes).toBe(10)
       expect(vm.publicConfig.max_failed_attempts).toBe(3)
-      vm.firstUseOpen = true
-      await nextTick()
-      expect(w.text()).toContain('账号由管理员开通')
-      expect(w.text()).toContain('本系统不提供自助注册')
-      expect(w.text()).toContain('组织与权限 → 用户与系统角色')
       expect(w.findAll('button').some((b) => b.text().includes('注册'))).toBe(false)
+      // 登录页不再展示操作指引（指引移到登录后的工作台）
+      expect(w.text()).not.toContain('首次使用')
       expect(mockGet).toHaveBeenCalledWith('/auth/public-config')
     })
 
@@ -818,9 +815,6 @@ describe('LoginEnhanced.vue', () => {
       mockGet.mockRejectedValue(new Error('backend down'))
       const w = await mountComp()
       const vm = w.vm as any
-      vm.firstUseOpen = true
-      await nextTick()
-      expect(w.text()).toContain('账号由管理员开通')
       ;(vm as any).username = 'admin'
       ;(vm as any).password = 'pw'
       await (vm as any).handleLogin()
@@ -1052,68 +1046,20 @@ describe('LoginEnhanced.vue', () => {
       expect(mockVerify2FA).not.toHaveBeenCalled()
     })
 
-    it('首启横幅不遮挡登录按钮，点击后展开三步指引并可关闭', async () => {
+    it('登录页不展示操作指引（首启横幅与三步引导已移除），登录表单不受影响', async () => {
       const w = await mountComp()
-      const vm = w.vm as any
-      expect(vm.firstUseOpen).toBe(false)
-      expect(w.find('.first-use-banner').exists()).toBe(true)
+      expect(w.find('.first-use-banner').exists()).toBe(false)
+      expect(w.find('.first-use').exists()).toBe(false)
+      expect(w.find('.first-use-toggle').exists()).toBe(false)
+      expect(w.find('.step-btn').exists()).toBe(false)
       expect(w.find('button[type="submit"]').exists()).toBe(true)
-      await w.find('.first-use-banner-btn').trigger('click')
-      expect(vm.firstUseOpen).toBe(true)
-      const toggle = w.find('.first-use-toggle')
-      expect(toggle.attributes('aria-expanded')).toBe('true')
-      const items = w.findAll('.first-use-steps li')
-      expect(items.length).toBe(3)
-      expect(items[0].text()).toContain('获取本机机器码')
-      expect(items[1].text()).toContain('导入管理员导出的权限包')
-      expect(items[2].text()).toContain('账号由管理员开通')
-      await toggle.trigger('click')
-      expect(vm.firstUseOpen).toBe(false)
-      ;(w.vm as any).openLoginGuide()
-      await nextTick()
-      await w.find('.first-use-done-btn').trigger('click')
-      expect(vm.firstUseOpen).toBe(false)
-      expect(localStorage.getItem('mrrs.login-guide.v1')).toBe('1')
     })
 
-    it('登录引导存储不可读时按已读处理，不阻塞登录页', async () => {
-      const getItem = vi.spyOn(window.localStorage, 'getItem').mockImplementation(() => {
-        throw new Error('storage disabled')
-      })
+    it('登录前仍可从登录卡片底部打开“导入权限包”对话框', async () => {
       const w = await mountComp()
-      expect((w.vm as any).firstUseOpen).toBe(false)
-      getItem.mockRestore()
-    })
-
-    it('登录引导 setItem 失败仍可关闭，不影响登录', async () => {
-      const w = await mountComp()
-      await w.find('.first-use-banner-btn').trigger('click')
-      const setItem = vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
-        throw new Error('quota exceeded')
-      })
-      await w.find('.first-use-done-btn').trigger('click')
-      expect((w.vm as any).firstUseOpen).toBe(false)
-      setItem.mockRestore()
-    })
-
-    it('首次使用引导：机器码与权限包两步按钮可达', async () => {
-      const w = await mountComp()
-      ;(w.vm as any).firstUseOpen = true
-      await nextTick()
-      expect(w.text()).toContain('本系统不提供自助注册')
-      expect(w.text()).toContain('本机已有账号时，请让管理员登录后导入')
-      const btns = w.findAll('.step-btn')
-      const machineBtn = btns.find((b) => b.text().includes('打开机器码页'))!
-      await machineBtn.trigger('click')
-      expect(mockPushSafe).toHaveBeenCalledWith('/get-machine-code')
-      const importBtn = btns.find((b) => b.text().includes('导入权限包'))!
-      await importBtn.trigger('click')
+      const link = w.findAll('.login-extras .text-link').find((a) => a.text().includes('导入权限包'))!
+      await link.trigger('click')
       expect((w.vm as any).permissionImportVisible).toBe(true)
-      const accountBtn = btns.find((b) => b.text().includes('导入账号开通包'))!
-      await accountBtn.trigger('click')
-      expect(mockPushSafe).toHaveBeenCalledWith('/account-package-import')
-      // 普通用户没有“自助注册”入口，只有机器码/权限包/账号包三个可操作按钮
-      expect(btns.length).toBe(3)
     })
 
     it('提示条清空后不渲染', async () => {

@@ -83,6 +83,27 @@ const steps: GuideStep[] = [
     placement: 'top',
   },
   {
+    key: 'account-package',
+    title: '单机开通账号：用账号开通包',
+    body: '全新单机请在「系统管理 → 账号开通包」按预设一键勾选页面并生成开通包，导入后首次登录按提示设置本机管理员新密码；无需逐页勾选。',
+    target: '[data-guide="sidebar"]',
+    placement: 'right',
+  },
+  {
+    key: 'data-entry',
+    title: '数据录入与导入导出',
+    body: '日常填报从「数据录入」进入；批量数据可用导入导出模板，导入前先下载模板并按表头填写，失败行会在结果中列出原因。',
+    target: '[data-guide="sidebar"]',
+    placement: 'right',
+  },
+  {
+    key: 'backup',
+    title: '备份与恢复',
+    body: '建议在「系统管理 → 备份管理」定期备份并放到独立磁盘/U 盘；备份文件丢失时列表会标记“文件缺失”，可一键清理失效记录，不影响其他备份。',
+    target: '[data-guide="sidebar"]',
+    placement: 'right',
+  },
+  {
     key: 'help',
     title: '遇到问题看帮助中心',
     body: '帮助中心提供登录、用户管理、机器码、备份恢复等操作说明；本指引可随时跳过或关闭。',

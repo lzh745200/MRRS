@@ -220,7 +220,25 @@
         <el-form-item label="页面授权">
           <div class="grant-block">
             <div class="grant-hint">
-              按页面勾选只读/可操作；“可操作”会自动包含该页面对应的接口模块。未勾选的页面不开放。
+              按页面勾选只读/可操作；“可操作”会自动包含该页面对应的接口模块。未勾选的页面不开放。套用模板后仍可逐页勾选/取消：业务员只开放你勾选的页面。
+            </div>
+            <div class="grant-presets">
+              <span class="grant-presets-label">快速授权：</span>
+              <el-button
+                v-for="preset in authzCatalog?.presets || []"
+                :key="preset.key"
+                size="small"
+                @click="applyPreset(preset)"
+              >
+                {{ preset.label }}
+              </el-button>
+              <el-button size="small" text @click="resetGrantSelections">清空</el-button>
+              <span v-if="appliedPresetLabel" class="grant-preset-state">
+                当前模板：{{ appliedPresetLabel }}
+              </span>
+            </div>
+            <div v-if="readonlyPageCount" class="grant-hint grant-readonly-hint">
+              其中 {{ readonlyPageCount }} 个页面仅支持只读（不可设为可操作），预设已按只读授权：{{ readonlyPageLabels }}
             </div>
             <el-scrollbar max-height="320px" class="grant-scroll">
               <div
@@ -573,11 +591,22 @@ interface AuthzSection {
   items: Array<AuthzPage | AuthzGroup>
 }
 
+interface AuthzPreset {
+  key: string
+  label: string
+  description: string
+  grants: Record<string, string>
+  edit_count: number
+  view_count: number
+  readonly_keys: string[]
+}
+
 interface AuthzCatalog {
   catalog_version: string
   sections: AuthzSection[]
   pages: AuthzPage[]
   modules: string[]
+  presets?: AuthzPreset[]
 }
 
 interface IssueStatus {
@@ -719,6 +748,8 @@ function pageItem(item: AuthzPage | AuthzGroup): AuthzPage {
 }
 
 function selectGrant(page: AuthzPage, value: string): void {
+  // 套用模板后逐页改动 → 标记为“自定义”，但页面仍按超管勾选结果授权
+  if (appliedPresetLabel.value) appliedPresetLabel.value = '自定义'
   if (!value) {
     delete grantSelections[page.key]
     return
@@ -738,9 +769,31 @@ function buildGrants(): Record<string, string> {
   return result
 }
 
+const appliedPresetLabel = ref('')
+
 function resetGrantSelections(): void {
   for (const key of Object.keys(grantSelections)) delete grantSelections[key]
+  appliedPresetLabel.value = ''
 }
+
+/** 快速授权：一键套用后端下发的预设（只读页在预设里已固定为 view） */
+function applyPreset(preset: AuthzPreset): void {
+  resetGrantSelections()
+  for (const [key, level] of Object.entries(preset.grants)) {
+    grantSelections[key] = level
+  }
+  appliedPresetLabel.value = preset.label
+}
+
+const readonlyPageCount = computed(
+  () => (authzCatalog.value?.pages || []).filter((page) => !canEditPage(page)).length
+)
+const readonlyPageLabels = computed(() =>
+  (authzCatalog.value?.pages || [])
+    .filter((page) => !canEditPage(page))
+    .map((page) => page.label)
+    .join('、')
+)
 
 function newAccount(role: 'admin' | 'user' | 'viewer' = 'admin'): AccountDraft {
   return {
@@ -1167,6 +1220,10 @@ defineExpose({
   importTrustAcknowledged,
   grantSelections,
   selectedGrantCount,
+  readonlyPageCount,
+  readonlyPageLabels,
+  appliedPresetLabel,
+  applyPreset,
   buildGrants,
   loadAuthorization,
   loadSigningKeys,
@@ -1236,6 +1293,28 @@ defineExpose({
   border-radius: 4px;
   padding: 8px 12px;
 }
+.grant-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.grant-presets-label {
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.grant-preset-state {
+  font-size: 12px;
+  color: var(--text-secondary, #888);
+}
+
+.grant-readonly-hint {
+  color: var(--color-warning);
+}
+
 .grant-section + .grant-section {
   margin-top: 10px;
 }

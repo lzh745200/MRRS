@@ -23,6 +23,17 @@ const menuState = vi.hoisted(() => ({
 const authzCatalog = vi.hoisted(() => ({
   catalog_version: 'catalog-v1',
   modules: ['projects', 'villages'],
+  presets: [
+    {
+      key: 'all_edit',
+      label: '超级管理员',
+      description: '可写页面可操作，只读页面只读',
+      grants: { projects: 'edit', dashboard: 'view', 'system-console-org': 'edit' },
+      edit_count: 2,
+      view_count: 1,
+      readonly_keys: ['dashboard'],
+    },
+  ],
   pages: [
     {
       key: 'projects',
@@ -802,5 +813,55 @@ describe('AccountPackage extra', () => {
     vm.confirming = true
     vm.backToImportUpload()
     expect(vm.importPreview).not.toBeNull()
+  })
+})
+
+describe('快速授权预设', () => {
+  it('一键套用预设：可写页为 edit，只读页固定为 view 并给出提示', async () => {
+    const { wrapper, vm } = await mountAndOpen()
+    const preset = vm.authzCatalog.presets[0]
+    vm.applyPreset(preset)
+    await flushPromises()
+    expect(vm.grantSelections.projects).toBe('edit')
+    expect(vm.grantSelections.dashboard).toBe('view')
+    expect(vm.grantSelections['system-console-org']).toBe('edit')
+    expect(vm.readonlyPageCount).toBe(1)
+    expect(vm.readonlyPageLabels).toContain('工作台')
+    expect(wrapper.text()).toContain('仅支持只读')
+  })
+
+  it('点击“快速授权”按钮套用预设；清空后不残留选择', async () => {
+    const { wrapper, vm } = await mountAndOpen()
+    const btn = wrapper.findAll('button').find((b) => b.text().includes('超级管理员'))!
+    await btn.trigger('click')
+    await flushPromises()
+    expect(vm.grantSelections.projects).toBe('edit')
+    const clear = wrapper.findAll('button').find((b) => b.text() === '清空')!
+    await clear.trigger('click')
+    await flushPromises()
+    expect(vm.selectedGrantCount).toBe(0)
+  })
+})
+
+describe('业务员模板可逐页调整', () => {
+  it('套用模板后可逐页取消/改级别，业务员只按超管勾选结果授权', async () => {
+    const { wrapper, vm } = await mountAndOpen()
+    vm.applyPreset(vm.authzCatalog.presets[0])
+    await flushPromises()
+    expect(vm.appliedPresetLabel).toBe('超级管理员')
+
+    const pages = vm.authzCatalog.pages
+    const dashboard = pages.find((p: any) => p.key === 'dashboard')
+    vm.selectGrant(dashboard, '')
+    await flushPromises()
+    expect(vm.appliedPresetLabel).toBe('自定义')
+    expect(vm.grantSelections.dashboard).toBeUndefined()
+    expect(vm.buildGrants().dashboard).toBeUndefined()
+    expect(wrapper.text()).toContain('当前模板：自定义')
+
+    const projects = pages.find((p: any) => p.key === 'projects')
+    vm.selectGrant(projects, 'view')
+    await flushPromises()
+    expect(vm.buildGrants().projects).toBe('view')
   })
 })

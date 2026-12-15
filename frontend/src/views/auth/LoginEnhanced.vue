@@ -33,13 +33,6 @@
           </p>
         </div>
 
-        <!-- 首启提示条：一行高度，避免三步展开把登录按钮挤出可视区 -->
-        <div v-if="showFirstUseNotice" class="first-use-banner" role="note">
-          <span>首次安装？按 3 步完成本机开通：机器码 → 权限包 → 管理员开通账号</span>
-          <button type="button" class="first-use-banner-btn" @click="openLoginGuide">
-            查看指引
-          </button>
-        </div>
 
         <!--
           结构化提示条（W27）：原实现把所有失败压成一条红字，
@@ -162,75 +155,11 @@
                 <span>记住登录</span>
               </label>
               <a href="#" class="text-link" @click.prevent="goToForgotPassword">忘记密码？</a>
+              <a href="#" class="text-link" @click.prevent="openPermissionImport">导入权限包</a>
             </div>
           </template>
         </form>
 
-        <!-- 首次使用三步引导：把原本散落在角落的机器码/权限包/通行码入口收成一条上手路径 -->
-        <section class="first-use">
-          <button
-            type="button"
-            class="first-use-toggle"
-            :aria-expanded="firstUseOpen"
-            aria-controls="first-use-steps"
-            @click="firstUseOpen = !firstUseOpen"
-          >
-            <span>首次使用？查看开通步骤</span>
-            <span class="chev" :class="{ 'is-open': firstUseOpen }" aria-hidden="true">▾</span>
-          </button>
-          <ol v-show="firstUseOpen" id="first-use-steps" class="first-use-steps">
-            <li>
-              <span class="step-no" aria-hidden="true">1</span>
-              <div class="step-body">
-                <p class="step-title">获取本机机器码</p>
-                <p class="step-note">{{ machineCodeStepNote }}</p>
-                <button type="button" class="step-btn" @click="goToMachineCode">
-                  打开机器码页
-                </button>
-              </div>
-            </li>
-            <li>
-              <span class="step-no" aria-hidden="true">2</span>
-              <div class="step-body">
-                <p class="step-title">导入管理员导出的权限包（.zip）</p>
-                <p class="step-note">
-                  仅全新安装、尚未初始化账号时可在登录前导入；本机已有账号时，请让管理员登录后导入。
-                </p>
-                <button type="button" class="step-btn" @click="openPermissionImport">
-                  导入权限包
-                </button>
-              </div>
-            </li>
-            <li>
-              <span class="step-no" aria-hidden="true">3</span>
-              <div class="step-body">
-                <p class="step-title">账号由管理员开通</p>
-                <p class="step-note">
-                  本系统不提供自助注册，账号由超级管理员在「组织与权限 → 用户与系统角色」创建。
-                </p>
-                <p class="step-note">把第 1 步的机器码报给管理员，用于设备绑定与换机重置。</p>
-                <p class="step-note">
-                  权限包只包含角色、菜单与权限配置，不包含账号密码；账号创建后请管理员确认权限包/角色已分配。
-                </p>
-                <button type="button" class="step-btn" @click="goToAccountImport">
-                  导入账号开通包（.apkg）
-                </button>
-                <p class="step-note">
-                  仅全新机器（除出厂管理员外尚无账号）可登录前导入；已初始化机器请登录管理员后在
-                  「系统管理 → 组织与权限 → 账号开通包」导入。导入不会修改本机超级管理员口令。
-                </p>
-              </div>
-            </li>
-          </ol>
-          <button
-            v-if="firstUseOpen"
-            type="button"
-            class="first-use-done-btn"
-            @click="dismissLoginGuide"
-          >
-            已了解，开始登录
-          </button>
-        </section>
 
         <!-- 权限包导入对话框 -->
         <el-dialog
@@ -325,37 +254,12 @@ const DEFAULT_PUBLIC_CONFIG: PublicConfig = {
 const publicConfig = ref<PublicConfig>({ ...DEFAULT_PUBLIC_CONFIG })
 
 /** 机器码只用于设备绑定/换机重置；账号由管理员开通。 */
-const machineCodeStepNote = '用于设备绑定与换机重置；获取后请把机器码报给管理员。'
 
 const username = ref('')
 const password = ref('')
 const rememberMe = ref(false)
 const loading = ref(false)
 const showPassword = ref(false)
-/** 首次打开登录页的操作指引：未看过时自动展开；关闭后按浏览器持久化只展示一次。 */
-const LOGIN_GUIDE_SEEN_KEY = 'mrrs.login-guide.v1'
-function hasSeenLoginGuide(): boolean {
-  try {
-    return localStorage.getItem(LOGIN_GUIDE_SEEN_KEY) === '1'
-  } catch {
-    return true
-  }
-}
-const firstUseOpen = ref(false)
-const showFirstUseNotice = ref(!hasSeenLoginGuide())
-function openLoginGuide(): void {
-  firstUseOpen.value = true
-  showFirstUseNotice.value = false
-}
-function dismissLoginGuide(): void {
-  firstUseOpen.value = false
-  showFirstUseNotice.value = false
-  try {
-    localStorage.setItem(LOGIN_GUIDE_SEEN_KEY, '1')
-  } catch {
-    /* 隐私模式/配额异常：不影响登录 */
-  }
-}
 const capsLockOn = ref(false)
 const systemVersion = SYSTEM_VERSION
 const copyrightOwner = COPYRIGHT_OWNER
@@ -802,9 +706,6 @@ const goToMachineCode = () => {
   pushSafe('/get-machine-code')
 }
 
-const goToAccountImport = () => {
-  pushSafe('/account-package-import')
-}
 </script>
 
 <style lang="scss" scoped>

@@ -40,6 +40,9 @@ EXEMPT_PREFIXES: tuple = (
     # 账号开通包：全新机器在登录前导入（没有用户可归属单位，无法受矩阵约束），
     # 签发/撤销仅超管（矩阵本就对其豁免），已初始化机器的导入另有管理员 + 二次确认把关。
     "/api/v1/account-packages",
+    # 工作台「最近活动」是用户自服务记录（个人浏览历史），工作台页面按设计只读、
+    # 不可授予“可操作”；若不豁免，矩阵单位切 enforce 后记录最近活动会 403。
+    "/api/v1/dashboard/recent-activities",
     "/api/v1/health",
     "/health",
 )

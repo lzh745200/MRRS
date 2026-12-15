@@ -30,7 +30,8 @@ def _codes(err: pytest.ExceptionInfo[AccountPackageAuthorizationError]) -> str:
 
 def test_catalog_shape_and_modules_are_known() -> None:
     catalog = get_authorization_catalog()
-    assert len(catalog["sections"]) == 7
+    assert len(catalog["sections"]) == 8
+    assert [s["key"] for s in catalog["sections"]][-1] == "module-grants"
     assert len(catalog["pages"]) == 54
     assert len(catalog["modules"]) == 32
     assert len(catalog["catalog_version"]) == 64
@@ -220,3 +221,54 @@ def test_menu_selection_rejects_non_list_and_allows_empty_grants() -> None:
 
     assert validate_menu_selection(["dashboard"], {}) == ["dashboard"]
 
+
+def test_authorization_presets_cover_pages_and_never_promote_readonly() -> None:
+    """快速授权预设：只读页只能 view；页面级 grants 必须能被 derive_grants 接受。"""
+    catalog = get_authorization_catalog()
+    presets = {p["key"]: p for p in catalog["presets"]}
+    assert set(presets) == {"business_edit", "all_edit"}
+
+    readonly_keys = {p["key"] for p in catalog["pages"] if not p["can_edit"]}
+    assert readonly_keys, "目录里应存在仅支持只读的页面"
+
+    for preset in presets.values():
+        grants = derive_grants(preset["grants"])
+        assert grants, preset["key"]
+        for key in readonly_keys & set(preset["grants"]):
+            assert preset["grants"][key] == "view", f"{preset['key']} 把只读页设成了可操作: {key}"
+        assert set(preset["readonly_keys"]) == readonly_keys & set(preset["grants"])
+
+    assert presets["business_edit"]["edit_count"] > 0
+    assert presets["all_edit"]["edit_count"] >= presets["business_edit"]["edit_count"]
+    assert not any(k.startswith("system-console") for k in presets["business_edit"]["grants"])
+
+
+def test_every_guarded_write_module_is_grantable() -> None:
+    """强制写守卫前的前提：每个被守卫的写模块都能通过页面或接口模块授权项授出。"""
+    from app.core.write_route_map import MODULE_RULES, is_exempt
+
+    catalog = get_authorization_catalog()
+    reachable = {m for p in catalog["pages"] for m in p["modules"]}
+    reachable |= {m["key"] for m in catalog["module_grants"]}
+    assert catalog["module_grants"], "应存在接口模块授权项"
+    assert any(s["key"] == "module-grants" for s in catalog["sections"])
+
+    # 只看真实存在的写路由；豁免路径（登录/自服务/自举）不受守卫约束
+    from fastapi.routing import APIRoute
+    from app.main import app
+
+    guarded: set[str] = set()
+    for route in app.routes:
+        if not isinstance(route, APIRoute):
+            continue
+        path = route.path
+        if not any(m in ("POST", "PUT", "PATCH", "DELETE") for m in (route.methods or set())):
+            continue
+        if is_exempt(path):
+            continue
+        for prefix, module in MODULE_RULES:
+            if path == prefix or path.startswith(prefix + "/"):
+                guarded.add(module)
+                break
+    assert guarded, "应能解析出写模块"
+    assert guarded - reachable == set()

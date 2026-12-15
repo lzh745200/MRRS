@@ -300,3 +300,30 @@ async def test_resolve_none_user_returns_empty(monkeypatch):
     assert not result.actions
     assert result.version == "0.0"
     assert not result.has("villages:read")
+
+
+@pytest.mark.asyncio
+async def test_resolve_matrix_edit_derives_write_actions_for_business_user(monkeypatch):
+    """业务员（role=user 只读默认权限）+ 矩阵 edit：必须推导出模块写动作，否则动作守卫 403。"""
+    _patch_sources(
+        monkeypatch,
+        permissions=["villages:read"],
+        pages=["villages", "dashboard"],
+        matrix=_matrix(True, {"villages": "edit"}),
+    )
+    resolved = await svc.resolve(None, _user())
+    assert "villages:write" in resolved.actions
+    assert "villages:delete" in resolved.actions
+
+
+@pytest.mark.asyncio
+async def test_resolve_matrix_view_does_not_derive_write(monkeypatch):
+    _patch_sources(
+        monkeypatch,
+        permissions=["villages:read"],
+        pages=["villages"],
+        matrix=_matrix(True, {"villages": "view"}),
+    )
+    resolved = await svc.resolve(None, _user())
+    assert "villages:write" not in resolved.actions
+    assert "villages:read" in resolved.actions
