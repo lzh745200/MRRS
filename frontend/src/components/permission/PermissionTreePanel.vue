@@ -39,6 +39,10 @@
 
 <script setup lang="ts">
 import { ref, watch, onMounted } from 'vue'
+import {
+  PERMISSION_MODULE_DEFINITIONS,
+  canonicalizePermissions,
+} from '@/constants/permissionCatalog'
 
 interface ModulePermissionRow {
   module: string
@@ -57,26 +61,16 @@ const emit = defineEmits<{
   change: [permissions: string[]]
 }>()
 
-const MODULE_DEFINITIONS: { module: string; label: string }[] = [
-  { module: 'user', label: '用户管理' },
-  { module: 'village', label: '帮扶村管理' },
-  { module: 'project', label: '项目管理' },
-  { module: 'fund', label: '经费管理' },
-  { module: 'policy', label: '政策管理' },
-  { module: 'school', label: '学校管理' },
-  { module: 'org', label: '组织管理' },
-  { module: 'analytics', label: '数据分析' },
-  { module: 'audit', label: '审计日志' },
-  { module: 'backup', label: '备份管理' },
-  { module: 'system', label: '系统设置' },
-]
+const MODULE_DEFINITIONS = PERMISSION_MODULE_DEFINITIONS
 
 const moduleList = ref<ModulePermissionRow[]>([])
 
 function buildModuleList(perms: string[]) {
+  // 读：存量单数前缀（village:read）与 legacy 粗粒度（user:manage）都归一为规范码
+  const normalized = new Set(canonicalizePermissions(perms))
   moduleList.value = MODULE_DEFINITIONS.map((def) => {
-    const hasRead = perms.includes(`${def.module}:read`)
-    const hasWrite = perms.includes(`${def.module}:write`)
+    const hasRead = normalized.has(`${def.module}:read`)
+    const hasWrite = normalized.has(`${def.module}:write`)
     return {
       module: def.module,
       label: def.label,
@@ -87,7 +81,8 @@ function buildModuleList(perms: string[]) {
 }
 
 function togglePermission(module: string, level: 'view' | 'edit', value: boolean) {
-  const codes = new Set(props.permissions)
+  // 写：先整体归一为规范码（旧单数前缀被替换），再增删规范码 —— 只写规范码
+  const codes = new Set(canonicalizePermissions(props.permissions || []))
 
   if (level === 'view') {
     if (value) {

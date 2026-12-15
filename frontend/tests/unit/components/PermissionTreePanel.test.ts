@@ -91,7 +91,7 @@ describe('PermissionTreePanel.vue', () => {
     await boxes[4].setValue(true)
 
     const emitted = wrapper.emitted('change')!.at(-1)![0] as string[]
-    expect(emitted).toContain('project:read')
+    expect(emitted).toContain('projects:read')
     expect(emitted).toHaveLength(1)
   })
 
@@ -103,6 +103,8 @@ describe('PermissionTreePanel.vue', () => {
     const emitted = wrapper.emitted('change')!.at(-1)![0] as string[]
     expect(emitted).not.toContain('user:read')
     expect(emitted).not.toContain('user:write')
+    expect(emitted).not.toContain('users-orgs:read')
+    expect(emitted).not.toContain('users-orgs:write')
     expect(emitted).toHaveLength(0)
   })
 
@@ -111,12 +113,13 @@ describe('PermissionTreePanel.vue', () => {
     const boxes = wrapper.findAll('input.stub-checkbox')
     // village 行 (index 1) edit → boxes[3]
     await boxes[3].setValue(true)
-    expect(wrapper.emitted('change')!.at(-1)![0]).toContain('village:write')
+    expect(wrapper.emitted('change')!.at(-1)![0]).toContain('villages:write')
 
     await boxes[3].setValue(false)
     const emitted = wrapper.emitted('change')!.at(-1)![0] as string[]
     expect(emitted).not.toContain('village:write')
-    expect(emitted).toContain('village:read')
+    expect(emitted).not.toContain('villages:write')
+    expect(emitted).toContain('villages:read')
   })
 
   it('disabled 时所有复选框禁用', () => {
@@ -142,9 +145,41 @@ describe('PermissionTreePanel.vue', () => {
     expect(wrapper.text()).toContain('完全访问')
   })
 
-  it('permissions 为 undefined 时安全构建', () => {
+  it('permissions 为 undefined 时安全构建且可勾选', async () => {
     const wrapper = mountPanel()
     expect(wrapper.findAll('tr.stub-row')).toHaveLength(11)
     expect(wrapper.text()).toContain('模块不可见')
+    await wrapper.findAll('input.stub-checkbox')[0].setValue(true)
+    expect(wrapper.emitted('change')!.at(-1)![0]).toEqual(['users-orgs:read'])
+  })
+
+  it('读取存量单数前缀/legacy manage 回显，但写入只落规范码', async () => {
+    const wrapper = mountPanel({
+      permissions: ['village:read', 'user:manage', 'audit:write', 'legacy:read'],
+    })
+    const boxes = wrapper.findAll('input.stub-checkbox')
+    // 用户管理（users-orgs）由 user:manage 推导为 view+edit
+    expect(boxes[0].element.checked).toBe(true)
+    expect(boxes[1].element.checked).toBe(true)
+    // 帮扶村（villages）由 village:read 推导为 view only
+    expect(boxes[2].element.checked).toBe(true)
+    expect(boxes[3].element.checked).toBe(false)
+    // 审计日志（index 8）由 audit:write 推导为 view+edit → boxes[16]/[17]
+    expect(boxes[16].element.checked).toBe(true)
+    expect(boxes[17].element.checked).toBe(true)
+
+    // 勾选一个规范模块后，输出中旧前缀已规范化、未知码原样保留
+    await boxes[4].setValue(true)
+    const emitted = wrapper.emitted('change')!.at(-1)![0] as string[]
+    expect(emitted).toContain('projects:read')
+    expect(emitted).toContain('villages:read')
+    expect(emitted).toContain('users-orgs:read')
+    expect(emitted).toContain('users-orgs:write')
+    expect(emitted).toContain('users-orgs:delete')
+    expect(emitted).toContain('audit:write')
+    expect(emitted).toContain('legacy:read')
+    expect(emitted).not.toContain('village:read')
+    expect(emitted).not.toContain('user:manage')
+    expect(emitted).not.toContain('villages:manage')
   })
 })
