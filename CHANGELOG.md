@@ -61,7 +61,8 @@
 
 - 后端 **16,435** 用例（CI 4 分片 + 覆盖率门禁 100%）、前端 **356** 文件全绿；静态门禁 **44/44**；
   ESLint / vue-tsc / flake8 均 0；`npm audit --omit=dev --audit-level=high` 零高危。
-- PR Checks 全绿；tag `v1.19.5` 双平台构建成功，Release 6 个资产齐全且 `verify-release` 摘要校验通过；
+- PR Checks 全绿；tag `v1.19.5` 双平台构建成功，Release 资产齐全（Windows x64 安装包、ARM64 两个 deb、
+  校验和与随包辅助脚本）且 `verify-release` 摘要校验通过；
   安装包内置后端自包含冒烟（/health、迁移到 head）与「无测试文件」载荷校验通过。
 
 ## [1.19.4] - 2026-12-14 — 麒麟系统签发账户包「服务器错误」修复

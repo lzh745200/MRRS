@@ -65,7 +65,7 @@
 - 后端 16,435 用例（CI 4 分片 + 覆盖率门禁 100%）、前端 356 文件测试全绿；静态门禁 44/44；
   ESLint / vue-tsc / flake8 均 0；生产依赖 `npm audit --audit-level=high` 零高危。
 - PR Checks 全绿；tag `v1.19.5` 触发 Windows x64 与麒麟 ARM64 双平台构建成功；
-  Release 资产齐全（6 个）并通过发布后完整性校验。
+  Release 资产齐全（Windows x64 安装包、ARM64 两个 deb、校验和与随包辅助脚本）并通过发布后完整性校验。
 - 安装包内置后端自包含冒烟（`/health`、数据库迁移到 head）与「安装包不含测试文件」载荷检查通过。
 
 ## 七、升级方式
