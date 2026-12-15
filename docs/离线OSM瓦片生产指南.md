@@ -469,3 +469,31 @@ python scripts/tiles/audit_boundaries.py --pbf .scratch/osm/guizhou.osm.pbf \
 > 说明：OSM 中国行政区划的 `admin_level` 口径为 **省=4、县/区=6、乡镇/街道=8**；
 > 审计脚本按 6 级匹配县级边界。个别县与 OSM 差异较大（现势性差异），
 > 脚本只出报告，**不自动改动业务数据**。
+
+### 8.8 2026-12-15 交付版（v5 管线）：注记避让比例尺/署名 + 纯函数抽离
+
+- **注记避让固定占位**：`Renderer._draw_labels` 排字前把右下角比例尺、左下角署名区域作为固定占位加入
+  碰撞列表（`tile_core.collect_reserved_boxes`），注记不再压住比例尺/署名。
+  抽样 200 张瓦片（z10–14）实测：348 条注记 **0 条**落入占位区（`scripts/tiles/verify_label_avoidance.py`）。
+- **渲染纯函数抽离**：投影/瓦片索引/GCJ-02→WGS-84 反算/比例尺量算/折线弧长走向/文本自适应/碰撞判断
+  抽到 `scripts/tiles/tile_core.py`（`render_osm_tiles.py` 保留同名再导出），新增
+  `backend/tests/unit/test_tile_core.py`；改参数不必全量重渲即可验证。`--selftest` 保持通过。
+- **当前最佳交付包**：`deliverables/osm-tiles-20261215/`（13 个包 + `SHA256SUMS.txt` + `summary.json` + `README.md`），
+  取代 `deliverables/osm-tiles-20261212/`；后者保留作**回滚对照**（更早的 `2026-10-31` 为体积基线）。
+- **安装包内置资产**：已发布 Release `tiles-v2` → `map-tiles-v2.zip`（仅 z5–12，5,623 张 PNG，
+  38,902,874 B，SHA256 `f66275f88df10f6f39d87901f89cd7551f3e3ea465ae42d892b16f3bdbafe696`），
+  三条构建链（`build-windows.yml`、`build-arm64.yml` ×2）已同步；安装包内置瓦片由 63.5MB 降到 39.0MB。
+- **整包替换**：先导入 `guizhou-all_z5-12.zip`，再导入 `guizhou-all_z14.zip`（或 z13 / 市州 z14 包），
+  保证 z5–z14 出自同一份数据（避免新旧跨层级几何不一致）。
+- **复现命令**：
+  ```bash
+  python scripts/tiles/render_osm_tiles.py --input .scratch/osm/layers-fine.pkl \
+    --zoom 5-14 --out .scratch/osm/tiles-v7 --jobs 2 --png-mode palette --supersample 2
+  python .scratch/pack_z5_12.py
+  python scripts/tiles/pack_guizhou_bundles.py --overview-dir .scratch/osm/tiles-v7 \
+    --detail-dir .scratch/osm/tiles-v7 --detail-zoom 13 \
+    --out-dir deliverables/osm-tiles-20261215 --skip-prefectures
+  python scripts/tiles/pack_guizhou_bundles.py --overview-dir .scratch/osm/tiles-v7 \
+    --detail-dir .scratch/osm/tiles-v7 --detail-zoom 14 --out-dir deliverables/osm-tiles-20261215
+  python scripts/tiles/verify_label_avoidance.py --tiles .scratch/osm/tiles-v7 --sample 200
+  ```

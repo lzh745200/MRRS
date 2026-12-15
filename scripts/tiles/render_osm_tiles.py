@@ -342,37 +342,41 @@ except ImportError:  # pragma: no cover — 包导入与脚本直跑二选一，
     )
 
 
+try:  # 纯函数核心（与 render 同目录；直接执行脚本时已在 sys.path）
+    from tile_core import (  # type: ignore
+        collect_reserved_boxes,
+        collides,
+        convert_coords as _convert_coords,
+        fit_text as _fit_text,
+        gcj02_to_wgs84,
+        project,
+        run_length as _run_length,
+        run_midpoint_angle as _run_midpoint_angle,
+        scalebar_metrics,
+        seg_len as _seg_len,
+        tile_of,
+        unproject,
+    )
+except ImportError:  # pragma: no cover — 包导入与脚本直跑二选一，另一条分支不可执行
+    from .tile_core import (  # type: ignore
+        collect_reserved_boxes,
+        collides,
+        convert_coords as _convert_coords,
+        fit_text as _fit_text,
+        gcj02_to_wgs84,
+        project,
+        run_length as _run_length,
+        run_midpoint_angle as _run_midpoint_angle,
+        scalebar_metrics,
+        seg_len as _seg_len,
+        tile_of,
+        unproject,
+    )
+
 # ==================== 投影 ====================
 
 
-def project(lon: float, lat: float, z: int) -> Tuple[float, float]:
-    """经纬度 → 该缩放级下的世界像素坐标（EPSG:3857 Web Mercator）。"""
-    world = float(TILE_SIZE) * (2 ** z)
-    x = (lon + 180.0) / 360.0 * world
-    clamped = max(min(lat, 85.05112878), -85.05112878)
-    y = (1.0 - math.asinh(math.tan(math.radians(clamped))) / math.pi) / 2.0 * world
-    return x, y
-
-
-def unproject(px: float, py: float, z: int) -> Tuple[float, float]:
-    """世界像素坐标 → 经纬度（自检用）。"""
-    world = float(TILE_SIZE) * (2 ** z)
-    lon = px / world * 360.0 - 180.0
-    n = math.pi - 2.0 * math.pi * py / world
-    lat = math.degrees(math.atan(math.sinh(n)))
-    return lon, lat
-
-
-def tile_of(lon: float, lat: float, z: int) -> Tuple[int, int, float, float]:
-    """经纬度 → (瓦片 x, 瓦片 y, 瓦片内像素 x, 瓦片内像素 y)。"""
-    px, py = project(lon, lat, z)
-    tx = int(px // TILE_SIZE)
-    ty = int(py // TILE_SIZE)
-    return tx, ty, px - tx * TILE_SIZE, py - ty * TILE_SIZE
-
-
 # ==================== 几何工具 ====================
-
 
 # ── 内置行政边界的坐标系 ────────────────────────────────────────────────────
 # `frontend/src/assets/geo/guizhou.json` 原本来自 DataV GeoAtlas（GCJ-02），2026-12-11
@@ -380,51 +384,6 @@ def tile_of(lon: float, lat: float, z: int) -> Tuple[int, int, float, float]:
 # 转换后 0.1 m、残差 p50 2.4 m）。因此渲染端默认按 WGS-84 原样使用；
 # `--boundary-crs gcj02` 仍可用于读取历史 GCJ-02 版本的文件。
 BOUNDARY_CRS = "wgs84"
-
-_GCJ_A = 6378245.0
-_GCJ_EE = 0.00669342162296594323
-
-
-def _gcj_transform_lat(x: float, y: float) -> float:
-    ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * math.sqrt(abs(x))
-    ret += (20.0 * math.sin(6.0 * x * math.pi) + 20.0 * math.sin(2.0 * x * math.pi)) * 2.0 / 3.0
-    ret += (20.0 * math.sin(y * math.pi) + 40.0 * math.sin(y / 3.0 * math.pi)) * 2.0 / 3.0
-    ret += (160.0 * math.sin(y / 12.0 * math.pi) + 320.0 * math.sin(y * math.pi / 30.0)) * 2.0 / 3.0
-    return ret
-
-
-def _gcj_transform_lon(x: float, y: float) -> float:
-    ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * math.sqrt(abs(x))
-    ret += (20.0 * math.sin(6.0 * x * math.pi) + 20.0 * math.sin(2.0 * x * math.pi)) * 2.0 / 3.0
-    ret += (20.0 * math.sin(x * math.pi) + 40.0 * math.sin(x / 3.0 * math.pi)) * 2.0 / 3.0
-    ret += (150.0 * math.sin(x / 12.0 * math.pi) + 300.0 * math.sin(x / 30.0 * math.pi)) * 2.0 / 3.0
-    return ret
-
-
-def gcj02_to_wgs84(lon: float, lat: float) -> Tuple[float, float]:
-    """GCJ-02 → WGS-84（迭代收敛，误差 < 0.5 m）。"""
-    wlon, wlat = lon, lat
-    for _ in range(6):
-        dlat = _gcj_transform_lat(wlon - 105.0, wlat - 35.0)
-        dlon = _gcj_transform_lon(wlon - 105.0, wlat - 35.0)
-        radlat = math.radians(wlat)
-        magic = 1.0 - _GCJ_EE * math.sin(radlat) ** 2
-        sqrtmagic = math.sqrt(magic)
-        dlat = (dlat * 180.0) / ((_GCJ_A * (1.0 - _GCJ_EE)) / (magic * sqrtmagic) * math.pi)
-        dlon = (dlon * 180.0) / (_GCJ_A / sqrtmagic * math.cos(radlat) * math.pi)
-        wlon = lon - dlon
-        wlat = lat - dlat
-    return wlon, wlat
-
-
-def _convert_coords(node: Any) -> Any:
-    """递归把 GeoJSON 坐标里的 [lon, lat] 转成 WGS-84。"""
-    if isinstance(node, (list, tuple)):
-        if len(node) >= 2 and all(isinstance(v, (int, float)) for v in node[:2]):
-            lon, lat = gcj02_to_wgs84(float(node[0]), float(node[1]))
-            return [lon, lat] + list(node[2:])
-        return [_convert_coords(item) for item in node]
-    return node
 
 
 def _convert_geojson_to_wgs84(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -480,10 +439,6 @@ def _boxes_intersect(
     a: Tuple[float, float, float, float], b: Tuple[float, float, float, float]
 ) -> bool:
     return not (a[2] < b[0] or a[0] > b[2] or a[3] < b[1] or a[1] > b[3])
-
-
-def _seg_len(p: Tuple[float, float], q: Tuple[float, float]) -> float:
-    return math.hypot(q[0] - p[0], q[1] - p[1])
 
 
 def _lighten(color: Tuple[int, int, int], factor: float = 0.45) -> Tuple[int, int, int]:
@@ -1464,9 +1419,9 @@ class Renderer:
                 (name, [(x / ss, y / ss) for x, y in run], length / ss)
                 for name, run, length in line_data["road_names"]
             ]
-            self._draw_labels(img, draw, to_px_1x, z, query_box, rect_1x, road_names_1x)
+            self._draw_labels(img, draw, to_px_1x, z, ty, query_box, rect_1x, road_names_1x)
         else:
-            self._draw_labels(img, draw, to_px, z, query_box, rect, line_data["road_names"])
+            self._draw_labels(img, draw, to_px, z, ty, query_box, rect, line_data["road_names"])
 
         self._draw_scalebar(img, z, ty)
         if self.attribution:
@@ -1832,13 +1787,18 @@ class Renderer:
         )
         return rotated, box
 
-    def _draw_labels(self, img, draw, to_px, z: int, query_box, rect, road_names) -> None:
+    def _draw_labels(self, img, draw, to_px, z: int, ty: int, query_box, rect, road_names) -> None:
         candidates = self._label_candidates(to_px, z, query_box, rect, road_names)
         if not candidates:
             return
         candidates.sort(key=lambda c: (c.priority, -c.importance))
-        placed: List[Tuple[float, float, float, float]] = []
+        # 比例尺（右下）与署名（左下）作为固定占位先入碰撞列表：
+        # 此前注记不避让这两块区域，抽样可见注记被比例尺/署名压住。
+        placed: List[Tuple[float, float, float, float]] = list(
+            collect_reserved_boxes(draw, z, ty, self.attribution, self.fonts.get(9))
+        )
         drawn: set = set()
+        self.last_text_boxes: List[Tuple[float, float, float, float]] = []
         for candidate in candidates:
             if len(placed) >= MAX_LABELS:
                 break
@@ -1868,12 +1828,10 @@ class Renderer:
                         box[2],
                         max(box[3], candidate.y + 5),
                     )
-            if any(
-                not (box[2] < other[0] or box[0] > other[2] or box[3] < other[1] or box[1] > other[3])
-                for other in placed
-            ):
+            if collides(box, placed):
                 continue
             placed.append(box)
+            self.last_text_boxes.append(box)
             drawn.add(candidate.text)
             if rotated is not None:
                 img.paste(
@@ -1905,16 +1863,10 @@ class Renderer:
     def _draw_scalebar(self, img, z: int, ty: int) -> None:
         from PIL import ImageDraw
 
-        lat = unproject(0.0, ty * TILE_SIZE + TILE_SIZE / 2.0, z)[1]
-        meters_per_pixel = 156543.03392 * max(0.05, math.cos(math.radians(lat))) / (2 ** z)
-        target_m = meters_per_pixel * 62.0
-        nice_m = _nice_distance(target_m)
-        bar_px = nice_m / meters_per_pixel
-        if bar_px > TILE_SIZE - 24:
+        metrics = scalebar_metrics(z, ty)
+        if metrics is None:
             return
-        x2 = TILE_SIZE - 6.0
-        x1 = x2 - bar_px
-        y = TILE_SIZE - 16.0
+        x1, x2, y = metrics["x1"], metrics["x2"], metrics["y"]
         pen = ImageDraw.Draw(img)
         pen.line([(x1, y), (x2, y)], fill=(90, 90, 90), width=3)
         pen.line([(x1, y), (x2, y)], fill=(255, 255, 255), width=1)
@@ -1922,13 +1874,13 @@ class Renderer:
             pen.line([(x, y - 4), (x, y + 2)], fill=(255, 255, 255), width=3)
             pen.line([(x, y - 4), (x, y + 2)], fill=(90, 90, 90), width=1)
         font = self.fonts.get(9)
-        label = _format_distance(nice_m)
         if font is None:
             from PIL import ImageFont
 
             font = ImageFont.load_default(size=9)
         pen.text(
-            ((x1 + x2) / 2.0, y - 9), label, font=font, fill=(70, 70, 70), anchor="mm",
+            ((x1 + x2) / 2.0, metrics["label_y"]), metrics["label"], font=font,
+            fill=(70, 70, 70), anchor="mm",
             stroke_width=1, stroke_fill=(255, 255, 255),
         )
 
@@ -1960,130 +1912,6 @@ class Renderer:
 
 
 # ==================== 工具函数 ====================
-
-
-def _run_length(run: Sequence[Tuple[float, float]]) -> float:
-    total = 0.0
-    for i in range(len(run) - 1):
-        total += _seg_len(run[i], run[i + 1])
-    return total
-
-
-def _point_at_length(run: Sequence[Tuple[float, float]], target: float) -> Tuple[float, float]:
-    """折线上弧长 target 处的点（target 夹到 [0, 总长]）。"""
-    total = _run_length(run)
-    if total <= 0:
-        return run[0]
-    target = max(0.0, min(total, target))
-    walked = 0.0
-    for i in range(len(run) - 1):
-        seg = _seg_len(run[i], run[i + 1])
-        if walked + seg >= target:
-            ratio = (target - walked) / seg if seg > 0 else 0.0
-            return (
-                run[i][0] + (run[i + 1][0] - run[i][0]) * ratio,
-                run[i][1] + (run[i + 1][1] - run[i][1]) * ratio,
-            )
-        walked += seg
-    return run[-1]
-
-
-def _run_midpoint_angle(run: Sequence[Tuple[float, float]]) -> Tuple[Tuple[float, float], float]:
-    """折线按长度取中点，并返回该处走向角（度，PIL rotate 约定）。
-
-    - 走向取"中点前后各 ROAD_LABEL_WINDOW 像素"两点连线，而不是中点所在的那一小段：
-      道路折线常由很多 <24px 的短线段组成，只看单段会频繁退回水平；
-    - 文字始终保持正向（|angle| ≤ 90）；接近垂直（> ROAD_LABEL_MAX_ANGLE）退回水平；
-    - 整条 run 短于 40px 或走向夹角 < 5° 时不旋转，避免无意义的重采样。
-    """
-    total = _run_length(run)
-    if total <= 0:
-        return run[0], 0.0
-    half = total / 2.0
-    point = _point_at_length(run, half)
-    if total < 40.0:
-        return point, 0.0
-    window = min(ROAD_LABEL_WINDOW, total / 2.0)
-    before = _point_at_length(run, half - window)
-    after = _point_at_length(run, half + window)
-    dx = after[0] - before[0]
-    dy = after[1] - before[1]
-    if abs(dx) < 1e-6 and abs(dy) < 1e-6:
-        return point, 0.0
-    angle = math.degrees(math.atan2(-dy, dx))
-    if angle > 90.0:
-        angle -= 180.0
-    elif angle < -90.0:
-        angle += 180.0
-    if abs(angle) > ROAD_LABEL_MAX_ANGLE or abs(angle) < 5.0:
-        return point, 0.0
-    return point, angle
-
-
-def _fit_text(draw, text: str, font, max_width: float) -> str:
-    """注记文本按实际字宽自适应：放得下用全名，放不下截断并加省略号。
-
-    旧实现按固定 8 字硬截断（"贵阳市南明区解放路" → "贵阳市南明区解"），
-    截断后既不完整也可能误导；改为按字宽裁剪并显式标注省略。
-    """
-    if not text:
-        return text
-    left, _top, right, _bottom = draw.textbbox((0, 0), text, font=font)
-    if right - left <= max_width:
-        return text
-    ellipsis = "\u2026"
-    lo, hi = 1, len(text)
-    best = ellipsis
-    while lo <= hi:
-        mid = (lo + hi) // 2
-        candidate = text[:mid] + ellipsis
-        l, _t, r, _b = draw.textbbox((0, 0), candidate, font=font)
-        if r - l <= max_width:
-            best = candidate
-            lo = mid + 1
-        else:
-            hi = mid - 1
-    return best
-
-
-def _run_midpoint(run: Sequence[Tuple[float, float]]) -> Tuple[float, float]:
-    """折线按长度取中点。"""
-    total = _run_length(run)
-    if total <= 0:
-        return run[0]
-    half = total / 2.0
-    walked = 0.0
-    for i in range(len(run) - 1):
-        seg = _seg_len(run[i], run[i + 1])
-        if walked + seg >= half:
-            ratio = (half - walked) / seg if seg > 0 else 0.0
-            return (
-                run[i][0] + (run[i + 1][0] - run[i][0]) * ratio,
-                run[i][1] + (run[i + 1][1] - run[i][1]) * ratio,
-            )
-        walked += seg
-    return run[-1]
-
-
-def _nice_distance(target_m: float) -> float:
-    """取 1/2/5×10^n 中离目标最近的"整数"距离（米）。"""
-    candidates = [
-        1, 2, 5, 10, 20, 50, 100, 200, 500,
-        1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000,
-    ]
-    best = candidates[-1]
-    best_delta = None
-    for value in candidates:
-        delta = abs(value - target_m)
-        if best_delta is None or delta < best_delta:
-            best, best_delta = value, delta
-    return float(best)
-
-
-def _format_distance(meters: float) -> str:
-    if meters < 1000:
-        return f"{int(meters)} m"
-    return f"{int(meters / 1000)} km"
 
 
 # ==================== 自检 ====================

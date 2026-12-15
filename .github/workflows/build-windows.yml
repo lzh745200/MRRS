@@ -280,7 +280,7 @@ jobs:
         run: cd backend && python -m PyInstaller assistance-backend.spec --clean --noconfirm
 
       # 7a. 预置离线地图瓦片（v1.18.44）：瓦片本体不进 git（62MB / 5,625 张 PNG），
-      #     改由专用 release `tiles-v1` 提供固定资产 —— 此前 CI 构建机没有瓦片，
+      #     改由专用 release `tiles-v2` 提供固定资产 —— 此前 CI 构建机没有瓦片，
       #     发布的安装包装机后地图页空白（只能显示 bbox 兜底与「瓦片不可用」诊断）。
       #     下载后 MUST 校验 SHA256（钉死到资产字节），再解压到 resources/map-tiles，
       #     由 electron-builder 的 extraResources 复制进安装包。
@@ -289,17 +289,17 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TILES_ASSET_SHA256: 2b66baec5f041996d79afe58c0aea95bf7ce086555ff6a8163261cee5c45edbe
+          TILES_ASSET_SHA256: f66275f88df10f6f39d87901f89cd7551f3e3ea465ae42d892b16f3bdbafe696
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force .tiles | Out-Null
-          gh release download tiles-v1 --repo $env:GITHUB_REPOSITORY --pattern map-tiles-v1.zip --dir .tiles --clobber
-          $actual = (Get-FileHash .tiles/map-tiles-v1.zip -Algorithm SHA256).Hash.ToLower()
+          gh release download tiles-v2 --repo $env:GITHUB_REPOSITORY --pattern map-tiles-v2.zip --dir .tiles --clobber
+          $actual = (Get-FileHash .tiles/map-tiles-v2.zip -Algorithm SHA256).Hash.ToLower()
           if ($actual -ne $env:TILES_ASSET_SHA256) {
             throw "tiles zip sha256 mismatch: expected $env:TILES_ASSET_SHA256, got $actual"
           }
           New-Item -ItemType Directory -Force resources/map-tiles | Out-Null
-          Expand-Archive -Path .tiles/map-tiles-v1.zip -DestinationPath resources/map-tiles -Force
+          Expand-Archive -Path .tiles/map-tiles-v2.zip -DestinationPath resources/map-tiles -Force
           python scripts/tiles/verify_tiles.py --require-min 5000 --sample 20
 
       # 7b. 瓦片包预置校验（F 区，2026-10-21）：默认 --require-min 0 —— 允许本次
