@@ -5080,4 +5080,33 @@ VERSION_HISTORY_DATA = [
             ),
         ],
     },
+    {
+        "version": "1.19.6",
+        "date": "2026-12-16",
+        "description": "全量复检修复：前端覆盖率门禁恢复 + 旧库迁移收口 + 文档与 PPT 口径同步",
+        "features": [
+            "CI 前端覆盖率门禁恢复（本次复检首项）",
+            "旧库升级迁移（v1.19.5 后收口）",
+            (
+                "CSRF token 来源：前端改用 /auth/csrf-token 响应体原始 token 作为 X-CSRF-Token（不再把签名 cookie 当 header），消除退化路径 "
+                "WARNING。"
+            ),
+            (
+                "安全遗留项：pillow 12.3.0→13.0.0 等 4 项依赖升级（pip-audit 88→2，仅剩无修复的 diskcache）；限流清理器按各键自身窗口淘汰（小时配额不再被 5"
+                " 分钟空闲复位）；数据范围apply_scope_to_query / filter_by_data_scope / check_record_access 统一为「本组织及子树」。"
+            ),
+            (
+                "配置模板一致性：.env.example / backend/.env.example 的 ENABLE_AUTO_MIGRATION改为 false（与 config.py 默认一致，避"
+                "免与 Alembic 双轨）；根示例补齐二次确认、可信代理头、机构模块策略、组织数据范围观察、权限包签名、SMTP 超时等缺失安全开关。"
+            ),
+            (
+                "README / CLAUDE.md / 项目文件结构说明.md 口径同步：后端 16,466 用例 / 897 文件、前端 356 文件 / 7,697 用例、865 端点、122 表 "
+                "/ 77 迁移；修正 CLAUDE.md 中已不存在的 .venv313 说明。"
+            ),
+            (
+                "三份 PPT 同步至 v1.19.6（2026-12-16）：版本/日期/测试规模（16,466 · 356 文件 · 7,697 ·24,163 合计）/迁移数（73→77）/端点（86"
+                "0→865）；溢出基线 1111 / 691 / 894 未变。"
+            ),
+        ],
+    },
 ]

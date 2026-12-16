@@ -72,12 +72,12 @@ cd frontend && npm install && npm run dev
 > `Everyone: Deny DeleteSubdirectoriesAndFiles` ACL 让 venvlauncher 读不到配置。
 > 解法：把 venv 实体放在 workspace 外（如 `C:\mrrs-venv311`），再用
 > `New-Item -ItemType Junction` 链接回 `backend/.venv` —— launcher 会解析到真实路径，
-> 所有既有命令与文档路径不变。`backend/.venv313`（3.13）同理，仅用于 3.13 兼容性验证。
+> 所有既有命令与文档路径不变。（仓库已不保留 `.venv313`；如需 3.13 兼容性验证请临时另建 venv。）
 
 ### 测试
 
 ```bash
-cd backend && .venv/Scripts/python.exe -m pytest tests/ -q --cov=app   # 后端 16,461 用例（本地 12 段 0 skipped；CI 4 分片矩阵）+ 覆盖率门禁 100%
+cd backend && .venv/Scripts/python.exe -m pytest tests/ -q --cov=app   # 后端 16,466 用例（本地 12 段 0 skipped；CI 4 分片矩阵）+ 覆盖率门禁 100%
 # ⚠️ 单进程跑全量会在约 88% 处进程级崩溃（SQLAlchemy engine.dispose 的 Windows
 #    access violation，崩溃前无 FAILED）。本地等价 CI 请用分段执行器：
 cd .. && backend/.venv/Scripts/python.exe scripts/run_backend_tests_segmented.py

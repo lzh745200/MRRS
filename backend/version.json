@@ -1,8 +1,8 @@
 {
-  "version": "1.19.5",
-  "build": "20261215",
-  "release_date": "2026-12-15",
-  "description": "账号包与权限体验收口、权限守卫灰度、离线瓦片 tiles-v2",
+  "version": "1.19.6",
+  "build": "20261216",
+  "release_date": "2026-12-16",
+  "description": "全量复检修复：前端覆盖率门禁恢复 + 旧库迁移收口 + 文档与 PPT 口径同步",
   "features": [
     "安装 TEMP 兜底：Helper 同目录查找 + Install-MRRS.cmd；",
     "刷新令牌统一为 30 天长期会话；",

@@ -1,15 +1,20 @@
 # 帮扶管理信息系统
 
-> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.5
+> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.6
 
-![Version](https://img.shields.io/badge/version-1.19.5-blue)
+![Version](https://img.shields.io/badge/version-1.19.6-blue)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20ARM64-orange)
-![Tests](https://img.shields.io/badge/tests-24%2C181-brightgreen)
+![Tests](https://img.shields.io/badge/tests-24%2C163-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
 
-## 本版亮点（v1.19.5）
+## 本版亮点（v1.19.6）
 
+- ✅ **复检修复收口**：前端 `src/api/request.ts` 刷新/CSRF 重试两条 token 回填路径补测（覆盖率恢复 100%）；
+  旧库升级迁移补齐 `account_package_exports/receipts/attempts.sync_version` 幂等补列，
+  并在 stamp head 前按模型补列（无版本号旧库不再跳过补列）；
+  前端 CSRF 改用 `/auth/csrf-token` 原始 token；依赖/限流/数据范围遗留项收口；
+  `.env.example` 默认值与 `config.py` 对齐并补齐安全开关；README / 结构说明 / 三份 PPT 口径同步。
 - 🛡 **账号包读取失败不再裸 500**：签发台账 / 导入回执读取异常收敛为 `AP_DB_ERROR`（HTTP 503）可读提示；
   授权目录构建失败降级空目录，数据目录探测与审计写入失败不再阻断或误报 500。
 - ⚙️ **「账号与权限」设置中心**：管理端新增快速开通 / 本机账户 / 权限口径三页签；账号包提供
@@ -20,7 +25,7 @@
   部门级 admin 的数据范围在列表/导出/详情统一为「本组织及子树」（无会话时回退本组织）。
 - 🗺 **离线瓦片升级 `tiles-v2`**：内置瓦片与修复后的边界坐标系一致、补齐缺失的 11 县多部件几何；
   体积 −24.6 MB，注记避让比例尺/署名，全量重渲 86,945 张 0 失败。
-- 🧪 后端 **16,461** / 前端 **356 files / 7,697 tests** / Electron **23** 全绿；静态门禁 44/44。
+- 🧪 后端 **16,466** / 前端 **356 files / 7,697 tests** / Electron **23** 全绿；静态门禁 44/44。
 
 ## 历史亮点（v1.18.68）
 
@@ -406,7 +411,7 @@
 
 | 指标 | 结果 |
 |------|------|
-| 后端测试 | **16,461 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
+| 后端测试 | **16,466 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
 | 前端测试 | **7,697 passed**（356 个 `.test.ts`），0 失败 |
 | 后端覆盖率 | **100%**（可覆盖集口径，门禁 `backend/.coveragerc` fail_under=100） |
 | 分支覆盖 | **100%**（`.coveragerc` `branch=True` 严格门禁 + 棘轮基线 100.0） |
@@ -427,7 +432,7 @@
 | 深审台账 | OCR 2026-09-17 全量审查的 358 条 critical/high 已逐条复核（LIVE 337 条），本轮处置与遗留见 `deliverables/ocr-findings-ledger-2026-09-30.md` |
 | 真实 HTTP 探测 | 11 个探针脚本（`backend/tests/probe/`，覆盖认证/帮扶村/学校/经费/项目/政策/组织/报表/备份/审批/数据包），**与运行时刻/时区无关**（v1.12.11 起 `probe_r10` 的 `next_send_at` 断言按本地语义解析带偏移的 ISO） |
 
-> **本次全量验证**: 2026-12-16（v1.19.5 遗留风险审计）— 后端 **16,461** 用例（CI 4 分片矩阵，0 skipped）、
+> **本次全量验证**: 2026-12-16（v1.19.6 全量复检）— 后端 **16,466** 用例（CI 4 分片矩阵，0 skipped）、
 > 前端 **356 个 `.test.ts` / 7,697 用例**、
 > Electron 外壳 **23 用例**；质量门禁脚本 **44/44 PASS**。
 > 覆盖率门禁：后端行+分支 **100%**、前端 12 组 glob 阈值 **100%**（CI 实测，精确分母以 CI 报告为准）。
@@ -517,7 +522,7 @@ cd frontend && npm install && npm run dev
 
 | 测试类型 | 工具 | 数量 | 覆盖范围 |
 |---------|------|------|---------|
-| 后端测试（全量） | pytest | 16,461（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
+| 后端测试（全量） | pytest | 16,466（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
 | 后端集成测试 | pytest | 8 套 | Auth/Users/Policies/Search/Audit/API |
 | 后端安全测试 | pytest | 3 套 | Data Isolation/Audit/Retry |
 | 前端单元测试 | Vitest | 7,697（356 文件） | API/Store/Component/Composable/Utils |

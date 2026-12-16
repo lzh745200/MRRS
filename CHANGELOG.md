@@ -1,3 +1,43 @@
+## [1.19.6] - 2026-12-16 — 全量复检修复：前端覆盖率门禁恢复 + 旧库迁移收口 + 文档与 PPT 口径同步
+
+> 本版为 v1.19.5 的修复版：**无破坏性数据库结构变更**（仅新增幂等补列迁移），可直接覆盖安装。
+
+### Fixed
+
+- **CI 前端覆盖率门禁恢复**（本次复检首项）：
+  - `src/api/request.ts` 分支覆盖率 99.82%（行 484-485、548-549 未覆盖）——401 续期时
+    `refreshHeaders` 写入 `X-CSRF-Token`、403 CSRF 重试时把新 token 回填
+    `originalRequest.headers` 两条成功路径没有用例。补 5 个用例后 request.ts
+    语句/分支/函数/行均 100%，request 相关 4 文件 228 passed。
+- **旧库升级迁移**（v1.19.5 后收口）：
+  - `account_package_receipts/attempts` 缺 `sync_version` 列导致读取签发记录/回执
+    `no such column`：新增 `account_package_sync_version_002`，按 ORM 元数据为所有声明
+    `sync_version` 且实际缺列的表幂等 `ADD COLUMN BIGINT NOT NULL DEFAULT 1`
+    （存量行回填 1，表/列不存在跳过，downgrade 保留数据）。
+  - 启动 `_run_alembic_upgrade` 对「有业务表但无 `alembic_version`」的旧库直接 stamp head
+    会跳过补列迁移：改为 stamp 前按模型补齐缺失列（失败 fail-loud，不静默 stamp）。
+- **CSRF token 来源**：前端改用 `/auth/csrf-token` 响应体原始 token 作为 `X-CSRF-Token`
+  （不再把签名 cookie 当 header），消除退化路径 WARNING。
+- **安全遗留项**：pillow 12.3.0→13.0.0 等 4 项依赖升级（pip-audit 88→2，仅剩无修复的 diskcache）；
+  限流清理器按各键自身窗口淘汰（小时配额不再被 5 分钟空闲复位）；数据范围
+  `apply_scope_to_query` / `filter_by_data_scope` / `check_record_access` 统一为「本组织及子树」。
+- **配置模板一致性**：`.env.example` / `backend/.env.example` 的 `ENABLE_AUTO_MIGRATION`
+  改为 `false`（与 `config.py` 默认一致，避免与 Alembic 双轨）；根示例补齐二次确认、可信代理头、
+  机构模块策略、组织数据范围观察、权限包签名、SMTP 超时等缺失安全开关。
+
+### Docs
+
+- README / CLAUDE.md / 项目文件结构说明.md 口径同步：后端 **16,466** 用例 / **897** 文件、
+  前端 **356** 文件 / **7,697** 用例、**865** 端点、122 表 / **77** 迁移；
+  修正 CLAUDE.md 中已不存在的 `.venv313` 说明。
+- 三份 PPT 同步至 v1.19.6（2026-12-16）：版本/日期/测试规模（16,466 · 356 文件 · 7,697 ·
+  24,163 合计）/迁移数（73→77）/端点（860→865）；溢出基线 1111 / 691 / 894 未变。
+
+### Verification
+
+- 前端 request 相关 4 文件 228 passed；request.ts 覆盖率 100%（语句/分支/函数/行）。
+- 静态门禁 **44/44**；后端 **16,466** 用例（CI 4 分片矩阵）；前端 **356** 文件 / **7,697** 用例。
+
 ## [1.19.5] - 2026-12-15 — 账号包与权限体验收口、权限守卫灰度、离线瓦片 tiles-v2
 
 > 本版为 v1.19.4 的功能与修复混合版：**无数据库结构变更**，可直接覆盖安装；
