@@ -673,8 +673,16 @@ def _run_alembic_upgrade():
         has_business_tables = "users" in all_tables and "supported_villages" in all_tables
 
         if not has_alembic_version and has_business_tables:
-            # create_all 已建表但未记录版本 → stamp 到 head，跳过全部历史迁移
-            logger.info("数据库已有业务表但无 alembic_version，直接 stamp 到 head")
+            # create_all 已建表但未记录版本 → stamp 到 head，跳过全部历史迁移。
+            # 2026-12-16 修复：stamp head 会跳过 001/002 等补列迁移，因此必须先把
+            # 存量表按当前模型补齐缺失列（如旧库缺 account_package_* 的 sync_version，
+            # 否则会被永久记为“已达 head”，迁移再也补不上）。与备份恢复的 stamp
+            # 分支同口径；只补缺失列（create_all 已在调用前建表），不删列不改类型。
+            logger.info("数据库已有业务表但无 alembic_version，先按模型补列再 stamp 到 head")
+            from app.core.migration_helper import migrate_missing_columns
+            from app.models.base import Base as ModelBase
+
+            migrate_missing_columns(engine, ModelBase)
             alembic_command.stamp(cfg, "head")
             logger.info("Alembic stamp head 完成（跳过历史迁移重放）")
         else:
