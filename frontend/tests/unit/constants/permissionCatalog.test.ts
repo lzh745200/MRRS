@@ -4,6 +4,7 @@ import {
   canonicalizePermissions,
   PERMISSION_MODULE_DEFINITIONS,
   LEGACY_PERMISSION_PREFIX,
+  LEGACY_ACTION_ALIAS,
 } from '@/constants/permissionCatalog'
 
 describe('permissionCatalog', () => {
@@ -45,5 +46,80 @@ describe('permissionCatalog', () => {
 
   it('undefined 输入安全返回空数组', () => {
     expect(canonicalizePermissions(undefined as unknown as string[])).toEqual([])
+  })
+
+  it('LEGACY_ACTION_ALIAS 覆盖 data:* 等 17 条旧码（与后端别名表对齐）', () => {
+    expect(Object.keys(LEGACY_ACTION_ALIAS)).toHaveLength(17)
+
+    expect(canonicalizePermissions(['data:view'])).toEqual([
+      'villages:read',
+      'projects:read',
+      'funds:read',
+      'policies:read',
+      'schools:read',
+      'analytics:read',
+      'report-export:read',
+      'report-templates:read',
+    ])
+    const writeCodes = ['villages', 'projects', 'funds', 'policies', 'schools', 'analytics'].map(
+      (module) => `${module}:write`
+    )
+    expect(canonicalizePermissions(['data:create'])).toEqual(writeCodes)
+    expect(canonicalizePermissions(['data:edit'])).toEqual(writeCodes)
+    expect(canonicalizePermissions(['data:delete'])).toEqual(
+      writeCodes.map((code) => code.replace(':write', ':delete'))
+    )
+    expect(canonicalizePermissions(['data:export'])).toEqual(['report-export:write'])
+    expect(canonicalizePermissions(['data:import'])).toEqual([
+      'batch-import:write',
+      'data-sync-import:write',
+      'data-package:write',
+    ])
+    expect(canonicalizePermissions(['approve:view'])).toEqual(['approval:read'])
+    expect(canonicalizePermissions(['approve:submit', 'approve:process'])).toEqual([
+      'approval:write',
+    ])
+  })
+
+  it('旧码展开与规范码/旧单数前缀混合时去重，且不误伤原型键', () => {
+    expect(canonicalizePermissions(['role:manage'])).toEqual([
+      'roles:read',
+      'roles:write',
+      'roles:delete',
+    ])
+    expect(canonicalizePermissions(['report:manage'])).toEqual([
+      'report-templates:read',
+      'report-templates:write',
+      'report-templates:delete',
+      'report-export:read',
+      'report-export:write',
+      'report-export:delete',
+    ])
+    // 不在后端别名表里的单数 manage 仍走 LEGACY_PERMISSION_PREFIX 展开
+    expect(canonicalizePermissions(['policy:manage'])).toEqual([
+      'policies:read',
+      'policies:write',
+      'policies:delete',
+    ])
+    expect(
+      canonicalizePermissions(['data:view', 'village:read', 'data:view', 'data:create'])
+    ).toEqual([
+      'villages:read',
+      'projects:read',
+      'funds:read',
+      'policies:read',
+      'schools:read',
+      'analytics:read',
+      'report-export:read',
+      'report-templates:read',
+      'villages:write',
+      'projects:write',
+      'funds:write',
+      'policies:write',
+      'schools:write',
+      'analytics:write',
+    ])
+    // 'constructor' 不是别名（防 Object.prototype 键被当成可迭代的别名表）
+    expect(canonicalizePermissions(['constructor'])).toEqual(['constructor'])
   })
 })

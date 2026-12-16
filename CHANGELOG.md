@@ -1,3 +1,64 @@
+## [1.19.7] - 2026-12-17 — 全仓审计修复：账号包原子性与回执隔离 + 启动补列 fail-loud + 同步截断可观测 + PII 降噪与前端权限别名对齐
+
+> 本版为 v1.19.6 的审计修复版：**无数据库结构变更**（head 仍为 `account_package_sync_version_002`），
+> 可直接覆盖安装。未采纳的审计建议见本文末「审计未改项」。
+
+### Fixed
+
+- **账号开通包 confirm 半成品 / 误报错误码**（`services/account_package_service.py`）：
+  - 建组织、建账号前先做用户名冲突预检（`_assert_no_username_conflict`），冲突在写库前就返回
+    `AP_USERNAME_TAKEN`（409），不再留下刚创建的空组织或前序账号；
+  - `ValueError` 分支显式 `rollback()`，`record_attempt_failure` 不再把已 flush 的半成品一并提交；
+  - 包内账号 `credential_hash` 必须是 bcrypt 前缀（`$2a$` / `$2b$` / `$2y$`），空串或明文哈希
+    返回 `AP_BAD_PACKAGE`（400），不再误映射为「用户名已存在」。
+- **账号包导出失败残留文件**：写文件 / 自检 / 台账落库任一步失败时清理本次新建的 `.apkg`
+  （同名文件本就存在时保留不删；`unlink` 失败仅告警，不掩盖原始错误）。
+- **账号包导入回执越权读取**（`GET /account-packages/receipts`）：非超管只返回目标单位
+  (`target_org_code`) 为本组织的回执，`rows` 与 `total` 同口径；无组织返回空集；超管全量不变。
+- **启动 / 恢复补列失败仍 stamp head**（`core/migration_helper.py`、`main.py`、`backup_service.py`）：
+  新增 `migrate_missing_columns(..., strict=True)`，禁用自动迁移 / inspector 失败 / 任一列或表
+  补列失败都抛 `RuntimeError`；`_run_alembic_upgrade`、`backup_service` 恢复路径改 strict，
+  失败时不 stamp，外层记 `at_head=False`（生产 fail-loud）。默认 `strict=False` 保持旧调用兼容。
+- **数据同步上报台账截断静默**（`services/data_sync_service.py`）：导出前查询改为
+  `ORDER BY id` 的固定前缀，超过单次上限时把「共 N 条 / 仅导前 M 条」写入
+  `export_errors["report_ledger"]`（同步结果可感知失败/缺失），不再只写日志。
+- **PII 解密失败日志二次风暴**（`core/pii_crypto.py`）：去重集合达到 1000 上限后只再打一条
+  transition ERROR，其后新值降级 DEBUG（`count` / `distinct_capped` 照常累计，`reset` 复位告警标志）。
+- **前端权限树 `data:*` 旧别名与后端对齐**（`constants/permissionCatalog.ts`）：
+  `canonicalizePermissions` 识别 17 条 legacy 别名（`data:view` / `data:create` / `data:edit` /
+  `data:delete` / `data:export` / `data:import` / `data:approve:*`），与后端
+  `LEGACY_ACTION_ALIAS` 完全一致，且只写规范码。
+- **系统管理聚合页启动闪空态**（`SystemConsole.vue`）：`booting` 改 computed（`menuSettled` +
+  `menuStore.loading`），加载失败仍显示错误态并可重试。
+- **账号包页只读提示与预设一致**（`AccountPackage.vue`）：只读提示按实际只读授权页
+  （预设只读页 ∪ 手选 view 的不可编辑页）动态显示，不再无条件声称“预设已按只读授权”。
+
+### Changed
+
+- **仓库清理**：删除 4 个零引用 / 0 字节跟踪文件
+  （`.scratch/w25-audit/pageheader.txt2`、`backend/.tmp_schema_check.py`、
+  `backend/tests/unit/test_coverage_gap_batch6.py`、`frontend/.npmrc`）。
+- **技术债棘轮基线 +2（已说明理由）**：宽泛异常捕获（`Exception` 级）831 → 833 ——
+  ① `account_package_service.export_package` 写文件 / 自检 / 落库任一步失败时须清理本次新建
+  `.apkg` 并原样重抛（源码同行已注明捕获理由）；② `migration_helper` `strict=True`
+  须把未知表级异常转为 `RuntimeError`。mypy 69 / `as any` 0 持平；`check_type_debt.py` 通过。
+- **审计未改项**：`system/backup` 读端点的普通用户只读访问按既有产品约定保留
+  （`menus.py` 注释与用户备份管理页依赖；W25 已隐藏服务端绝对路径），未采纳收紧为仅管理员。
+
+### Docs
+
+- README / CLAUDE.md / 项目文件结构说明.md 口径同步：后端 **16,498** 用例 / **896** 文件、
+  前端 **356** 文件 / **7,710** 用例、**865** 端点、122 表 / 77 迁移。
+- 三份 PPT 同步至 v1.19.7（2026-12-17）：版本 / 日期 / 测试规模
+  （16,498 · 356 文件 · 7,710 · 24,208 合计）。
+
+### Verification
+
+- 账号包 49 + 217 passed（service/api 模块 100% 覆盖）；启动补列 / 恢复 73 passed；
+  数据同步 / PII 定向用例通过；前端 4 文件 70 passed，4 个改动源文件 100% 覆盖。
+- 静态门禁 **44/44 PASS**；flake8 app 0；frontend type-check / eslint 0；Electron 23 passed；
+  后端 **16,498** 用例（CI 4 分片矩阵）、前端 **356** 文件 / **7,710** 用例全绿。
+
 ## [1.19.6] - 2026-12-16 — 全量复检修复：前端覆盖率门禁恢复 + 旧库迁移收口 + 文档与 PPT 口径同步
 
 > 本版为 v1.19.5 的修复版：**无破坏性数据库结构变更**（仅新增幂等补列迁移），可直接覆盖安装。

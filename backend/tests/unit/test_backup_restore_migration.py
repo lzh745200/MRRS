@@ -129,3 +129,34 @@ def test_migrate_no_version_partial_modern_db_reconciles_not_replays(tmp_path):
     chk.close()
     assert "account_package_exports" in tables
     assert "credential_expires_at" in cols
+
+
+def test_migrate_stamp_refused_when_backfill_fails(tmp_path, monkeypatch):
+    """补列失败时不得静默 stamp head（与启动路径同口径，由恢复事务回滚）。"""
+    db_path = tmp_path / "partial-modern-backfill-fail.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT)")
+    for i in range(20):
+        conn.execute(f"CREATE TABLE dummy_{i} (id INTEGER PRIMARY KEY)")
+    conn.commit()
+    conn.close()
+
+    from app.core import migration_helper
+
+    calls = []
+
+    def _boom(*args, **kwargs):
+        calls.append(kwargs)
+        raise RuntimeError("alter table failed")
+
+    monkeypatch.setattr(migration_helper, "migrate_missing_columns", _boom)
+    with (
+        patch("alembic.command.stamp") as stamp,
+        patch("alembic.command.upgrade") as upgrade,
+    ):
+        with pytest.raises(RuntimeError, match="alter table failed"):
+            _svc(db_path, tmp_path)._migrate_restored_database()
+
+    assert stamp.call_count == 0
+    assert upgrade.call_count == 0
+    assert calls and calls[0].get("strict") is True

@@ -876,3 +876,76 @@ describe('业务员模板可逐页调整', () => {
     expect(vm.buildGrants().projects).toBe('view')
   })
 })
+
+describe('只读授权提示按实际选择/预设口径展示', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    get.mockImplementation(defaultGet)
+  })
+
+  const bigscreen = {
+    key: 'bigscreen',
+    label: '大屏展示',
+    section: 'dashboard',
+    section_label: '工作台',
+    kind: 'page',
+    modules: [],
+    can_edit: false,
+    tabs: [],
+  }
+
+  function addExtraReadonlyPage(vm: any) {
+    vm.authzCatalog = { ...vm.authzCatalog, pages: [...vm.authzCatalog.pages, bigscreen] }
+    return bigscreen
+  }
+
+  it('未套用预设时仅统计实际选为只读的不可编辑页，不虚报“预设已按只读授权”', async () => {
+    const { vm } = await mountAndOpen()
+    addExtraReadonlyPage(vm)
+    await flushPromises()
+
+    // 目录里虽有不支持编辑的页，但未授权给任何人时不应声称“已按只读授权”
+    expect(vm.readonlyPageCount).toBe(0)
+    expect(vm.readonlyHint).toBe('')
+
+    vm.selectGrant(bigscreen, 'view')
+    await flushPromises()
+    expect(vm.readonlyPageCount).toBe(1)
+    expect(vm.readonlyPageLabels).toBe('大屏展示')
+    expect(vm.readonlyHint).toContain('已选授权包含 1 个仅支持只读的页面')
+    expect(vm.readonlyHint).not.toContain('预设')
+    // 只读提示按实际选择展示，不再有“预设已按只读授权”的固定文案
+    expect(vm.readonlyHint).not.toContain('预设已按只读授权')
+  })
+
+  it('套用预设只展示该预设 readonly_keys 内的只读页；切自定义后按实际只读选择统计', async () => {
+    const { vm } = await mountAndOpen()
+    addExtraReadonlyPage(vm)
+    await flushPromises()
+
+    vm.applyPreset(vm.authzCatalog.presets[0])
+    await flushPromises()
+    // 预设只声明 dashboard 只读；目录里额外的 bigscreen 不在预设 readonly_keys 内，不得算进来
+    expect(vm.readonlyPageCount).toBe(1)
+    expect(vm.readonlyPageLabels).toBe('工作台')
+    expect(vm.readonlyPageLabels).not.toContain('大屏展示')
+    expect(vm.readonlyHint).toContain('当前模板包含 1 个仅支持只读的页面')
+    expect(vm.readonlyHint).not.toContain('大屏展示')
+    expect(vm.readonlyHint).not.toContain('预设已按只读授权')
+
+    // 取消工作台只读 → 转为自定义，只读统计归零、提示消失
+    const dashboard = vm.authzCatalog.pages.find((p: any) => p.key === 'dashboard')
+    vm.selectGrant(dashboard, '')
+    await flushPromises()
+    expect(vm.appliedPresetLabel).toBe('自定义')
+    expect(vm.readonlyPageCount).toBe(0)
+    expect(vm.readonlyHint).toBe('')
+
+    // 再手动把工作台选为“只读” → 按自定义口径展示
+    vm.selectGrant(dashboard, 'view')
+    await flushPromises()
+    expect(vm.readonlyPageCount).toBe(1)
+    expect(vm.readonlyPageLabels).toBe('工作台')
+    expect(vm.readonlyHint).toContain('已选授权包含 1 个仅支持只读的页面')
+  })
+})

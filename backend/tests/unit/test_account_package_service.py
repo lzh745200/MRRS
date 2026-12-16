@@ -330,7 +330,9 @@ def test_invalid_hash_and_commit_rollback(env, monkeypatch):
     raw = _raw_package(env, "99999999-9999-9999-9999-999999999999", credential_hash="plaintext")
     with pytest.raises(AccountPackageBusinessError) as exc:
         AccountPackageService(target).confirm(raw, password="passw0rd-pass", machine_code="MC-API-123")
-    assert exc.value.code == "AP_USERNAME_TAKEN"
+    assert exc.value.code == "AP_BAD_PACKAGE"
+    assert exc.value.status == 400
+    assert target.query(Organization).filter(Organization.code == "520100").first() is None
 
     # 空凭据哈希必须在建组织之前被拦下，不能落到“用户名已存在”的错误码上。
     empty = _db(); _org(empty, "520000")
@@ -363,6 +365,49 @@ def test_invalid_hash_and_commit_rollback(env, monkeypatch):
         svc3.confirm(raw3, password="passw0rd-pass", machine_code="MC-API-123")
     assert exc.value.code == "AP_DB_ERROR"
     assert exc.value.status == 500
+
+
+def test_validated_accounts_accepts_bcrypt_prefixes():
+    for prefix in ("$2a$", "$2b$", "$2y$"):
+        accounts = _validated_accounts(
+            {"items": [{"username": "u", "credential_hash": prefix + "12$" + "a" * 53}]},
+            {"projects": "view"},
+        )
+        assert accounts[0]["credential_hash"].startswith(prefix)
+
+
+def test_confirm_rejects_existing_local_username_before_creating_org(env):
+    target = _db(); _org(target, "520000")
+    target.add(User(username="xuser", hashed_password="x", role="user", data_scope="org"))
+    target.commit()
+    raw = _raw_package(env, "abababab-abab-abab-abab-abababababab")
+    with pytest.raises(AccountPackageBusinessError) as exc:
+        AccountPackageService(target).confirm(raw, password="passw0rd-pass", machine_code="MC-API-123")
+    assert exc.value.code == "AP_USERNAME_TAKEN"
+    assert exc.value.status == 409
+    assert "xuser" in str(exc.value)
+    # 预检发生在建组织之前：冲突时不得留下任何组织/账号半成品。
+    assert target.query(Organization).filter(Organization.code == "520100").first() is None
+
+
+def test_confirm_create_user_value_error_rolls_back_partial_state(env, monkeypatch):
+    from app.services.user_service import UserService
+
+    target = _db(); _org(target, "520000")
+
+    def _race(_self, *_args, **_kwargs):
+        raise ValueError("用户名已存在: xuser")
+
+    monkeypatch.setattr(UserService, "create_user_with_password_hash", _race)
+    svc = AccountPackageService(target)
+    raw = _raw_package(env, "cdcdcdcd-cdcd-cdcd-cdcd-cdcdcdcdcdcd")
+    with pytest.raises(AccountPackageBusinessError) as exc:
+        svc.confirm(raw, password="passw0rd-pass", machine_code="MC-API-123")
+    assert exc.value.code == "AP_USERNAME_TAKEN"
+    # 失败台账随后 safe_commit 不得把已 flush 的组织/前序账号一并提交。
+    svc.record_attempt_failure("confirm-test", "AP_USERNAME_TAKEN")
+    assert target.query(Organization).filter(Organization.code == "520100").first() is None
+    assert target.query(User).filter(User.username == "xuser").first() is None
 
 
 def _raw_package_with_policy(env, package_id, mutate):
@@ -702,3 +747,97 @@ def test_export_reports_unavailable_signing_key(env, monkeypatch, mode):
         )
     assert exc.value.code == "AP_SIGNING_MISSING"
     assert exc.value.status == 403
+
+
+def _export_args_for_cleanup(source, package_id):
+    root = _org(source)
+    _org(source, "520100", "市局", root, "2")
+    return {
+        "package_id": package_id,
+        "organization_code": "520100",
+        "organization_name": "市局",
+        "parent_code": "520000",
+        "admin_username": "cleanup_admin",
+        "admin_full_name": "清理测试",
+        "target_machine_code": "MC-API-123",
+        "grants": {"projects": "view"},
+        "password": "passw0rd-pass",
+        "issued_by": SimpleNamespace(id=1, organization_id=root.id),
+    }
+
+
+def test_export_write_failure_removes_partial_package(env, tmp_path, monkeypatch):
+    from pathlib import Path
+
+    source = _db()
+    args = _export_args_for_cleanup(source, "10101010-1010-1010-1010-101010101010")
+    orig_write = Path.write_bytes
+
+    def _partial_write(path, data):
+        orig_write(path, data[:16])
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "write_bytes", _partial_write)
+    with pytest.raises(AccountPackageBusinessError) as exc:
+        AccountPackageService(source).export_package(**args)
+    assert exc.value.code == "AP_IO_ERROR"
+    path = tmp_path / f"account-package-{args['package_id']}.apkg"
+    assert not path.exists()
+    assert source.query(AccountPackageExport).filter_by(package_id=args["package_id"]).first() is None
+
+
+def test_export_commit_failure_removes_new_package(env, tmp_path, monkeypatch):
+    from sqlalchemy.exc import SQLAlchemyError
+
+    source = _db()
+    args = _export_args_for_cleanup(source, "20202020-2020-2020-2020-202020202020")
+
+    def _boom():
+        raise SQLAlchemyError("disk full")
+
+    monkeypatch.setattr(source, "commit", _boom)
+    with pytest.raises(AccountPackageBusinessError) as exc:
+        AccountPackageService(source).export_package(**args)
+    assert exc.value.code == "AP_DB_ERROR"
+    path = tmp_path / f"account-package-{args['package_id']}.apkg"
+    assert not path.exists()
+    assert source.query(AccountPackageExport).filter_by(package_id=args["package_id"]).first() is None
+
+
+def test_export_commit_failure_keeps_pre_existing_package(env, tmp_path, monkeypatch):
+    from sqlalchemy.exc import SQLAlchemyError
+
+    source = _db()
+    args = _export_args_for_cleanup(source, "31313131-3131-3131-3131-313131313131")
+    path = tmp_path / f"account-package-{args['package_id']}.apkg"
+    path.write_bytes(b"pre-existing-package")
+
+    def _boom():
+        raise SQLAlchemyError("disk full")
+
+    monkeypatch.setattr(source, "commit", _boom)
+    with pytest.raises(AccountPackageBusinessError) as exc:
+        AccountPackageService(source).export_package(**args)
+    assert exc.value.code == "AP_DB_ERROR"
+    assert path.exists()
+
+
+def test_export_cleanup_failure_does_not_mask_original_error(env, tmp_path, monkeypatch):
+    from pathlib import Path
+    from sqlalchemy.exc import SQLAlchemyError
+
+    source = _db()
+    args = _export_args_for_cleanup(source, "30303030-3030-3030-3030-303030303030")
+
+    def _boom():
+        raise SQLAlchemyError("disk full")
+
+    def _deny_unlink(_self, *_args, **_kwargs):
+        raise OSError("file in use")
+
+    monkeypatch.setattr(source, "commit", _boom)
+    monkeypatch.setattr(Path, "unlink", _deny_unlink)
+    with pytest.raises(AccountPackageBusinessError) as exc:
+        AccountPackageService(source).export_package(**args)
+    assert exc.value.code == "AP_DB_ERROR"
+    assert (tmp_path / f"account-package-{args['package_id']}.apkg").exists()

@@ -557,11 +557,47 @@ describe('菜单加载兜底（深链/刷新场景）', () => {
     expect(pane(wrapper, 'users-orgs').exists()).toBe(true)
   })
 
-  it('未加载但已有请求在途（loading=true）→ 不重复 fetch，直接空态等待', async () => {
+  it('未加载但已有请求在途（loading=true）→ 先显示骨架、不重复 fetch，菜单返回后渲染 Tab', async () => {
     const store = makeStore({ loaded: false, loading: true, sections: [] })
     const { wrapper } = await mountAt('/system/console/org', store)
 
     expect(store.fetchMenus).not.toHaveBeenCalled()
+    // 菜单仍在加载：只能显示骨架，不能提前落“无权限/板块不存在”空态
+    expect(wrapper.find('.skeleton-stub').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="system-console-empty"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="system-console-menu-error"]').exists()).toBe(false)
+
+    // 共享 inflight 请求完成：store 状态响应式变化 → 骨架消失、Tab 正常渲染
+    store.sections = buildSections()
+    store.loaded = true
+    store.loading = false
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.find('.skeleton-stub').exists()).toBe(false)
+    expect(pane(wrapper, 'users-orgs').exists()).toBe(true)
+  })
+
+  it('在途请求最终失败 → 从骨架切到错误态，不显示无权限空态', async () => {
+    const store = makeStore({ loaded: false, loading: true, sections: [] })
+    const { wrapper } = await mountAt('/system/console/org', store)
+    expect(wrapper.find('.skeleton-stub').exists()).toBe(true)
+
+    store.loading = false
+    store.loadFailed = true
+    await flushPromises()
+    expect(wrapper.find('.skeleton-stub').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="system-console-menu-error"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="system-console-empty"]').exists()).toBe(false)
+    expect(store.fetchMenus).not.toHaveBeenCalled()
+  })
+
+  it('兜底 fetch 结束仍未加载且未失败 → 骨架收起，才允许落空态（不早退误报）', async () => {
+    const store = makeStore({ loaded: false, loading: false, loadFailed: false, sections: [] })
+    const { wrapper } = await mountAt('/system/console/org', store)
+
+    expect(store.fetchMenus).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.skeleton-stub').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="system-console-menu-error"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="system-console-empty"]').exists()).toBe(true)
   })
 

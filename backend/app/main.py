@@ -682,7 +682,10 @@ def _run_alembic_upgrade():
             from app.core.migration_helper import migrate_missing_columns
             from app.models.base import Base as ModelBase
 
-            migrate_missing_columns(engine, ModelBase)
+            # strict=True：禁用自动迁移 / inspector 失败 / 任一列或表补列失败都会抛
+            # RuntimeError，由外层 except 记 at_head=False（生产 fail-loud），绝不继续
+            # stamp —— 否则补列失败/被禁用的缺列库会被永久标成 head，迁移再也补不上。
+            migrate_missing_columns(engine, ModelBase, strict=True)
             alembic_command.stamp(cfg, "head")
             logger.info("Alembic stamp head 完成（跳过历史迁移重放）")
         else:

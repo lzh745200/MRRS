@@ -44,7 +44,7 @@ class TestExportReportLedger:
         db.query.side_effect = [
             MagicMock(all=lambda: orgs),
             MagicMock(all=lambda: users),
-            MagicMock(**{"limit.return_value.all.return_value": [rep]}),
+            MagicMock(**{"order_by.return_value.limit.return_value.all.return_value": [rep]}),
         ]
 
         rows = svc._export_report_ledger(db)
@@ -71,10 +71,13 @@ class TestExportReportLedger:
         db.query.side_effect = [
             MagicMock(all=lambda: []),
             MagicMock(all=lambda: []),
-            MagicMock(**{"limit.return_value.all.return_value": [rep]}),
+            MagicMock(**{"order_by.return_value.limit.return_value.all.return_value": [rep]}),
         ]
         rows = svc._export_report_ledger(db)
         assert rows[0]["source_org_code"] is None
+        assert svc._last_report_ledger_meta == {
+            "limit": 50000, "total": 1, "exported": 1, "truncated": False,
+        }
 
     def test_export_truncates_at_limit(self):
         """超过上限时只导出前 limit 条，并写告警（不 OOM、不静默丢数据）。"""
@@ -92,10 +95,13 @@ class TestExportReportLedger:
         db.query.side_effect = [
             MagicMock(all=lambda: []),
             MagicMock(all=lambda: []),
-            MagicMock(**{"limit.return_value.all.return_value": reps}),
+            MagicMock(**{"order_by.return_value.limit.return_value.all.return_value": reps}),
         ]
         rows = svc._export_report_ledger(db, limit=1)
         assert [r["report_code"] for r in rows] == ["R0"]
+        assert svc._last_report_ledger_meta == {
+            "limit": 1, "total": 2, "exported": 1, "truncated": True,
+        }
 
 
 class TestImportReportLedger:

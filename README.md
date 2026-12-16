@@ -1,14 +1,29 @@
 # 帮扶管理信息系统
 
-> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.6
+> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.7
 
-![Version](https://img.shields.io/badge/version-1.19.6-blue)
+![Version](https://img.shields.io/badge/version-1.19.7-blue)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20ARM64-orange)
-![Tests](https://img.shields.io/badge/tests-24%2C168-brightgreen)
+![Tests](https://img.shields.io/badge/tests-24%2C203-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
 
-## 本版亮点（v1.19.6）
+## 本版亮点（v1.19.7）
+
+- 🛡 **审计修复：账号开通包原子性**：确认导入先做用户名冲突预检（冲突返回 409，不留空组织 / 半成品账号），
+  凭据哈希强制 bcrypt（非法包 400 `AP_BAD_PACKAGE`）；导出失败清理本次残留的 `.apkg`；
+  非超管只能看到目标单位为本组织的导入回执。
+- 🧱 **启动 / 备份恢复补列不再静默 stamp**：`migrate_missing_columns(strict=True)` 对禁用自动迁移、
+  inspector 失败、任一列 / 表补列失败 fail-loud，不 stamp head（`at_head=False`）。
+- 📊 **数据同步上报台账截断可观测**：按 id 固定前缀导出，超过单次上限写入
+  `export_errors["report_ledger"]`，不再只写日志。
+- 🔐 **PII 解密失败降噪**：去重集合达 1000 上限后只再打一条 transition ERROR，其后新值降级 DEBUG。
+- 🧩 **前端对齐**：权限树补齐 17 条 `data:*` 旧别名（与后端 `LEGACY_ACTION_ALIAS` 一致）；
+  系统管理聚合页启动不再闪空态；账号包只读提示按实际只读授权页动态显示。
+- 🧹 **清理**：删除 4 个零引用 / 0 字节跟踪文件；`system/backup` 普通用户只读按既有约定保留。
+- 🧪 后端 **16,498** / 前端 **356 files / 7,710 tests** / Electron **23** 全绿；静态门禁 44/44。
+
+## 历史亮点（v1.19.6）
 
 - ✅ **复检修复收口**：前端 `src/api/request.ts` 刷新/CSRF 重试两条 token 回填路径补测（覆盖率恢复 100%）；
   旧库升级迁移补齐 `account_package_exports/receipts/attempts.sync_version` 幂等补列，
@@ -25,7 +40,7 @@
   部门级 admin 的数据范围在列表/导出/详情统一为「本组织及子树」（无会话时回退本组织）。
 - 🗺 **离线瓦片升级 `tiles-v2`**：内置瓦片与修复后的边界坐标系一致、补齐缺失的 11 县多部件几何；
   体积 −24.6 MB，注记避让比例尺/署名，全量重渲 86,945 张 0 失败。
-- 🧪 后端 **16,471** / 前端 **356 files / 7,697 tests** / Electron **23** 全绿；静态门禁 44/44。
+- 🧪 后端 **16,466** / 前端 **356 files / 7,697 tests** / Electron **23** 全绿；静态门禁 44/44。
 
 ## 历史亮点（v1.18.68）
 
@@ -411,8 +426,8 @@
 
 | 指标 | 结果 |
 |------|------|
-| 后端测试 | **16,471 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
-| 前端测试 | **7,697 passed**（356 个 `.test.ts`），0 失败 |
+| 后端测试 | **16,498 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
+| 前端测试 | **7,710 passed**（356 个 `.test.ts`），0 失败 |
 | 后端覆盖率 | **100%**（可覆盖集口径，门禁 `backend/.coveragerc` fail_under=100） |
 | 分支覆盖 | **100%**（`.coveragerc` `branch=True` 严格门禁 + 棘轮基线 100.0） |
 | 前端覆盖率 | **100%**（门禁 `vitest.config.ts` 12 组 glob 阈值 ×100） |
@@ -432,8 +447,8 @@
 | 深审台账 | OCR 2026-09-17 全量审查的 358 条 critical/high 已逐条复核（LIVE 337 条），本轮处置与遗留见 `deliverables/ocr-findings-ledger-2026-09-30.md` |
 | 真实 HTTP 探测 | 11 个探针脚本（`backend/tests/probe/`，覆盖认证/帮扶村/学校/经费/项目/政策/组织/报表/备份/审批/数据包），**与运行时刻/时区无关**（v1.12.11 起 `probe_r10` 的 `next_send_at` 断言按本地语义解析带偏移的 ISO） |
 
-> **本次全量验证**: 2026-12-16（v1.19.6 全量复检）— 后端 **16,471** 用例（CI 4 分片矩阵，0 skipped）、
-> 前端 **356 个 `.test.ts` / 7,697 用例**、
+> **本次全量验证**: 2026-12-17（v1.19.7 全量复检）— 后端 **16,498** 用例（CI 4 分片矩阵，0 skipped）、
+> 前端 **356 个 `.test.ts` / 7,710 用例**、
 > Electron 外壳 **23 用例**；质量门禁脚本 **44/44 PASS**。
 > 覆盖率门禁：后端行+分支 **100%**、前端 12 组 glob 阈值 **100%**（CI 实测，精确分母以 CI 报告为准）。
 > flake8 app 0 / vue-tsc 0 / 源码 eslint 0；Alembic 单 head；
@@ -522,10 +537,10 @@ cd frontend && npm install && npm run dev
 
 | 测试类型 | 工具 | 数量 | 覆盖范围 |
 |---------|------|------|---------|
-| 后端测试（全量） | pytest | 16,471（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
+| 后端测试（全量） | pytest | 16,498（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
 | 后端集成测试 | pytest | 8 套 | Auth/Users/Policies/Search/Audit/API |
 | 后端安全测试 | pytest | 3 套 | Data Isolation/Audit/Retry |
-| 前端单元测试 | Vitest | 7,697（356 文件） | API/Store/Component/Composable/Utils |
+| 前端单元测试 | Vitest | 7,710（356 文件） | API/Store/Component/Composable/Utils |
 | E2E 测试 | Playwright | 154+ 流程（17 个 spec） | Login/Dashboard/Projects/Approval/Funds/导航正确性/响应时间 |
 | 视觉回归 | Playwright | 44 个关键页面（DOM 结构快照，非像素；含 26 个 tab 与 4 个表单） | 工作台/帮扶村/项目/经费/一户一档/影像库/消费帮扶/系统管理/数据校验/大屏 等 |
 | UI Token 契约 | Vitest | `tests/unit/ui/ui-tokens.test.ts` | 主题 3 套/字号缩放/密度/高对比/简化/大屏字号档/全局类 |

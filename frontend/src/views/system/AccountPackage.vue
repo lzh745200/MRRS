@@ -243,11 +243,7 @@
                 当前模板：{{ appliedPresetLabel }}
               </span>
             </div>
-            <div v-if="readonlyPageCount" class="grant-hint grant-readonly-hint">
-              其中 {{ readonlyPageCount }} 个页面仅支持只读（不可设为可操作），预设已按只读授权：{{
-                readonlyPageLabels
-              }}
-            </div>
+            <div v-if="readonlyHint" class="grant-hint grant-readonly-hint">{{ readonlyHint }}</div>
             <el-scrollbar max-height="320px" class="grant-scroll">
               <div
                 v-for="section in authzCatalog?.sections || []"
@@ -757,7 +753,10 @@ function pageItem(item: AuthzPage | AuthzGroup): AuthzPage {
 
 function selectGrant(page: AuthzPage, value: string): void {
   // 套用模板后逐页改动 → 标记为“自定义”，但页面仍按超管勾选结果授权
-  if (appliedPresetLabel.value) appliedPresetLabel.value = '自定义'
+  if (appliedPresetLabel.value) {
+    appliedPresetLabel.value = '自定义'
+    appliedPreset.value = null
+  }
   if (!value) {
     delete grantSelections[page.key]
     return
@@ -778,10 +777,12 @@ function buildGrants(): Record<string, string> {
 }
 
 const appliedPresetLabel = ref('')
+const appliedPreset = ref<AuthzPreset | null>(null)
 
 function resetGrantSelections(): void {
   for (const key of Object.keys(grantSelections)) delete grantSelections[key]
   appliedPresetLabel.value = ''
+  appliedPreset.value = null
 }
 
 /** 快速授权：一键套用后端下发的预设（只读页在预设里已固定为 view） */
@@ -791,17 +792,31 @@ function applyPreset(preset: AuthzPreset): void {
     grantSelections[key] = level
   }
   appliedPresetLabel.value = preset.label
+  appliedPreset.value = preset
 }
 
-const readonlyPageCount = computed(
-  () => (authzCatalog.value?.pages || []).filter((page) => !canEditPage(page)).length
-)
+/** 当前实际“已按只读授权”的不可编辑页面：已选为只读，或当前预设 readonly_keys 声明的只读页 */
+const readonlyGrantedPages = computed(() => {
+  const pages = authzCatalog.value?.pages || []
+  const presetReadonly = appliedPreset.value
+    ? new Set(appliedPreset.value.readonly_keys)
+    : new Set<string>()
+  return pages.filter(
+    (page) =>
+      !canEditPage(page) && (presetReadonly.has(page.key) || grantSelections[page.key] === 'view')
+  )
+})
+const readonlyPageCount = computed(() => readonlyGrantedPages.value.length)
 const readonlyPageLabels = computed(() =>
-  (authzCatalog.value?.pages || [])
-    .filter((page) => !canEditPage(page))
-    .map((page) => page.label)
-    .join('、')
+  readonlyGrantedPages.value.map((page) => page.label).join('、')
 )
+/** 只读提示按实际授权/预设口径展示；未套预设不再出现“预设已按只读授权”的假声明 */
+const readonlyHint = computed(() => {
+  if (!readonlyPageCount.value) return ''
+  return appliedPreset.value
+    ? `当前模板包含 ${readonlyPageCount.value} 个仅支持只读的页面（不可设为可操作）：${readonlyPageLabels.value}`
+    : `已选授权包含 ${readonlyPageCount.value} 个仅支持只读的页面（不可设为可操作）：${readonlyPageLabels.value}`
+})
 
 function newAccount(role: 'admin' | 'user' | 'viewer' = 'admin'): AccountDraft {
   return {
@@ -1230,6 +1245,7 @@ defineExpose({
   selectedGrantCount,
   readonlyPageCount,
   readonlyPageLabels,
+  readonlyHint,
   appliedPresetLabel,
   applyPreset,
   buildGrants,

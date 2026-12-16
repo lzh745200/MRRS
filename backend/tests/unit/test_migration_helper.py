@@ -321,3 +321,152 @@ class TestMigrateMissingColumns:
             with patch("app.core.migration_helper.sa_inspect", return_value=inspector):
                 result = migrate_missing_columns(engine, model_base)
                 assert conn.execute.called
+
+
+# =========== strict 模式（stamp 前补列必须 fail-loud） ===========
+
+
+def _mock_add_column_env(*col_names):
+    """构造「一个已存在表缺列」的 mock 环境。"""
+    engine = Mock()
+    conn = Mock()
+    cm = MagicMock()
+    cm.__enter__.return_value = conn
+    engine.connect.return_value = cm
+    inspector = Mock()
+    inspector.has_table.return_value = True
+    inspector.get_columns.return_value = [{"name": "id"}]
+    model_base = Mock()
+    table_mock = Mock()
+    table_mock.name = "test_table"
+    col_mocks = []
+    for name in col_names:
+        col = Mock()
+        col.name = name
+        col.nullable = True
+        col_mocks.append(col)
+    table_mock.c = {col.name: col for col in col_mocks}
+    col_id_mock = MagicMock()
+    col_id_mock.name = "id"
+    table_mock.columns = [col_id_mock, *col_mocks]
+    model_base.metadata.tables = {"test_table": table_mock}
+    return engine, conn, inspector, model_base
+
+
+def _mock_up_to_date_env():
+    """构造「表已是最新、无缺列」的 mock 环境。"""
+    engine = Mock()
+    inspector = Mock()
+    inspector.has_table.return_value = True
+    inspector.get_columns.return_value = [{"name": "id"}, {"name": "name"}]
+    model_base = Mock()
+    col_id = Mock()
+    col_id.name = "id"
+    col_name = Mock()
+    col_name.name = "name"
+    table_mock = Mock()
+    table_mock.name = "test_table"
+    table_mock.columns = [col_id, col_name]
+    model_base.metadata.tables = {"test_table": table_mock}
+    return engine, inspector, model_base
+
+
+class TestStrictMode:
+    def test_strict_raises_when_auto_migration_disabled(self, monkeypatch):
+        from app.core.migration_helper import migrate_missing_columns
+        monkeypatch.setenv("DISABLE_AUTO_MIGRATION", "1")
+        with pytest.raises(RuntimeError, match="DISABLE_AUTO_MIGRATION=1"):
+            migrate_missing_columns(Mock(), Mock(), strict=True)
+
+    def test_strict_raises_when_inspector_fails(self):
+        from app.core.migration_helper import migrate_missing_columns
+        with patch("app.core.migration_helper.sa_inspect", side_effect=RuntimeError("inspect failed")):
+            with pytest.raises(RuntimeError, match="failed to create inspector"):
+                migrate_missing_columns(Mock(), Mock(), strict=True)
+
+    def test_strict_raises_when_column_add_fails(self):
+        from app.core.migration_helper import migrate_missing_columns
+        engine, _conn, inspector, model_base = _mock_add_column_env("new_col")
+        with patch("app.core.migration_helper.sa_inspect", return_value=inspector):
+            with patch("app.core.migration_helper._sqlite_col_spec", side_effect=ValueError("bad col")):
+                with pytest.raises(RuntimeError, match=r"Schema migration incomplete: 0 column"):
+                    migrate_missing_columns(engine, model_base, strict=True)
+
+    def test_strict_raises_when_only_some_columns_added(self):
+        from app.core.migration_helper import migrate_missing_columns
+        engine, conn, inspector, model_base = _mock_add_column_env("a_new", "b_new")
+        with patch("app.core.migration_helper.sa_inspect", return_value=inspector):
+            with patch(
+                "app.core.migration_helper._sqlite_col_spec",
+                side_effect=[("INTEGER", "DEFAULT 0"), ValueError("bad col")],
+            ):
+                with pytest.raises(RuntimeError, match=r"1 column\(s\) added, 1 failed"):
+                    migrate_missing_columns(engine, model_base, strict=True)
+        assert conn.execute.call_count == 1
+
+    def test_strict_raises_on_unexpected_column_error(self):
+        from app.core.migration_helper import migrate_missing_columns
+        engine, _conn, inspector, model_base = _mock_add_column_env("new_col")
+        with patch("app.core.migration_helper.sa_inspect", return_value=inspector):
+            with patch("app.core.migration_helper._sqlite_col_spec", side_effect=RuntimeError("boom")):
+                with pytest.raises(RuntimeError, match="Schema migration incomplete"):
+                    migrate_missing_columns(engine, model_base, strict=True)
+
+    def test_default_reraises_unexpected_column_error(self):
+        from app.core.migration_helper import migrate_missing_columns
+        engine, _conn, inspector, model_base = _mock_add_column_env("new_col")
+        with patch("app.core.migration_helper.sa_inspect", return_value=inspector):
+            with patch("app.core.migration_helper._sqlite_col_spec", side_effect=RuntimeError("boom")):
+                with pytest.raises(RuntimeError, match="boom"):
+                    migrate_missing_columns(engine, model_base)
+
+    def test_strict_raises_when_table_processing_fails(self):
+        from app.core.migration_helper import migrate_missing_columns
+        engine = Mock()
+        inspector = Mock()
+        inspector.has_table.side_effect = KeyError("bad table")
+        model_base = Mock()
+        model_base.metadata.tables = {"bad_table": Mock()}
+        with patch("app.core.migration_helper.sa_inspect", return_value=inspector):
+            with pytest.raises(RuntimeError, match=r"1 table\(s\) failed"):
+                migrate_missing_columns(engine, model_base, strict=True)
+
+    def test_strict_raises_on_unexpected_table_error(self):
+        from app.core.migration_helper import migrate_missing_columns
+        engine = Mock()
+        inspector = Mock()
+        inspector.has_table.side_effect = RuntimeError("inspect boom")
+        model_base = Mock()
+        model_base.metadata.tables = {"bad_table": Mock()}
+        with patch("app.core.migration_helper.sa_inspect", return_value=inspector):
+            with pytest.raises(RuntimeError, match="Schema migration incomplete"):
+                migrate_missing_columns(engine, model_base, strict=True)
+
+    def test_default_reraises_unexpected_table_error(self):
+        from app.core.migration_helper import migrate_missing_columns
+        engine = Mock()
+        inspector = Mock()
+        inspector.has_table.side_effect = RuntimeError("inspect boom")
+        model_base = Mock()
+        model_base.metadata.tables = {"bad_table": Mock()}
+        with patch("app.core.migration_helper.sa_inspect", return_value=inspector):
+            with pytest.raises(RuntimeError, match="inspect boom"):
+                migrate_missing_columns(engine, model_base)
+
+    def test_strict_returns_none_when_up_to_date(self):
+        from app.core.migration_helper import migrate_missing_columns
+        engine, inspector, model_base = _mock_up_to_date_env()
+        with patch("app.core.migration_helper.sa_inspect", return_value=inspector):
+            with patch.object(engine, "connect") as mock_connect:
+                result = migrate_missing_columns(engine, model_base, strict=True)
+                assert result is None
+                mock_connect.assert_not_called()
+
+    def test_strict_returns_none_when_add_succeeds(self):
+        from app.core.migration_helper import migrate_missing_columns
+        engine, conn, inspector, model_base = _mock_add_column_env("new_col")
+        with patch("app.core.migration_helper.sa_inspect", return_value=inspector):
+            with patch("app.core.migration_helper._sqlite_col_spec", return_value=("INTEGER", "DEFAULT 0")):
+                result = migrate_missing_columns(engine, model_base, strict=True)
+                assert result is None
+                assert conn.execute.called

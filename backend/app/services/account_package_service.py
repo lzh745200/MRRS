@@ -46,6 +46,8 @@ from app.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
+_BCRYPT_PREFIXES = ("$2a$", "$2b$", "$2y$")
+
 
 class AccountPackageBusinessError(RuntimeError):
     def __init__(self, message: str, *, code: str, status: int = 400):
@@ -103,6 +105,14 @@ def _inspect_or_fail(raw: bytes) -> Dict[str, Any]:
         raise AccountPackageBusinessError(
             "账号包自检失败（详见服务端日志）", code="AP_BAD_PACKAGE", status=500
         ) from exc
+
+
+def _discard_package_file_quietly(path: Path) -> None:
+    """清理本次新建的失败包文件；清理失败只记日志，不掩盖原始错误。"""
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        logger.warning("清理失败的账号包文件出错: %s", path, exc_info=True)
 
 
 def _commit_or_fail(db: Session, record: Any) -> None:
@@ -270,12 +280,16 @@ def _validated_accounts(
         scope = str(item.get("data_scope") or "org")
         if role not in ACCOUNT_PACKAGE_ROLES or scope not in ACCOUNT_PACKAGE_DATA_SCOPES:
             raise AccountPackageBusinessError("账号角色或数据范围非法", code="AP_INVALID_ROLE")
-        # 凭据哈希必填：空串会在建号时被数据库拒绝，但那会被误映射成
-        # “用户名已存在”（AP_USERNAME_TAKEN），排障方向完全错误。
+        # 凭据哈希必填且必须是 bcrypt：空串/明文会在建号时被拒，此前会被
+        # 误映射成“用户名已存在”（AP_USERNAME_TAKEN），排障方向完全错误。
         credential_hash = str(item.get("credential_hash") or "").strip()
         if not credential_hash:
             raise AccountPackageBusinessError(
                 "包内账号缺少凭据哈希", code="AP_BAD_PACKAGE", status=400
+            )
+        if not credential_hash.startswith(_BCRYPT_PREFIXES):
+            raise AccountPackageBusinessError(
+                "包内账号凭据哈希格式非法（需 bcrypt）", code="AP_BAD_PACKAGE", status=400
             )
         cleaned.append(
             {
@@ -288,6 +302,16 @@ def _validated_accounts(
             }
         )
     return cleaned
+
+
+def _assert_no_username_conflict(db: Session, accounts: List[Dict[str, Any]]) -> None:
+    """本机用户名冲突必须在建组织之前拒绝，避免失败记录提交出组织/账号半成品。"""
+    usernames = [item["username"] for item in accounts]
+    existing_username = db.query(User.username).filter(User.username.in_(usernames)).first()
+    if existing_username is not None:
+        raise AccountPackageBusinessError(
+            f"用户名已存在: {existing_username[0]}", code="AP_USERNAME_TAKEN", status=409
+        )
 
 
 def _credential_valid_days(manifest: Dict[str, Any]) -> int:
@@ -480,23 +504,31 @@ class AccountPackageService:
                 Organization.id == issued_by.organization_id
             ).first()
         path = self.package_path(package_id)
-        _write_or_fail(path, raw)
-        head = _inspect_or_fail(raw)
-        record = AccountPackageExport(
-            package_id=package_id,
-            format_version=1,
-            issuer_org_code=getattr(issuer_org, "code", None) or "",
-            issuer_user_id=getattr(issued_by, "id", None),
-            target_org_code=organization_code,
-            binding_mode="machine",
-            target_machine_code=_normalize_machine(target_machine_code),
-            kdf_iterations=settings.ACCOUNT_PACKAGE_KDF_ITERATIONS,
-            payload_sha256=head["manifest_sha256"],
-            expires_at=datetime.fromisoformat(manifest["expires_at"]) if manifest.get("expires_at") else None,
-            state="active",
-            meta={"item_count": len(items), "grant_count": len(grants), "package_password_set": True},
-        )
-        _commit_or_fail(self.db, record)
+        existed = path.exists()
+        try:
+            _write_or_fail(path, raw)
+            head = _inspect_or_fail(raw)
+            record = AccountPackageExport(
+                package_id=package_id,
+                format_version=1,
+                issuer_org_code=getattr(issuer_org, "code", None) or "",
+                issuer_user_id=getattr(issued_by, "id", None),
+                target_org_code=organization_code,
+                binding_mode="machine",
+                target_machine_code=_normalize_machine(target_machine_code),
+                kdf_iterations=settings.ACCOUNT_PACKAGE_KDF_ITERATIONS,
+                payload_sha256=head["manifest_sha256"],
+                expires_at=datetime.fromisoformat(manifest["expires_at"]) if manifest.get("expires_at") else None,
+                state="active",
+                meta={"item_count": len(items), "grant_count": len(grants), "package_password_set": True},
+            )
+            _commit_or_fail(self.db, record)
+        except Exception:
+            # 写文件/自检/台账落库任一步失败都不得留下本次新建的孤儿 .apkg；
+            # 若同名包此前已存在则保留（不得误删已有文件）。
+            if not existed:
+                _discard_package_file_quietly(path)
+            raise
         return {
             "package_id": package_id,
             "file_name": path.name,
@@ -655,6 +687,10 @@ class AccountPackageService:
         accounts = _validated_accounts(manifest, grants)
         valid_days = _credential_valid_days(manifest)
 
+        # 本机用户名冲突必须在建组织之前拒绝：此前拖到建号时才抛 ValueError，
+        # 已 flush 的组织/前序账号会被失败记录 committed，形成半成品。
+        _assert_no_username_conflict(self.db, accounts)
+
         from app.services.organization_code_service import OrganizationCodeService
 
         code = str(manifest.get("organization_code") or "")
@@ -713,6 +749,7 @@ class AccountPackageService:
                     commit=False,
                 ))
             except ValueError as exc:
+                self.db.rollback()
                 raise AccountPackageBusinessError(str(exc), code="AP_USERNAME_TAKEN", status=409) from exc
 
         # 只有包内授权非空才激活矩阵；空 grants 绝不能把组织切到“仅授权矩阵可见”。
@@ -775,19 +812,31 @@ class AccountPackageService:
         return query.order_by(AccountPackageExport.id.desc()).limit(limit).all()
 
     def list_receipts(
-        self, limit: int = 200, offset: int = 0
+        self,
+        limit: int = 200,
+        offset: int = 0,
+        target_org_code: Optional[str] = None,
     ) -> List[AccountPackageReceipt]:
-        """回执列表（分页）；默认 200 条，避免台账增长后整表读入内存。"""
+        """回执列表（分页）；默认 200 条，避免台账增长后整表读入内存。
+
+        ``target_org_code`` 非空时仅返回该目标单位的回执（普通管理员越权隔离）；
+        ``None`` 表示不过滤（超管全量）。
+        """
+        query = self.db.query(AccountPackageReceipt)
+        if target_org_code is not None:
+            query = query.filter(AccountPackageReceipt.target_org_code == target_org_code)
         return (
-            self.db.query(AccountPackageReceipt)
-            .order_by(AccountPackageReceipt.id.desc())
+            query.order_by(AccountPackageReceipt.id.desc())
             .offset(max(0, int(offset)))
             .limit(int(limit))
             .all()
         )
 
-    def count_receipts(self) -> int:
-        return int(self.db.query(AccountPackageReceipt.id).count() or 0)
+    def count_receipts(self, target_org_code: Optional[str] = None) -> int:
+        query = self.db.query(AccountPackageReceipt.id)
+        if target_org_code is not None:
+            query = query.filter(AccountPackageReceipt.target_org_code == target_org_code)
+        return int(query.count() or 0)
 
     def revoke(self, package_id: str, reason: str) -> AccountPackageExport:
         record = self.db.query(AccountPackageExport).filter(

@@ -5,7 +5,7 @@
  * - view/edit 勾选切换 → 权限码增删 + change emit
  * - disabled、状态文案（不可见/只读/完全访问）
  */
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
 import { h, cloneVNode } from 'vue'
 import { mount, enableAutoUnmount } from '@vue/test-utils'
 import PermissionTreePanel from '@/components/permission/PermissionTreePanel.vue'
@@ -181,5 +181,42 @@ describe('PermissionTreePanel.vue', () => {
     expect(emitted).not.toContain('village:read')
     expect(emitted).not.toContain('user:manage')
     expect(emitted).not.toContain('villages:manage')
+  })
+
+  it('data:view 只读回显：仅勾业务数据模块，不波及用户/组织/系统模块', () => {
+    const wrapper = mountPanel({ permissions: ['data:view'] })
+    const boxes = wrapper.findAll('input.stub-checkbox')
+    // villages(1)/projects(2)/funds(3)/policies(4)/schools(5)/analytics(7)：查看勾选、编辑未勾
+    for (const row of [1, 2, 3, 4, 5, 7]) {
+      expect(boxes[row * 2].element.checked).toBe(true)
+      expect(boxes[row * 2 + 1].element.checked).toBe(false)
+    }
+    // users-orgs(0)/organizations(6)/audit(8)/backup(9)/system(10) 不在 data:* 范围内
+    for (const row of [0, 6, 8, 9, 10]) {
+      expect(boxes[row * 2].element.checked).toBe(false)
+      expect(boxes[row * 2 + 1].element.checked).toBe(false)
+    }
+  })
+
+  it('data:view + data:edit 回显为可编辑，取消单模块查看后按别名展开回写规范码', async () => {
+    const wrapper = mountPanel({ permissions: ['data:view', 'data:edit'] })
+    const boxes = wrapper.findAll('input.stub-checkbox')
+    for (const row of [1, 2, 3, 4, 5, 7]) {
+      expect(boxes[row * 2].element.checked).toBe(true)
+      expect(boxes[row * 2 + 1].element.checked).toBe(true)
+    }
+
+    // 取消 projects 查看：仅移除 projects 的 read/write，其余展开的规范码保留
+    await boxes[4].setValue(false)
+    const emitted = wrapper.emitted('change')!.at(-1)![0] as string[]
+    expect(emitted).not.toContain('projects:read')
+    expect(emitted).not.toContain('projects:write')
+    expect(emitted).toContain('villages:read')
+    expect(emitted).toContain('villages:write')
+    expect(emitted).toContain('analytics:read')
+    expect(emitted).toContain('report-export:read')
+    expect(emitted).toContain('report-templates:read')
+    expect(emitted).not.toContain('data:view')
+    expect(emitted).not.toContain('data:edit')
   })
 })

@@ -288,8 +288,17 @@ def list_account_package_receipts(
 ):
     service = AccountPackageService(db)
     try:
-        rows = service.list_receipts(limit=limit, offset=offset)
-        total = service.count_receipts()
+        # 普通管理员只能看到本组织作为目标单位的回执；超管可看全量。
+        target_org_code: Optional[str] = None
+        if not is_superuser(_current_user):
+            org = db.query(Organization).filter(
+                Organization.id == getattr(_current_user, "organization_id", None)
+            ).first()
+            target_org_code = getattr(org, "code", None) or "__none__"
+        rows = service.list_receipts(
+            limit=limit, offset=offset, target_org_code=target_org_code
+        )
+        total = service.count_receipts(target_org_code=target_org_code)
         items = [row.to_dict(camel_case=False) for row in rows]
     except (SQLAlchemyError, RuntimeError):  # 回执读取失败给可读错误码而非裸 500
         logger.warning("读取账号包导入回执失败", exc_info=True)

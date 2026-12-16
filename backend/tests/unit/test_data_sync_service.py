@@ -146,6 +146,39 @@ class TestDataSyncService:
                             assert "supported_villages" in result["errors"]
 
     @pytest.mark.asyncio
+    async def test_export_incremental_report_ledger_truncation_is_reported(self, service):
+        """台账截断必须进导出结果/同步日志，不能只写日志后仍报成功。"""
+        with patch("app.services.data_sync_service.get_db") as mock_get_db:
+            db = MagicMock()
+            mock_get_db.return_value = iter([db])
+            with patch.object(service, "_export_table_data", return_value=[]):
+                def _mark_truncated(_db):
+                    service._last_report_ledger_meta = {
+                        "limit": 2,
+                        "total": 3,
+                        "exported": 2,
+                        "truncated": True,
+                    }
+                    return []
+
+                with patch.object(
+                    service, "_export_report_ledger", side_effect=_mark_truncated
+                ):
+                    with patch.object(service, "_save_export_package") as mock_save:
+                        mock_save.return_value = Path("/tmp/test_sync/truncated.zip")
+                        with patch.object(Path, "exists", return_value=True):
+                            with patch.object(Path, "stat") as ms:
+                                ms.return_value.st_size = 10
+                                from app.services.data_sync_service import ExportConfig
+                                result = service.export_incremental(
+                                    ExportConfig(since=None, modules=[])
+                                )
+
+        assert result["success"] is False
+        assert "上报台账共 3 条" in result["errors"]["report_ledger"]
+        assert "仅导出前 2 条" in result["errors"]["report_ledger"]
+
+    @pytest.mark.asyncio
     async def test_export_incremental_failure_status_is_committed(self, service):
         """部分表导出失败时，sync_log.status="failed" 必须真正提交（不得随 close 回滚）。"""
         with patch("app.services.data_sync_service.get_db") as mock_get_db:

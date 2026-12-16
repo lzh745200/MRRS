@@ -213,3 +213,77 @@ class TestDecryptFailureNoiseAndDedup:
         errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
         assert len(errors) == 1, "reset 后同一值必须能再次告警"
         assert pc.decrypt_failure_stats()["distinct_values"] == 1
+
+    def test_cap_reached_logs_transition_error_then_new_values_are_debug(
+        self, _isolated_key, caplog, monkeypatch
+    ):
+        """B4：去重集合达上界后，新指纹不得再逐个打 ERROR（只打一条 transition）。
+
+        2026-12-16 的降噪只覆盖「重复值」；达上限后每个**新**密文仍走 logger.error，
+        密钥漂移时新值越多 ERROR 越多 —— 每请求 ERROR 风暴只是换了入口。要求：
+        cap 内首见各 1 条 ERROR，第 cap+1 个新值打唯一一条「已达上限」ERROR，
+        其后的新值全部 DEBUG；count / distinct_capped 语义不变。
+        """
+        import logging
+
+        from app.core import pii_crypto as pc
+
+        monkeypatch.setattr(pc, "_DECRYPT_FAILURE_CAP", 3)
+        pc.reset_decrypt_failure_stats()
+        cts = [pc.encrypt_pii("138001380%02d" % i) for i in range(8)]
+        pc.reset_key_cache()
+        with caplog.at_level(logging.DEBUG, logger="app.core.pii_crypto"):
+            with patch.object(pc, "_load_key", side_effect=lambda: b"\x01" * 64):
+                for ct in cts:
+                    pc.decrypt_pii(ct)
+
+        errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+        debugs = [r for r in caplog.records if r.levelno == logging.DEBUG]
+        assert len(errors) == 4, "cap=3：3 条首见 ERROR + 1 条达上限 transition ERROR"
+        assert "上限" in errors[-1].getMessage(), "transition ERROR 必须说明去重已达上限"
+        assert len(debugs) == 4, "超上限的后续新值必须降级 DEBUG，不再逐个刷 ERROR"
+        stats = pc.decrypt_failure_stats()
+        assert stats["count"] == 8, "调用次数必须照常累计"
+        assert stats["distinct_values"] == 3
+        assert stats["distinct_capped"] is True
+        assert len(pc._seen_failure_fingerprints) == 3
+
+        # 已达上限后再次失败这批值（既有值）也不得新增任何 ERROR。
+        caplog.clear()
+        with caplog.at_level(logging.ERROR, logger="app.core.pii_crypto"):
+            with patch.object(pc, "_load_key", side_effect=lambda: b"\x01" * 64):
+                for ct in cts:
+                    pc.decrypt_pii(ct)
+        assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+        assert pc.decrypt_failure_stats()["count"] == 16
+
+    def test_reset_clears_cap_transition_alert_so_it_can_fire_again(
+        self, _isolated_key, caplog, monkeypatch
+    ):
+        """reset 必须一并清掉「达上限已告警」标记，否则新一批失败永远不再提示截断。"""
+        import logging
+
+        from app.core import pii_crypto as pc
+
+        monkeypatch.setattr(pc, "_DECRYPT_FAILURE_CAP", 2)
+        cts = [pc.encrypt_pii("137001370%02d" % i) for i in range(4)]
+        pc.reset_key_cache()
+        with patch.object(pc, "_load_key", side_effect=lambda: b"\x01" * 64):
+            with caplog.at_level(logging.ERROR, logger="app.core.pii_crypto"):
+                for ct in cts:
+                    pc.decrypt_pii(ct)
+        first_errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+        assert len(first_errors) == 3, "cap=2：2 条首见 + 1 条达上限 transition"
+
+        pc.reset_decrypt_failure_stats()
+        caplog.clear()
+        with patch.object(pc, "_load_key", side_effect=lambda: b"\x01" * 64):
+            with caplog.at_level(logging.ERROR, logger="app.core.pii_crypto"):
+                for ct in cts:
+                    pc.decrypt_pii(ct)
+        second_errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+        assert len(second_errors) == 3, "reset 后达上限 transition 必须能再次告警"
+        stats = pc.decrypt_failure_stats()
+        assert stats["count"] == 4
+        assert stats["distinct_values"] == 2
+        assert stats["distinct_capped"] is True

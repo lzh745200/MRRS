@@ -433,3 +433,98 @@ def test_export_authorization_error_maps_to_400(client, api_env):
         assert r.json()["detail"]["code"] == "AP_GRANT_INVALID"
     finally:
         app.dependency_overrides.clear()
+
+
+def test_receipts_are_scoped_to_non_super_admin_org(client, api_env):
+    from app.models.account_package import AccountPackageReceipt
+
+    db = _db()
+    root = _org(db)
+    org_a = _org(db, "520100", "甲局", root, "2")
+    _org(db, "520200", "乙局", root, "2")
+    for package_id, target_org_code in (
+        ("pkg-a1", "520100"),
+        ("pkg-a2", "520100"),
+        ("pkg-b1", "520200"),
+    ):
+        db.add(AccountPackageReceipt(
+            package_id=package_id,
+            machine_code="MC-API-123",
+            target_org_code=target_org_code,
+            state="used",
+        ))
+    db.commit()
+    admin_a = SimpleNamespace(
+        id=2, username="admin_a", role="admin", is_superuser=False, organization_id=org_a.id
+    )
+    superuser = SimpleNamespace(
+        id=1, username="root", role="super_admin", is_superuser=True, organization_id=root.id
+    )
+    _use_db(db, admin_a)
+    try:
+        scoped = client.get("/api/v1/account-packages/receipts?limit=1&offset=1")
+        assert scoped.status_code == 200, scoped.text
+        payload = scoped.json()["data"]
+        assert payload["total"] == 2
+        assert payload["limit"] == 1
+        assert payload["offset"] == 1
+        assert [item["package_id"] for item in payload["items"]] == ["pkg-a1"]
+        assert all(item["target_org_code"] == "520100" for item in payload["items"])
+
+        # 超管不受组织过滤：全量 3 条。
+        app.dependency_overrides[get_current_user] = lambda: superuser
+        all_rows = client.get("/api/v1/account-packages/receipts?limit=10&offset=0")
+        assert all_rows.status_code == 200, all_rows.text
+        all_payload = all_rows.json()["data"]
+        assert all_payload["total"] == 3
+        assert {item["package_id"] for item in all_payload["items"]} == {"pkg-a1", "pkg-a2", "pkg-b1"}
+
+        # 普通管理员无组织时不得回退为全量。
+        app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+            id=3, username="orphan_admin", role="admin", is_superuser=False, organization_id=None
+        )
+        orphan = client.get("/api/v1/account-packages/receipts")
+        assert orphan.status_code == 200, orphan.text
+        assert orphan.json()["data"]["total"] == 0
+        assert orphan.json()["data"]["items"] == []
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_export_commit_failure_cleans_file_and_records_attempt(client, api_env, monkeypatch):
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.models.account_package import AccountPackageAttempt, AccountPackageExport
+
+    source = _db()
+    root = _org(source)
+    _org(source, "520100", "市局", root, "2")
+    admin = SimpleNamespace(id=1, username="root", role="super_admin", is_superuser=True, organization_id=root.id)
+    _use_db(source, admin)
+    original_commit = source.commit
+    calls = {"n": 0}
+
+    def _commit_once_fails():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise SQLAlchemyError("disk full")
+        return original_commit()
+
+    monkeypatch.setattr(source, "commit", _commit_once_fails)
+    try:
+        r = client.post("/api/v1/account-packages/export", json={
+            "organization_code": "520100", "organization_name": "市局", "parent_code": "520000",
+            "admin_username": "commit_admin", "admin_full_name": "落库失败",
+            "target_machine_code": "MC-API-123", "package_password": "passw0rd-pass",
+            "grants": {"projects": "view"},
+        })
+        assert r.status_code == 500, r.text
+        assert r.json()["detail"]["code"] == "AP_DB_ERROR"
+        assert list(api_env.glob("account-package-*.apkg")) == []
+        assert source.query(AccountPackageExport).count() == 0
+        attempt = source.query(AccountPackageAttempt).filter(
+            AccountPackageAttempt.subject_key == "export:1"
+        ).first()
+        assert attempt is not None and attempt.fail_count == 1
+    finally:
+        app.dependency_overrides.clear()

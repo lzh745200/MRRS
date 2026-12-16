@@ -94,6 +94,11 @@ def encrypt_pii(value: Optional[str]) -> Optional[str]:
 #:    明文恒得同一密文，故去重密文数 ≈ 去重明文数），这才是「解不开多少个字段」。
 #:    指纹用 SHA-256 前 16 位、只驻进程内存不落盘（不存密文本体，无新增泄漏面），
 #:    并设上界防内存增长；超上界后置 ``distinct_capped`` 标记，避免把截断值误读成全量。
+#:
+#: 3. **达上限后的二次日志风暴**（2026-12-17）：去重集合满后原实现仍对每个**新**
+#:    指纹打 ERROR —— 密钥漂移时新值越多 ERROR 越多，每请求 ERROR 风暴只是换了
+#:    入口。改为达上限时只打一条 transition ERROR，其后新值降级 DEBUG（``count``
+#:    与 ``distinct_capped`` 照常维护）。
 _DECRYPT_FAILURE_CAP = 1000
 _decrypt_failures: dict = {
     "count": 0,
@@ -104,6 +109,8 @@ _decrypt_failures: dict = {
 }
 #: 已见过的失败密文指纹（SHA-256 前 16 位）。仅驻内存，上界 ``_DECRYPT_FAILURE_CAP``。
 _seen_failure_fingerprints: set = set()
+#: 去重集合达上界后是否已打过一次「已截断」ERROR（避免每个新值继续刷 ERROR）。
+_decrypt_cap_alerted: bool = False
 
 
 def decrypt_failure_stats() -> dict:
@@ -120,6 +127,8 @@ def decrypt_failure_stats() -> dict:
 
 def reset_decrypt_failure_stats() -> None:
     """清零统计（测试用 / 密钥修复后由运维动作调用）。"""
+    global _decrypt_cap_alerted
+
     _decrypt_failures.update(
         {
             "count": 0,
@@ -130,6 +139,7 @@ def reset_decrypt_failure_stats() -> None:
         }
     )
     _seen_failure_fingerprints.clear()
+    _decrypt_cap_alerted = False
 
 
 def decrypt_pii(value: Optional[str]) -> Optional[str]:
@@ -139,8 +149,11 @@ def decrypt_pii(value: Optional[str]) -> Optional[str]:
     供诊断包/预检暴露「密钥漂移」这一现场事实。
 
     2026-12-16：失败日志按密文去重降噪（同一值只在首次打 ERROR），并累计去重后的
-    受影响值数量。详见模块级 ``_decrypt_failures`` 注释。
+    受影响值数量。2026-12-17：去重集合达上限后只再打一条「已截断」ERROR，之后
+    新值降级 DEBUG（见模块级 ``_decrypt_failures`` 注释）。
     """
+    global _decrypt_cap_alerted
+
     # 先排除 None：mypy 无法从 is_encrypted 收窄 Optional，且 None 本就该原样返回
     if value is None or not is_encrypted(value):
         return value
@@ -167,14 +180,24 @@ def decrypt_pii(value: Optional[str]) -> Optional[str]:
             # 同一值重复失败（最常见于每次请求都加载 User.phone）：降级 DEBUG，
             # 否则日志按请求数线性暴涨，把真正有用的信号淹没。
             logger.debug("PII 字段解密失败（该值此前已告警，降噪）: %s", reason)
-        else:
-            if len(_seen_failure_fingerprints) < _DECRYPT_FAILURE_CAP:
-                _seen_failure_fingerprints.add(fingerprint)
-                _stats["distinct_values"] = len(_seen_failure_fingerprints)
-            else:
-                # 已达上界：不再增长内存，标记截断，仍打 ERROR 保证新值不漏告警。
-                _stats["distinct_capped"] = True
+        elif len(_seen_failure_fingerprints) < _DECRYPT_FAILURE_CAP:
+            _seen_failure_fingerprints.add(fingerprint)
+            _stats["distinct_values"] = len(_seen_failure_fingerprints)
             logger.error("PII 字段解密失败（密钥不匹配或数据损坏）: %s", reason)
+        else:
+            # 已达上界：不再增长内存，标记截断。只在上限**首次**被突破时打一条
+            # ERROR 说明后续新值不再逐个告警；其后新值降级 DEBUG，避免换个入口
+            # 继续每请求刷 ERROR。count 仍如实累计。
+            _stats["distinct_capped"] = True
+            if _decrypt_cap_alerted:
+                logger.debug("PII 字段解密失败（去重已满，新值降噪）: %s", reason)
+            else:
+                _decrypt_cap_alerted = True
+                logger.error(
+                    "PII 字段解密失败去重已达上限 %d，后续新值不再逐个告警（仍计入 count）: %s",
+                    _DECRYPT_FAILURE_CAP,
+                    reason,
+                )
         return value
 
 

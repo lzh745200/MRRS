@@ -5109,4 +5109,52 @@ VERSION_HISTORY_DATA = [
             ),
         ],
     },
+    {
+        "version": "1.19.7",
+        "date": "2026-12-17",
+        "description": "全仓审计修复：账号包原子性与回执隔离 + 启动补列 fail-loud + 同步截断可观测 + PII 降噪与前端权限别名对齐",
+        "features": [
+            "账号开通包 confirm 半成品 / 误报错误码（services/account_package_service.py）",
+            "账号包导出失败残留文件：写文件 / 自检 / 台账落库任一步失败时清理本次新建的 .apkg（同名文件本就存在时保留不删；unlink 失败仅告警，不掩盖原始错误）。",
+            (
+                "账号包导入回执越权读取（GET /account-packages/receipts）：非超管只返回目标单位(target_org_code) 为本组织的回执，rows 与 total 同"
+                "口径；无组织返回空集；超管全量不变。"
+            ),
+            (
+                "启动 / 恢复补列失败仍 stamp head（core/migration_helper.py、main.py、backup_service.py）：新增 migrate_missing"
+                "_columns(..., strict=True)，禁用自动迁移 / inspector 失败 / 任一列或表补列失败都抛 RuntimeError；"
+            ),
+            (
+                "数据同步上报台账截断静默（services/data_sync_service.py）：导出前查询改为ORDER BY id 的固定前缀，超过单次上限时把「共 N 条 / 仅导前 M 条」"
+                "写入export_errors[\"report_ledger\"]（同步结果可感知失败/缺失），不再只写日志。"
+            ),
+            (
+                "PII 解密失败日志二次风暴（core/pii_crypto.py）：去重集合达到 1000 上限后只再打一条transition ERROR，其后新值降级 DEBUG（count / d"
+                "istinct_capped 照常累计，reset 复位告警标志）。"
+            ),
+            (
+                "前端权限树 data:* 旧别名与后端对齐（constants/permissionCatalog.ts）：canonicalizePermissions 识别 17 条 legacy 别"
+                "名（data:view / data:create / data:edit /data:delete / data:export / data:import / data:approve:"
+                "*），与后端LEGACY_ACTION_ALIAS 完全一致…"
+            ),
+            (
+                "系统管理聚合页启动闪空态（SystemConsole.vue）：booting 改 computed（menuSettled +menuStore.loading），加载失败仍显示错误态并"
+                "可重试。"
+            ),
+            "账号包页只读提示与预设一致（AccountPackage.vue）：只读提示按实际只读授权页（预设只读页 ∪ 手选 view 的不可编辑页）动态显示，不再无条件声称“预设已按只读授权”。",
+            (
+                "仓库清理：删除 4 个零引用 / 0 字节跟踪文件（.scratch/w25-audit/pageheader.txt2、backend/.tmp_schema_check.py、back"
+                "end/tests/unit/test_coverage_gap_batch6.py、frontend/.npmrc）。"
+            ),
+            (
+                "技术债棘轮基线 +2（已说明理由）：宽泛异常捕获（Exception 级）831 → 833 ——① account_package_service.export_package 写文件 "
+                "/ 自检 / 落库任一步失败时须清理本次新建.apkg 并原样重抛（源码同行已注明捕获理由）；② migration_helper strict=True须把未知表级异常转为 Runtim"
+                "eError。"
+            ),
+            (
+                "审计未改项：system/backup 读端点的普通用户只读访问按既有产品约定保留（menus.py 注释与用户备份管理页依赖；W25 已隐藏服务端绝对路径），未采纳收紧为仅管理员。前端 "
+                "356 文件 / 7,710 用例、865 端点、122 表 / 77 迁移。（16,498 · 356 文件 · 7,710 · 24,208 合计）。"
+            ),
+        ],
+    },
 ]

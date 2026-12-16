@@ -301,21 +301,26 @@ const currentTab = computed<string>({
   },
 })
 
-/** 菜单未加载完成时显示骨架，避免把"未加载"误判成"无权限" */
-const booting = ref(!menuStore.loaded)
+/**
+ * 菜单未加载完成时显示骨架，避免把"未加载/在途"误判成"无权限"：
+ * - 菜单请求在途（loading）→ 骨架，等 store 状态响应式切换；
+ * - 初始挂载、本次兜底请求尚未结束 → 骨架；
+ * - 请求已结束且未失败（如无 token 提前返回）→ 才允许落到空态。
+ */
+const menuSettled = ref(false)
+const booting = computed(
+  () => !menuStore.loaded && !menuStore.loadFailed && (menuStore.loading || !menuSettled.value)
+)
 
 /** 菜单接口失败（loaded=false 且 loadFailed=true）：显示可重试的错误态而非空态 */
 const menuUnavailable = computed(() => !menuStore.loaded && menuStore.loadFailed)
 
 /** 重试拉取菜单；成功后 renderableTabs 会自然出现，失败则停留在错误态 */
 async function retryLoadMenus() {
-  booting.value = true
   try {
     await menuStore.fetchMenus()
   } catch {
-    // fetchMenus 内部已置 loadFailed，这里只负责恢复骨架
-  } finally {
-    booting.value = false
+    // fetchMenus 内部已置 loadFailed，保持错误态
   }
 }
 
@@ -328,7 +333,7 @@ onMounted(async () => {
       // 菜单加载失败不阻断页面：空态提示用户，真实权限仍由后端接口兜底
     }
   }
-  booting.value = false
+  menuSettled.value = true
 })
 
 function goDashboard() {

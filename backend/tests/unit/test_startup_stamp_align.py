@@ -14,6 +14,8 @@
    check_attempt_allowed）正常；
 3. 重复启动幂等（第二次走 upgrade head 无副作用）；
 4. 补列抛错时不得静默 stamp（由外层 fail-loud 记录，开发环境降级）。
+5. `DISABLE_AUTO_MIGRATION=1`、补列真实失败、inspector 失败时同样不得 stamp
+   （stamp 前补列必须以 strict=True 调用，未确认补齐就不能把库标成 head）。
 """
 
 from __future__ import annotations
@@ -148,7 +150,10 @@ def test_startup_stamp_failure_is_not_silently_stamped(tmp_path, monkeypatch):
     from app.core import migration_helper
     from app.main import _migration_status, _run_alembic_upgrade
 
+    calls = []
+
     def _boom(*args, **kwargs):
+        calls.append(kwargs)
         raise RuntimeError("alter table failed")
 
     monkeypatch.setattr(migration_helper, "migrate_missing_columns", _boom)
@@ -156,6 +161,88 @@ def test_startup_stamp_failure_is_not_silently_stamped(tmp_path, monkeypatch):
     try:
         _run_alembic_upgrade()
         # 开发/测试环境：记录失败类型、不崩溃；关键是不产生 alembic_version（未 stamp）
+        assert _migration_status["at_head"] is False
+        assert _migration_status["error_type"] == "RuntimeError"
+        assert calls and calls[0].get("strict") is True
+        with engine.connect() as conn:
+            tables = set(sa.inspect(conn).get_table_names())
+        assert "alembic_version" not in tables
+    finally:
+        _migration_status.clear()
+        _migration_status.update(snapshot)
+        engine.dispose()
+
+
+def test_startup_stamp_refuses_when_auto_migration_disabled(tmp_path, monkeypatch):
+    """DISABLE_AUTO_MIGRATION=1 时不能「不校验直接 stamp」：缺列库应保持未 stamp。"""
+    db_path = tmp_path / "legacy_stamp_disabled.db"
+    url = _build_legacy_db(db_path)
+    engine = _setup(monkeypatch, url)
+    monkeypatch.setenv("DISABLE_AUTO_MIGRATION", "1")
+
+    from app.main import _migration_status, _run_alembic_upgrade
+
+    snapshot = dict(_migration_status)
+    try:
+        _run_alembic_upgrade()
+        assert _migration_status["at_head"] is False
+        assert _migration_status["error_type"] == "RuntimeError"
+        for table in ACCOUNT_TABLES:
+            assert "sync_version" not in _columns(engine, table), table
+        with engine.connect() as conn:
+            tables = set(sa.inspect(conn).get_table_names())
+        assert "alembic_version" not in tables
+    finally:
+        _migration_status.clear()
+        _migration_status.update(snapshot)
+        engine.dispose()
+
+
+def test_startup_stamp_refuses_when_real_backfill_fails(tmp_path, monkeypatch):
+    """真实补列失败（_sqlite_col_spec 抛 ValueError）时不得 stamp，列也不应被补上。"""
+    db_path = tmp_path / "legacy_stamp_real_fail.db"
+    url = _build_legacy_db(db_path)
+    engine = _setup(monkeypatch, url)
+
+    from app.core import migration_helper
+    from app.main import _migration_status, _run_alembic_upgrade
+
+    def _bad_spec(_col):
+        raise ValueError("bad column spec")
+
+    monkeypatch.setattr(migration_helper, "_sqlite_col_spec", _bad_spec)
+    snapshot = dict(_migration_status)
+    try:
+        _run_alembic_upgrade()
+        assert _migration_status["at_head"] is False
+        assert _migration_status["error_type"] == "RuntimeError"
+        for table in ACCOUNT_TABLES:
+            assert "sync_version" not in _columns(engine, table), table
+        with engine.connect() as conn:
+            tables = set(sa.inspect(conn).get_table_names())
+        assert "alembic_version" not in tables
+    finally:
+        _migration_status.clear()
+        _migration_status.update(snapshot)
+        engine.dispose()
+
+
+def test_startup_stamp_refuses_when_backfill_inspector_fails(tmp_path, monkeypatch):
+    """补列前的 inspector 阶段失败时同样按失败处理、不 stamp。"""
+    db_path = tmp_path / "legacy_stamp_inspector_fail.db"
+    url = _build_legacy_db(db_path)
+    engine = _setup(monkeypatch, url)
+
+    from app.core import migration_helper
+    from app.main import _migration_status, _run_alembic_upgrade
+
+    def _bad_inspect(_engine):
+        raise RuntimeError("inspect failed")
+
+    monkeypatch.setattr(migration_helper, "sa_inspect", _bad_inspect)
+    snapshot = dict(_migration_status)
+    try:
+        _run_alembic_upgrade()
         assert _migration_status["at_head"] is False
         assert _migration_status["error_type"] == "RuntimeError"
         with engine.connect() as conn:

@@ -244,6 +244,15 @@ class DataSyncService:
                 # = 行政区划代码，是跨机匹配唯一依据），导入端再解析回本机 ID。
                 try:
                     export_data["report_ledger"] = self._export_report_ledger(db)
+                    ledger_meta = getattr(self, "_last_report_ledger_meta", None)
+                    if ledger_meta and ledger_meta.get("truncated"):
+                        # 截断不再只写日志：上报台账是审计材料，缺失必须进入
+                        # 导出结果与同步日志，否则调用方会把"少导了台账"当成功。
+                        export_errors["report_ledger"] = (
+                            f"上报台账共 {ledger_meta['total']} 条，超过单次导出上限 "
+                            f"{ledger_meta['limit']} 条，仅导出前 {ledger_meta['exported']} 条；"
+                            "请分批同步"
+                        )
                 except Exception as e:  # pragma: no cover - 防御分支
                     logger.warning('export_incremental 兜底失败（已降级）: %s', e, exc_info=True)
                     export_errors["report_ledger"] = str(e)
@@ -708,9 +717,15 @@ class DataSyncService:
         org_codes = {o.id: o.code for o in db.query(Organization).all()}
         usernames = {u.id: u.username for u in db.query(User).all()}
 
-        # 只加 limit，不强制 order_by：台账顺序不影响按 report_code 的幂等 upsert，
-        # 而历史测试桩（Q 对象）只实现了 query/filter/limit 链。
-        reports = db.query(DataReport).limit(cap + 1).all()
+        # 按自增 id 升序取固定前缀：无 order_by 时 SQLite 虽通常按 rowid 返回，
+        # 但不保证；分页分批同步必须有确定顺序，否则每次取到的都可能是同一批。
+        reports = db.query(DataReport).order_by(DataReport.id.asc()).limit(cap + 1).all()
+        self._last_report_ledger_meta = {
+            "limit": cap,
+            "total": len(reports),
+            "exported": min(len(reports), cap),
+            "truncated": len(reports) > cap,
+        }
         if len(reports) > cap:
             self.logger.warning(
                 "上报台账超过导出上限 %d 条，本次仅导出前 %d 条；请分批同步", cap, cap

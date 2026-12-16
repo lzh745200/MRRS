@@ -1,8 +1,8 @@
 {
-  "version": "1.19.6",
-  "build": "20261216",
-  "release_date": "2026-12-16",
-  "description": "全量复检修复：前端覆盖率门禁恢复 + 旧库迁移收口 + 文档与 PPT 口径同步",
+  "version": "1.19.7",
+  "build": "20261217",
+  "release_date": "2026-12-17",
+  "description": "全仓审计修复：账号包原子性与回执隔离 + 启动补列 fail-loud + 同步截断可观测 + PII 降噪与前端权限别名对齐",
   "features": [
     "安装 TEMP 兜底：Helper 同目录查找 + Install-MRRS.cmd；",
     "刷新令牌统一为 30 天长期会话；",

@@ -66,7 +66,8 @@ const MODULE_DEFINITIONS = PERMISSION_MODULE_DEFINITIONS
 const moduleList = ref<ModulePermissionRow[]>([])
 
 function buildModuleList(perms: string[]) {
-  // 读：存量单数前缀（village:read）与 legacy 粗粒度（user:manage）都归一为规范码
+  // 读：存量单数前缀（village:read）、legacy 粗粒度（user:manage）与 data:* 旧码
+  // 都按后端别名表归一/展开为规范码（见 permissionCatalog.LEGACY_ACTION_ALIAS）
   const normalized = new Set(canonicalizePermissions(perms))
   moduleList.value = MODULE_DEFINITIONS.map((def) => {
     const hasRead = normalized.has(`${def.module}:read`)

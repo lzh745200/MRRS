@@ -66,7 +66,61 @@ def _sqlite_col_spec(col):
     return stype, default_clause
 
 
-def migrate_missing_columns(engine, model_base):
+def _migrate_table_columns(engine, inspector, table_name, table):
+    """为单张已存在的表补齐缺失列，返回 ``(added, failed)`` 计数。
+
+    只吞掉「预期内」的列级异常（与历史行为一致）；未知异常交给调用方，
+    由 ``migrate_missing_columns`` 按 strict 语义决定重抛还是记失败。
+    """
+    db_cols = {c["name"] for c in inspector.get_columns(table_name)}
+    model_cols = {c.name for c in table.columns}
+    missing = model_cols - db_cols
+    if not missing:
+        return 0, 0
+    logger.info(
+        "Schema migration: table [%s] has %d missing column(s): %s",
+        table_name,
+        len(missing),
+        sorted(missing),
+    )
+    added = 0
+    failed = 0
+    with engine.connect() as conn:
+        for col_name in sorted(missing):
+            try:
+                col = table.c[col_name]
+                stype, default_clause = _sqlite_col_spec(col)
+                # SQLite: nullable=False 列必须有 DEFAULT 才能 ADD COLUMN
+                not_null = ""
+                if not col.nullable and default_clause:
+                    not_null = "NOT NULL "
+                ddl = (
+                    f"ALTER TABLE [{table_name}] ADD COLUMN [{col_name}] "
+                    f"{stype} {not_null}{default_clause}"
+                ).rstrip()
+                conn.execute(text(ddl))
+                added += 1
+                default_info = f" {default_clause}" if default_clause else ""
+                logger.info(
+                    "Schema migration: [AUTO-ADD] %s.%s (%s%s)",
+                    table_name,
+                    col_name,
+                    stype,
+                    default_info,
+                )
+            except (ValueError, TypeError, AttributeError, SQLAlchemyError) as col_err:
+                failed += 1
+                logger.warning(
+                    "Schema migration: failed to add %s.%s: %s",
+                    table_name,
+                    col_name,
+                    col_err,
+                )
+        conn.commit()
+    return added, failed
+
+
+def migrate_missing_columns(engine, model_base, strict=False):
     """检测列差异并自动添加缺失列 [DEPRECATED: 逐步迁移到纯 Alembic]
 
     ⚠️ 生产环境警告：此函数在启动时执行自动 DDL，存在风险。
@@ -74,81 +128,75 @@ def migrate_missing_columns(engine, model_base):
 
     推荐迁移路径：新增字段后先生成 Alembic 迁移脚本，而非依赖此自动补齐。
 
+    Args:
+        engine: SQLAlchemy engine。
+        model_base: 声明式模型基类（读取 ``metadata.tables``）。
+        strict: 默认 ``False``，保持历史 best-effort 行为（失败仅告警、返回 None）。
+            ``True`` 时：``DISABLE_AUTO_MIGRATION=1``、inspector 创建/检查失败、
+            任一列或表补列失败，均抛 ``RuntimeError``。**凡随后要 stamp head
+            （记录 schema 版本）的调用方必须传 strict=True**，否则补列失败/被禁用
+            的库会被永久标成 head，之后升级也不会再补列（2026-12-16 审计 HIGH）。
+
     改进点：
     - 为 Boolean/Integer/Numeric 列添加 DEFAULT 值，确保已有行获得合理默认值
     - 对 nullable=False 且有默认值的列添加 NOT NULL DEFAULT 约束
     """
     if os.getenv("DISABLE_AUTO_MIGRATION", "").strip() == "1":
         logger.info("DISABLE_AUTO_MIGRATION=1，跳过自动列补齐（请使用 Alembic 迁移）")
+        if strict:
+            raise RuntimeError(
+                "DISABLE_AUTO_MIGRATION=1 禁用了自动补列，无法确认存量表 schema 与当前模型一致；"
+                "拒绝继续（不能把未经补列校验的库 stamp 为 alembic head）"
+            )
         return
 
     try:
         inspector = sa_inspect(engine)
     except Exception as e:
         logger.warning("Schema migration: failed to create inspector: %s", e)
+        if strict:
+            raise RuntimeError(f"Schema migration: failed to create inspector: {e}") from e
         return
 
     total_added = 0
     total_failed = 0
+    table_failures = 0
     for table_name, table in model_base.metadata.tables.items():
         try:
             if not inspector.has_table(table_name):
                 continue
-            db_cols = {c["name"] for c in inspector.get_columns(table_name)}
-            model_cols = {c.name for c in table.columns}
-            missing = model_cols - db_cols
-            if not missing:
-                continue
-            logger.info(
-                "Schema migration: table [%s] has %d missing column(s): %s",
-                table_name,
-                len(missing),
-                sorted(missing),
-            )
-            with engine.connect() as conn:
-                for col_name in sorted(missing):
-                    try:
-                        col = table.c[col_name]
-                        stype, default_clause = _sqlite_col_spec(col)
-                        # SQLite: nullable=False 列必须有 DEFAULT 才能 ADD COLUMN
-                        not_null = ""
-                        if not col.nullable and default_clause:
-                            not_null = "NOT NULL "
-                        ddl = (
-                            f"ALTER TABLE [{table_name}] ADD COLUMN [{col_name}] "
-                            f"{stype} {not_null}{default_clause}"
-                        ).rstrip()
-                        conn.execute(text(ddl))
-                        total_added += 1
-                        default_info = f" {default_clause}" if default_clause else ""
-                        logger.info(
-                            "Schema migration: [AUTO-ADD] %s.%s (%s%s)",
-                            table_name,
-                            col_name,
-                            stype,
-                            default_info,
-                        )
-                    except (ValueError, TypeError, AttributeError, SQLAlchemyError) as col_err:
-                        total_failed += 1
-                        logger.warning(
-                            "Schema migration: failed to add %s.%s: %s",
-                            table_name,
-                            col_name,
-                            col_err,
-                        )
-                conn.commit()
+            added, failed = _migrate_table_columns(engine, inspector, table_name, table)
+            total_added += added
+            total_failed += failed
         except (ValueError, TypeError, KeyError, SQLAlchemyError) as tbl_err:
+            table_failures += 1
+            logger.warning(
+                "Schema migration: error processing table %s: %s",
+                table_name,
+                tbl_err,
+            )
+        except Exception as tbl_err:  # noqa: BLE001 - inspector/表处理异常；strict 时转 RuntimeError
+            if not strict:
+                raise
+            table_failures += 1
             logger.warning(
                 "Schema migration: error processing table %s: %s",
                 table_name,
                 tbl_err,
             )
 
-    if total_added or total_failed:
+    if total_added or total_failed or table_failures:
         logger.info(
-            "Schema migration summary: %d column(s) added, %d failed",
+            "Schema migration summary: %d column(s) added, %d failed, %d table(s) failed",
             total_added,
             total_failed,
+            table_failures,
         )
     else:
         logger.info("Schema migration: all tables up to date, no columns to add")
+
+    if strict and (total_failed or table_failures):
+        raise RuntimeError(
+            "Schema migration incomplete: %d column(s) added, %d failed, %d table(s) failed"
+            % (total_added, total_failed, table_failures)
+        )

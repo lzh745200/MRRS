@@ -1363,7 +1363,10 @@ class BackupService:
                 engine = create_engine(f"sqlite:///{self.database_path}")
                 try:
                     Base.metadata.create_all(bind=engine)
-                    migrate_missing_columns(engine, Base)
+                    # strict=True：与启动 stamp 分支同口径 —— 禁用自动迁移 /
+                    # inspector 失败 / 任一列或表补列失败都抛 RuntimeError，
+                    # 由恢复事务回滚，绝不在未确认补齐时静默 stamp head。
+                    migrate_missing_columns(engine, Base, strict=True)
                 finally:
                     engine.dispose()
                 alembic_command.stamp(cfg, "head")
