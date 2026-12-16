@@ -96,3 +96,5 @@ def test_missing_tables_are_skipped(bind):
     mod = load_migration()
     _run(mod, bind, "upgrade")
     _run(mod, bind, "downgrade")
+    # 空库无表可补：迁移两端均不得凭空建表/抛错
+    assert sa.inspect(bind).get_table_names() == []
