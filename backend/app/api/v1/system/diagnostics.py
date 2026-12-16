@@ -297,7 +297,9 @@ def _business_snapshot(db: Session) -> dict:
         business["pii_encryption"] = {
             "key_fingerprint": key_fingerprint(),
             **_check_encryption_key(),
-            # W18-offline P1-1：运行期解密失败累计（换机/重装后密钥漂移的事实证据）
+            # W18-offline P1-1：运行期解密失败累计（换机/重装后密钥漂移的事实证据）。
+            # 注意区分两个数：count 是失败**调用次数**（随请求量增长），distinct_values
+            # 才是去重后「解不开多少个字段值」—— 判断数据损坏面要看后者。
             "decrypt_failures": decrypt_failure_stats(),
         }
     except Exception as exc:  # noqa: BLE001 - 体检单项失败降级为 error_type 返回，不中断整轮体检

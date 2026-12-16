@@ -80,17 +80,56 @@ def encrypt_pii(value: Optional[str]) -> Optional[str]:
 #: 返回密文 —— 换机/重装（密钥漂移）后用户在 UI 看到 "enc.v1:..." 却不知所以，
 #: 继续编辑保存会把密文固化成永久损坏。这里累计失败次数与首末时间，诊断包
 #: （/system/diagnostics）据此能说出「当前密钥解不开 N 个字段」这一事实。
-_decrypt_failures: dict = {"count": 0, "first_seen": None, "last_seen": None}
+#:
+#: 2026-12-16 补两处可观测性缺陷（现场日志 `GET /messages/unread-count` 触发）：
+#:
+#: 1. **日志风暴**：`get_current_user` 每请求用 ORM 加载 User 实体，而 `User.phone`
+#:    是 `EncryptedText` → 密钥漂移时**每个请求**都失败一次，每个请求刷一条 ERROR。
+#:    实测 5 次请求 = 5 条 ERROR；前端轮询未读数时按请求数线性暴涨，真正有用的
+#:    信号被淹没。改为「同一密文只在首次失败时打 ERROR，重复值降级 DEBUG」。
+#:
+#: 2. **计数语义失真**：``count`` 是**失败调用次数**，不是受影响的字段数。密钥漂移
+#:    时它反映的是"请求量"而非"数据损坏面"，运维看到几万次却判断不出实际影响。
+#:    新增 ``distinct_values``：按密文指纹去重的受影响值数量（确定性加密下，同一
+#:    明文恒得同一密文，故去重密文数 ≈ 去重明文数），这才是「解不开多少个字段」。
+#:    指纹用 SHA-256 前 16 位、只驻进程内存不落盘（不存密文本体，无新增泄漏面），
+#:    并设上界防内存增长；超上界后置 ``distinct_capped`` 标记，避免把截断值误读成全量。
+_DECRYPT_FAILURE_CAP = 1000
+_decrypt_failures: dict = {
+    "count": 0,
+    "first_seen": None,
+    "last_seen": None,
+    "distinct_values": 0,
+    "distinct_capped": False,
+}
+#: 已见过的失败密文指纹（SHA-256 前 16 位）。仅驻内存，上界 ``_DECRYPT_FAILURE_CAP``。
+_seen_failure_fingerprints: set = set()
 
 
 def decrypt_failure_stats() -> dict:
-    """解密失败累计统计（只读快照，供诊断包消费）。"""
+    """解密失败累计统计（只读快照，供诊断包消费）。
+
+    字段：
+    - ``count``：解密失败的**调用次数**（含同一值重复失败）。
+    - ``distinct_values``：受影响的不同密文数（去重），即"解不开多少个字段值"。
+    - ``distinct_capped``：去重数已达上界，``distinct_values`` 为截断值而非全量。
+    - ``first_seen`` / ``last_seen``：首次/末次失败的 UTC 时间（ISO-8601）。
+    """
     return dict(_decrypt_failures)
 
 
 def reset_decrypt_failure_stats() -> None:
     """清零统计（测试用 / 密钥修复后由运维动作调用）。"""
-    _decrypt_failures.update({"count": 0, "first_seen": None, "last_seen": None})
+    _decrypt_failures.update(
+        {
+            "count": 0,
+            "first_seen": None,
+            "last_seen": None,
+            "distinct_values": 0,
+            "distinct_capped": False,
+        }
+    )
+    _seen_failure_fingerprints.clear()
 
 
 def decrypt_pii(value: Optional[str]) -> Optional[str]:
@@ -98,6 +137,9 @@ def decrypt_pii(value: Optional[str]) -> Optional[str]:
 
     W18-offline P1-1：解密失败不再只是静默 —— 除日志外累计失败计数与时间，
     供诊断包/预检暴露「密钥漂移」这一现场事实。
+
+    2026-12-16：失败日志按密文去重降噪（同一值只在首次打 ERROR），并累计去重后的
+    受影响值数量。详见模块级 ``_decrypt_failures`` 注释。
     """
     # 先排除 None：mypy 无法从 is_encrypted 收窄 Optional，且 None 本就该原样返回
     if value is None or not is_encrypted(value):
@@ -108,13 +150,31 @@ def decrypt_pii(value: Optional[str]) -> Optional[str]:
     except Exception as e:
         from datetime import datetime, timezone
 
-        logger.error("PII 字段解密失败（密钥不匹配或数据损坏）: %s", e)
+        # 异常类型名必须带上：cryptography 的 InvalidTag 的 str() 是空串，
+        # 只写 %s 会让日志只剩固定文案，运维看不出是"密钥不匹配"还是"密文损坏"。
+        reason = "%s: %s" % (type(e).__name__, e) if str(e) else type(e).__name__
+
         _stats = _decrypt_failures
         _stats["count"] += 1
         _now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         if _stats["first_seen"] is None:
             _stats["first_seen"] = _now
         _stats["last_seen"] = _now
+
+        # 指纹只取密文的 SHA-256 前 16 位：不存密文本体，不可逆，仅驻内存。
+        fingerprint = hashlib.sha256(value.encode("utf-8")).hexdigest()[:16]
+        if fingerprint in _seen_failure_fingerprints:
+            # 同一值重复失败（最常见于每次请求都加载 User.phone）：降级 DEBUG，
+            # 否则日志按请求数线性暴涨，把真正有用的信号淹没。
+            logger.debug("PII 字段解密失败（该值此前已告警，降噪）: %s", reason)
+        else:
+            if len(_seen_failure_fingerprints) < _DECRYPT_FAILURE_CAP:
+                _seen_failure_fingerprints.add(fingerprint)
+                _stats["distinct_values"] = len(_seen_failure_fingerprints)
+            else:
+                # 已达上界：不再增长内存，标记截断，仍打 ERROR 保证新值不漏告警。
+                _stats["distinct_capped"] = True
+            logger.error("PII 字段解密失败（密钥不匹配或数据损坏）: %s", reason)
         return value
 
 

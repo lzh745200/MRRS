@@ -89,3 +89,127 @@ class TestDecryptFailureObservability:
         src = inspect.getsource(diag)
         assert "decrypt_failures" in src
         assert "decrypt_failure_stats" in src
+
+
+class TestDecryptFailureNoiseAndDedup:
+    """2026-12-16 回归：日志降噪 + 去重计数。
+
+    现场缺陷（`GET /messages/unread-count` 触发 ERROR）：`get_current_user` 每请求用 ORM
+    加载 User 实体，而 `User.phone` 是 `EncryptedText` → 密钥漂移时**每个请求**都解密失败
+    一次。实测 5 次请求产生 5 条 ERROR：前端轮询未读数时日志按请求数线性暴涨，把真正
+    有用的信号淹没；且 `count` 反映的是"请求量"而非"数据损坏面"，运维判断不出影响范围。
+    """
+
+    def test_repeated_failure_logs_error_only_once(self, _isolated_key, caplog):
+        """同一密文重复失败：只在首次打 ERROR，其余降级 DEBUG（消除日志风暴）。
+
+        这是本轮修复的核心守护：若把降噪逻辑改回"每次失败都打 ERROR"，
+        5 次失败会产生 5 条 ERROR，本用例转红。
+        """
+        import logging
+
+        from app.core import pii_crypto as pc
+
+        ciphertext = pc.encrypt_pii("13800138000")
+        pc.reset_key_cache()
+        with caplog.at_level(logging.DEBUG, logger="app.core.pii_crypto"):
+            with patch.object(pc, "_load_key", side_effect=lambda: b"\x01" * 64):
+                for _ in range(5):
+                    pc.decrypt_pii(ciphertext)
+
+        errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+        debugs = [r for r in caplog.records if r.levelno == logging.DEBUG]
+        assert len(errors) == 1, "同一值重复失败只应产生 1 条 ERROR"
+        assert len(debugs) == 4, "其余重复失败应降级为 DEBUG"
+        # 调用次数仍如实累计（向后兼容语义不变）
+        assert pc.decrypt_failure_stats()["count"] == 5
+
+    def test_distinct_values_counts_unique_ciphertexts(self, _isolated_key):
+        """distinct_values 必须按密文去重：3 个值各失败 2 次 → 去重数为 3 而非 6。
+
+        确定性加密下同一明文恒得同一密文，故去重密文数 ≈ 去重明文数，
+        这才是诊断包该回答的「解不开多少个字段值」。
+        """
+        from app.core import pii_crypto as pc
+
+        cts = [pc.encrypt_pii(p) for p in ("13800138000", "13700137000", "13900139000")]
+        pc.reset_key_cache()
+        with patch.object(pc, "_load_key", side_effect=lambda: b"\x01" * 64):
+            for ct in cts:
+                pc.decrypt_pii(ct)
+                pc.decrypt_pii(ct)
+
+        stats = pc.decrypt_failure_stats()
+        assert stats["count"] == 6, "调用次数按实际失败次数计"
+        assert stats["distinct_values"] == 3, "受影响值数必须去重"
+        assert stats["distinct_capped"] is False
+
+    def test_error_log_includes_exception_type(self, _isolated_key, caplog):
+        """ERROR 日志必须带异常类型名。
+
+        cryptography 的 InvalidTag 的 str() 是空串，只写 `%s` 会让日志只剩固定文案，
+        运维分不清是「密钥不匹配」还是「密文损坏」。
+        """
+        import logging
+
+        from app.core import pii_crypto as pc
+
+        ciphertext = pc.encrypt_pii("13800138000")
+        pc.reset_key_cache()
+        with caplog.at_level(logging.ERROR, logger="app.core.pii_crypto"):
+            with patch.object(pc, "_load_key", side_effect=lambda: b"\x01" * 64):
+                pc.decrypt_pii(ciphertext)
+
+        errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+        assert len(errors) == 1
+        assert "InvalidTag" in errors[0].getMessage()
+
+    def test_distinct_cap_bounds_memory_and_flags_truncation(self, _isolated_key, monkeypatch):
+        """去重集合必须有上界并标记截断，防止内存随失败值数量无限增长。"""
+        from app.core import pii_crypto as pc
+
+        monkeypatch.setattr(pc, "_DECRYPT_FAILURE_CAP", 3)
+        pc.reset_decrypt_failure_stats()
+        cts = [pc.encrypt_pii("138001380%02d" % i) for i in range(6)]
+        pc.reset_key_cache()
+        with patch.object(pc, "_load_key", side_effect=lambda: b"\x01" * 64):
+            for ct in cts:
+                pc.decrypt_pii(ct)
+
+        stats = pc.decrypt_failure_stats()
+        assert stats["count"] == 6, "调用次数不受上界影响"
+        assert stats["distinct_values"] == 3, "去重数被上界截断"
+        assert stats["distinct_capped"] is True, "必须标记截断，避免把截断值误读成全量"
+        assert len(pc._seen_failure_fingerprints) == 3, "内存占用确有上界"
+
+    def test_reset_clears_dedup_state_and_reenables_alert(self, _isolated_key, caplog):
+        """reset 必须一并清空去重集合，且清空后同一值能**再次**告警。
+
+        否则运维修好密钥后又出问题（或换一个字段暴露同一缺陷）时，
+        告警会被上一次的指纹静默吞掉 —— 这是降噪最危险的回归方向。
+        """
+        import logging
+
+        from app.core import pii_crypto as pc
+
+        ciphertext = pc.encrypt_pii("13800138000")
+        pc.reset_key_cache()
+        with patch.object(pc, "_load_key", side_effect=lambda: b"\x01" * 64):
+            pc.decrypt_pii(ciphertext)
+        assert pc.decrypt_failure_stats()["distinct_values"] == 1
+        assert len(pc._seen_failure_fingerprints) == 1
+
+        pc.reset_decrypt_failure_stats()
+        stats = pc.decrypt_failure_stats()
+        assert stats["distinct_values"] == 0
+        assert stats["distinct_capped"] is False
+        assert len(pc._seen_failure_fingerprints) == 0, "去重集合必须一并清空"
+
+        # 清空后同一值必须重新打 ERROR（不能被旧指纹吞掉）
+        caplog.clear()
+        with caplog.at_level(logging.ERROR, logger="app.core.pii_crypto"):
+            with patch.object(pc, "_load_key", side_effect=lambda: b"\x01" * 64):
+                pc.decrypt_pii(ciphertext)
+        errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+        assert len(errors) == 1, "reset 后同一值必须能再次告警"
+        assert pc.decrypt_failure_stats()["distinct_values"] == 1
