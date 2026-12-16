@@ -27,6 +27,9 @@ const {
     clear: vi.fn(() => {
       authState.token = ''
     }),
+    getUser: vi.fn(() => null),
+    hasPersistedAuth: vi.fn(() => false),
+    persistForAutoLogin: vi.fn(),
   }
   const mockInst = {
     request: vi.fn(),
@@ -295,5 +298,45 @@ describe('api/request — 非测试环境网络自动重试', () => {
     expect(error.userMessage).toBe('网络连接失败，请检查服务是否启动')
     expect(config._networkRetried).toBeUndefined()
     expect(mockInst.request).not.toHaveBeenCalled()
+  })
+})
+
+describe('api/request — 非测试环境刷新/重试回填 CSRF', () => {
+  beforeEach(async () => {
+    await load('development')
+  })
+
+  it('401 refresh 请求携带懒加载得到的 X-CSRF-Token（原始 token 而非签名 cookie）', async () => {
+    mockAxiosGet.mockResolvedValueOnce({ data: { data: { csrf_token: 'csrf-refresh-1' } } })
+    mockAxiosPost.mockResolvedValueOnce({
+      data: { data: { access_token: 'new-access', refresh_token: 'new-refresh' } },
+    })
+    mockInst.request.mockResolvedValueOnce('retry-ok')
+    const config = makeConfig({ url: '/data' })
+    const error = { response: { status: 401, data: {} }, config }
+    const result = await handlers.responseR(error)
+    expect(result).toBe('retry-ok')
+    const [, , options] = mockAxiosPost.mock.calls[0]
+    expect(options.headers['X-CSRF-Token']).toBe('csrf-refresh-1')
+  })
+
+  it('403 CSRF 失败后重新获取 token 并回填到重试请求头', async () => {
+    mockAxiosGet.mockResolvedValueOnce({ data: { data: { csrf_token: 'csrf-retry-1' } } })
+    mockInst.request.mockResolvedValueOnce('retried-ok')
+    const config = makeConfig({ method: 'POST', url: '/secure' })
+    const error = { response: { status: 403, data: { detail: 'CSRF token missing' } }, config }
+    const result = await handlers.responseR(error)
+    expect(result).toBe('retried-ok')
+    expect(config.headers['X-CSRF-Token']).toBe('csrf-retry-1')
+  })
+
+  it('403 CSRF 失败后重新获取 token 为空时仍重试但不写入空头', async () => {
+    mockAxiosGet.mockResolvedValueOnce({ data: { data: {} } })
+    mockInst.request.mockResolvedValueOnce('retried-no-token')
+    const config = makeConfig({ method: 'POST', url: '/secure2' })
+    const error = { response: { status: 403, data: { detail: 'csrf failed' } }, config }
+    const result = await handlers.responseR(error)
+    expect(result).toBe('retried-no-token')
+    expect(config.headers['X-CSRF-Token']).toBeUndefined()
   })
 })

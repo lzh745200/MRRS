@@ -1223,6 +1223,39 @@ describe('api/request — MODE=development 分支', () => {
     expect(config.headers['X-CSRF-Token']).toBe('hdr-tok')
   })
 
+  it('401 续期刷新请求携带已缓存的 CSRF 原始 token', async () => {
+    // 覆盖 refresh 分支：raw axios.post 的 headers 必须带 X-CSRF-Token（/auth/refresh 不在豁免列表）
+    mockAxiosGet.mockResolvedValueOnce({ data: { data: { csrf_token: 'refresh-csrf' } } })
+    const m = await import('@/api/request')
+    await m.prefetchCsrfToken()
+    authState.refreshToken = 'refresh-1'
+    mockAxiosPost.mockResolvedValueOnce({ data: { data: { access_token: 'new-access' } } })
+    mockInst.request.mockResolvedValueOnce('retry-ok')
+    const originalRequest = makeConfig({ url: '/data-refresh' })
+    const error = { response: { status: 401, data: {} }, config: originalRequest }
+    await expect(handlers.responseR(error)).resolves.toBe('retry-ok')
+    expect(mockAxiosPost).toHaveBeenCalledWith(
+      '/api/v1/auth/refresh',
+      { token: 'refresh-1' },
+      expect.objectContaining({
+        headers: expect.objectContaining({ 'X-CSRF-Token': 'refresh-csrf' }),
+      })
+    )
+  })
+
+  it('403 CSRF 重试：拿到新 token 后回填请求头再重发', async () => {
+    // 覆盖 403 重试分支：重取 token 成功时必须写回 headers（失败时保留旧头重发）
+    mockAxiosGet.mockResolvedValueOnce({ data: { data: { csrf_token: 'retry-csrf' } } })
+    mockInst.request.mockResolvedValueOnce('retried')
+    await import('@/api/request')
+    const config = makeConfig({ method: 'POST', url: '/secure-dev' })
+    const error = { response: { status: 403, data: { detail: 'CSRF token missing' } }, config }
+    await expect(handlers.responseR(error)).resolves.toBe('retried')
+    expect(config.headers['X-CSRF-Token']).toBe('retry-csrf')
+    expect(config._csrfRetried).toBe(true)
+    expect(mockInst.request).toHaveBeenCalledWith(config)
+  })
+
   it('401 非登录页 → 跳转 /login', async () => {
     const location: any = { pathname: '/workbench', href: '' }
     vi.stubGlobal('location', location)
