@@ -50,6 +50,7 @@ from typing import Any, List, Optional, Tuple, cast
 
 from fastapi import Depends, HTTPException
 from sqlalchemy import Select, false as sa_false, or_
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.constants import ROLE_ADMIN, ROLE_SUPER_ADMIN, normalize_role
@@ -110,6 +111,40 @@ def _get_user_org_id(user: Any) -> Any:
     return org_id
 
 
+def _query_session(query: Any) -> Optional[Session]:
+    """从旧式 ORM ``Query`` 上取真实 Session（MagicMock / Select 一律视为无会话）。"""
+    session = getattr(query, "session", None)
+    return session if isinstance(session, Session) else None
+
+
+def _record_session(record: Any) -> Optional[Session]:
+    """从已持久化的 ORM 记录上取所属 Session；普通对象/未绑定实例返回 None。"""
+    # 必须用实例 __dict__ 判定：MagicMock 对任意属性访问都会自动造值，
+    # 直接 getattr(record, "_sa_instance_state") 在单测替身上恒为真。
+    if "_sa_instance_state" not in getattr(record, "__dict__", {}):
+        return None
+    from sqlalchemy.orm import object_session
+
+    return object_session(record)
+
+
+def _resolve_subtree_org_ids(user: Any, db: Any) -> Optional[List[int]]:
+    """按可用 Session 解析用户组织子树；无会话或解析失败返回 None。
+
+    无会话（单测 SimpleNamespace / 跨库内存对象）时调用方回退「仅本组织」的
+    等值过滤；有真实库时返回本组织及子树，与 :func:`apply_scope_filter` /
+    :func:`get_org_scope` 保持同一口径（T06 补完）。
+    """
+    if db is None:
+        return None
+    try:
+        org_ids = _get_scope_org_ids(user, db=db)
+    except SQLAlchemyError:
+        logger.debug("组织子树解析失败，回退仅按本组织过滤", exc_info=True)
+        return None
+    return org_ids or None
+
+
 def get_data_scope(user: Any) -> DataScope:
     """Determine the data scope for a given user.
 
@@ -166,8 +201,13 @@ def apply_scope_to_query(
     *,
     owner_field: str = "created_by",
     dept_field: str = "organization_id",
+    db: Any = None,
 ) -> Any:
     """Add filters to a SQLAlchemy query based on the user's data scope.
+
+    OWN_DEPT（部门级 admin）在能取得数据库会话时按「本组织及子树」过滤，
+    与 :func:`apply_scope_filter` 口径一致；无会话（或不传 db 且 query 不是
+    旧式 ORM Query）时回退为「仅本组织」等值过滤，保持历史调用兼容。
 
     Args:
         query: An existing SQLAlchemy :class:`Query` object.
@@ -175,6 +215,7 @@ def apply_scope_to_query(
         user: The current user instance.
         owner_field: Name of the column holding the owner's user ID.
         dept_field: Name of the column holding the organization/department ID.
+        db: Optional SQLAlchemy Session for org-subtree expansion.
 
     Returns:
         The filtered query.
@@ -186,9 +227,15 @@ def apply_scope_to_query(
 
     if scope == DataScope.OWN_DEPT:
         # 使用 dept_field 参数（调用者传入，通常为 organization_id）
-        # 从 User 模型上读取同名属性（organization_id）
+        # 从 User 模型上读取同名属性（organization_id），兼容历史 org_id 回退。
         user_dept = getattr(user, dept_field, None)
+        if user_dept is None and dept_field == "organization_id":
+            user_dept = _get_user_org_id(user)
         if user_dept is not None and hasattr(model, dept_field):
+            session = db if db is not None else _query_session(query)
+            org_ids = _resolve_subtree_org_ids(user, session)
+            if org_ids:
+                return query.filter(getattr(model, dept_field).in_(org_ids))
             return query.filter(getattr(model, dept_field) == user_dept)
         # 部门/组织未设置，或模型缺组织列时回退到 OWN 范围（ADR-0002）
         logger.debug(
@@ -224,14 +271,19 @@ def check_record_access(
     *,
     owner_field: str = "created_by",
     dept_field: str = "organization_id",
+    db: Any = None,
 ) -> bool:
     """Check whether *user* is allowed to access a single *record*.
+
+    OWN_DEPT 在可取得 Session 时允许用户本组织及子树内的记录，与列表口径
+    :func:`apply_scope_filter` 一致；无会话时回退为「仅本组织」等值比较。
 
     Args:
         record: An ORM model instance.
         user: The current user.
         owner_field: Column name identifying the record owner.
         dept_field: Column name identifying the organization/department.
+        db: Optional SQLAlchemy Session for org-subtree expansion.
 
     Returns:
         *True* if access is permitted.
@@ -256,7 +308,15 @@ def check_record_access(
                 dept_field, record_org, user_org,
             )
             return False
-        return record_org == user_org
+        if record_org == user_org:
+            # 同组织快路径：部门级 admin 绝大多数详情访问命中此分支，
+            # 避免每次读详情都展开组织子树（额外递归查询）。
+            return True
+        session = db if db is not None else _record_session(record)
+        org_ids = _resolve_subtree_org_ids(user, session)
+        if org_ids:
+            return record_org in org_ids
+        return False
     # OWN：仅记录创建者本人可见
     return getattr(record, owner_field, None) == getattr(user, "id", None)
 
@@ -274,10 +334,12 @@ def filter_by_data_scope(query, model, user, db=None, org_field="organization_id
     ——它委托 :func:`apply_scope_to_query`，由 :func:`get_data_scope` 决定范围。
 
     注：本函数服务于内部列表/导出（async_export_service、data_quality 等约 40 处
-    调用点），对部门级 admin 严格限定本组织；面向组织树端点（map/dashboard 等）的
-    :func:`apply_scope_filter` / :func:`get_org_scope` 另有 admin 全量语义。
+    调用点），对部门级 admin 严格限定本组织及子树；面向组织树端点（map/dashboard 等）的
+    :func:`apply_scope_filter` / :func:`get_org_scope` 同为该口径。
     """
-    return apply_scope_to_query(query, model, user, owner_field="created_by", dept_field=org_field)
+    return apply_scope_to_query(
+        query, model, user, owner_field="created_by", dept_field=org_field, db=db
+    )
 
 
 apply_data_scope = apply_scope_to_query

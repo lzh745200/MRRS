@@ -2,15 +2,18 @@
 """数据范围矩阵回归（T06 固化）：四入口 × 多角色/范围，禁止部门 admin 跨组织。"""
 
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import create_engine
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
 from app.core.data_permission import (
     apply_scope_filter,
     apply_scope_to_query,
     check_record_access,
+    filter_by_data_scope,
     get_accessible_org_ids,
     has_unrestricted_data_scope,
 )
@@ -119,3 +122,78 @@ def test_dept_admin_cannot_escape_org_via_any_entry(session):
     assert "organization_id IN (10)" in _sql(apply_scope_filter(query, user, SupportedVillage))
     assert check_record_access(SimpleNamespace(organization_id=20, created_by=1), user) is False
     assert get_accessible_org_ids(user, db=None) == [10]
+
+
+class TestDeptAdminSubtreeConsistency:
+    """T06 补完：列表/导出入口（apply_scope_to_query / filter_by_data_scope）与
+    apply_scope_filter 一样按「本组织及子树」过滤（真实 Session 可用时）。"""
+
+    SUBTREE = ([10, 11], ["总部", "分部"])
+
+    def test_apply_scope_to_query_expands_subtree_via_query_session(self, session):
+        user = _user("admin", org=10)
+        with patch("app.core.data_permission._get_org_subtree", return_value=self.SUBTREE):
+            sql = _sql(apply_scope_to_query(session.query(SupportedVillage), SupportedVillage, user))
+        assert "organization_id IN (10, 11)" in sql
+
+    def test_filter_by_data_scope_expands_subtree(self, session):
+        user = _user("admin", org=10)
+        with patch("app.core.data_permission._get_org_subtree", return_value=self.SUBTREE):
+            sql = _sql(filter_by_data_scope(session.query(SupportedVillage), SupportedVillage, user))
+        assert "organization_id IN (10, 11)" in sql
+
+    def test_explicit_db_parameter_is_used(self, session):
+        user = _user("admin", org=10)
+        sentinel_db = object()
+        with patch(
+            "app.core.data_permission._get_scope_org_ids", return_value=[10, 11]
+        ) as resolver:
+            sql = _sql(
+                apply_scope_to_query(
+                    session.query(SupportedVillage), SupportedVillage, user, db=sentinel_db
+                )
+            )
+        assert "organization_id IN (10, 11)" in sql
+        resolver.assert_called_once_with(user, db=sentinel_db)
+
+    def test_subtree_lookup_failure_falls_back_to_own_org(self, session):
+        user = _user("admin", org=10)
+        with patch(
+            "app.core.data_permission._get_org_subtree",
+            side_effect=SQLAlchemyError("organizations table unavailable"),
+        ):
+            sql = _sql(apply_scope_to_query(session.query(SupportedVillage), SupportedVillage, user))
+        assert "organization_id = 10" in sql
+
+    def test_org_id_fallback_attribute_used_for_dept_filter(self, session):
+        user = SimpleNamespace(
+            id=1, role="admin", is_superuser=False, organization_id=None,
+            org_id=10, data_scope=None,
+        )
+        with patch(
+            "app.core.data_permission._get_org_subtree",
+            side_effect=SQLAlchemyError("organizations table unavailable"),
+        ):
+            sql = _sql(apply_scope_to_query(session.query(SupportedVillage), SupportedVillage, user))
+        assert "organization_id = 10" in sql
+
+    def test_check_record_access_with_db_allows_subtree_and_denies_other(self):
+        user = _user("admin", org=10)
+        with patch("app.core.data_permission._get_org_subtree", return_value=self.SUBTREE):
+            assert check_record_access(
+                SimpleNamespace(organization_id=11, created_by=99), user, db=object()
+            ) is True
+            assert check_record_access(
+                SimpleNamespace(organization_id=20, created_by=99), user, db=object()
+            ) is False
+
+    def test_check_record_access_uses_object_session_when_attached(self):
+        user = _user("admin", org=10)
+        record = SimpleNamespace(
+            organization_id=11, created_by=99, _sa_instance_state=object()
+        )
+        with patch("sqlalchemy.orm.object_session", return_value=object()) as get_session, patch(
+            "app.core.data_permission._get_org_subtree", return_value=self.SUBTREE
+        ):
+            assert check_record_access(record, user) is True
+        get_session.assert_called_once_with(record)

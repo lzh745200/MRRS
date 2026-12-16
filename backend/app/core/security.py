@@ -694,21 +694,41 @@ import threading  # noqa: E402
 from app.core.transaction import safe_commit  # noqa: E402
 
 _rate_limit_store: dict[str, list[float]] = {}
+# 每个限流键声明过的最大窗口（秒）。清理器必须按各键自身窗口淘汰，
+# 不能用统一的 300s 截止：projects.py 存在 window=3600 的 1 小时配额，
+# 固定 300s 清理会在空闲 5 分钟后把 1 小时配额记录删掉，配额被静默重置。
+_rate_limit_windows: dict[str, int] = {}
 _rate_limit_lock = threading.Lock()
 _last_rate_limit_cleanup: float = 0.0
+_RATE_LIMIT_DEFAULT_CLEANUP_WINDOW = 300
 
 
-def _cleanup_expired_rate_keys(now: float, max_window: int = 300) -> None:
-    """清理 _rate_limit_store 中所有已过期的键，防止内存泄漏。"""
+def _cleanup_expired_rate_keys(now: float, max_window: Optional[int] = None) -> None:
+    """清理 _rate_limit_store 中所有已过期的键，防止内存泄漏。
+
+    每个键按其自身记录过的最大窗口（未登记时回退 300s）判断是否全部时间戳
+    已过期；显式传入 ``max_window`` 供测试/运维一次性覆盖窗口。
+    """
     global _last_rate_limit_cleanup
     # 节流：最多每 60 秒执行一次全局清理
     if now - _last_rate_limit_cleanup < 60:
         return
     _last_rate_limit_cleanup = now
-    cutoff = now - max_window
-    expired = [k for k, v in _rate_limit_store.items() if not v or all(t <= cutoff for t in v)]
+    expired = []
+    for k, timestamps in _rate_limit_store.items():
+        window = max_window if max_window is not None else _rate_limit_windows.get(
+            k, _RATE_LIMIT_DEFAULT_CLEANUP_WINDOW
+        )
+        cutoff = now - window
+        if not timestamps or all(t <= cutoff for t in timestamps):
+            expired.append(k)
     for k in expired:
-        del _rate_limit_store[k]
+        _rate_limit_store.pop(k, None)
+        _rate_limit_windows.pop(k, None)
+    # 外部替换/清空 store 时同步回收孤立的窗口元数据，避免元数据无限增长。
+    stale_windows = [k for k in _rate_limit_windows if k not in _rate_limit_store]
+    for k in stale_windows:
+        _rate_limit_windows.pop(k, None)
     if expired:
         logger.debug("速率限制器清理: 移除 %d 个过期键", len(expired))
 
@@ -757,15 +777,25 @@ async def check_rate_limit(
 
     if not getattr(_rl_settings, "RATE_LIMIT_ENABLED", True):
         return True
+    # 只有调用方未显式指定 limit/window 时才启用 settings 默认策略（含每小时额度），
+    # 避免影响按接口自定义的限流窗口语义。
+    use_settings_quota = limit is None and window is None
     if limit is None:
         limit = getattr(_rl_settings, "RATE_LIMIT_PER_MINUTE", 60)
     if window is None:
         window = 60
+    hourly_limit = 0
+    if use_settings_quota:
+        hourly_limit = int(getattr(_rl_settings, "RATE_LIMIT_PER_HOUR", 0) or 0)
 
     now = time.monotonic()
     with _rate_limit_lock:
         # 周期性清理所有过期键（最多每 60 秒一次）
         _cleanup_expired_rate_keys(now)
+
+        # 记录该键使用过的最大窗口，供后续清理按各自窗口判定过期。
+        previous_window = _rate_limit_windows.get(key, 0)
+        _rate_limit_windows[key] = max(previous_window, window)
 
         timestamps = _rate_limit_store.get(key, [])
         # 清理过期时间戳（滑动窗口）
@@ -776,6 +806,20 @@ async def check_rate_limit(
             return False
         timestamps.append(now)
         _rate_limit_store[key] = timestamps
+
+        # RATE_LIMIT_PER_HOUR 接线（仅默认策略启用）：独立小时桶，按 3600s 滑动窗口计数，
+        # 窗口元数据登记 3600 防止被 300s 默认清理误删（否则小时配额会被静默重置）。
+        if use_settings_quota and hourly_limit > 0:
+            hour_key = f"{key}:hour"
+            _rate_limit_windows[hour_key] = max(_rate_limit_windows.get(hour_key, 0), 3600)
+            hour_stamps = _rate_limit_store.get(hour_key, [])
+            hour_cutoff = now - 3600
+            hour_stamps = [t for t in hour_stamps if t > hour_cutoff]
+            if len(hour_stamps) >= hourly_limit:
+                _rate_limit_store[hour_key] = hour_stamps
+                return False
+            hour_stamps.append(now)
+            _rate_limit_store[hour_key] = hour_stamps
         return True
 
 

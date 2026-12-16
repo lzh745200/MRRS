@@ -26,9 +26,9 @@ logger = logging.getLogger(__name__)
 
 # 通行码 HMAC 密钥：用于跨机器自验证（管理员在 A 机为 B 机生成通行码，
 # B 机注册时无需共享数据库，仅凭 HMAC(machine_code) 即可独立验证）。
-# 安全基线（W1-T6 / ADR-0004）：内置默认值仅保证历史行为可计算，
-# 但自验证路径在未显式配置密钥时一律拒绝（fail-closed）——
-# 否则拿到源码者可离线伪造合法通行码绕过整个授权体系。
+# 安全基线（产品决策，2026-09-06）：未配置 PASS_CODE_SECRET 时回退内置常量，
+# 保证离线跨机注册开箱可用（启动期 production 环境会输出告警；
+# 多机 / 上级下级 / 介质传输部署必须在所有实例统一配置同一随机密钥）。
 # 密钥来源 settings.PASS_CODE_SECRET：pydantic 合并真实环境变量与 .env，
 # 打包模式 Electron 注入的环境变量同样被读取（此前直读 os.environ，.env 配置无效）。
 # 注：模块属性名保持不变——W1-T6 回归测试直接 monkeypatch 这两个属性。
@@ -574,7 +574,7 @@ class MachineCodeService:
         2. 组织通行码：pass_code + organization_id 非空 + status=pending（不绑定特定机器）
         3. 仅凭 pass_code 回退（wmic 漂移）：**默认拒绝改绑**，只有
            ``allow_rebind=True``（超管管理入口显式授权）才允许把记录改绑到新机器
-        4. HMAC 自验证（跨机器场景，未配置 PASS_CODE_SECRET 时 fail-closed）
+        4. HMAC 自验证（跨机器场景；未配置 PASS_CODE_SECRET 时按产品决策回退内置常量密钥）
         兼容激活中断的边界场景：active 但 user_id 为空。
 
         安全边界（F4）：历史实现第 3 级只比对 pass_code 就自动改绑，

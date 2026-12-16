@@ -89,6 +89,28 @@ class TestCheckRateLimitSettingsFallback:
         monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 120, raising=False)
         assert await check_rate_limit("r32-defaults", request=MagicMock()) is True
 
+    async def test_hourly_quota_is_enforced_for_default_policy(self, monkeypatch):
+        """settings.RATE_LIMIT_PER_HOUR 真正生效（独立小时桶，且不被 300s 清理误删）。"""
+        import app.core.security as sec
+        from app.core.config import settings
+
+        monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True, raising=False)
+        monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 100, raising=False)
+        monkeypatch.setattr(settings, "RATE_LIMIT_PER_HOUR", 2, raising=False)
+        monkeypatch.setattr(sec, "_rate_limit_store", {})
+        monkeypatch.setattr(sec, "_rate_limit_windows", {})
+        monkeypatch.setattr(sec, "_last_rate_limit_cleanup", 0.0)
+        clock = {"now": 10_000.0}
+        monkeypatch.setattr(sec.time, "monotonic", lambda: clock["now"])
+
+        assert await sec.check_rate_limit("r32-hourly", request=MagicMock()) is True
+        clock["now"] += 1
+        assert await sec.check_rate_limit("r32-hourly", request=MagicMock()) is True
+        clock["now"] += 1
+        assert await sec.check_rate_limit("r32-hourly", request=MagicMock()) is False
+        assert len(sec._rate_limit_store["r32-hourly:hour"]) == 2
+        assert sec._rate_limit_windows["r32-hourly:hour"] == 3600
+
 
 # ══════════════════════════════════════════════════════════════════
 #  app/core/token_blacklist.py

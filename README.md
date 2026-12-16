@@ -5,10 +5,24 @@
 ![Version](https://img.shields.io/badge/version-1.19.5-blue)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20ARM64-orange)
-![Tests](https://img.shields.io/badge/tests-23%2C844-brightgreen)
+![Tests](https://img.shields.io/badge/tests-24%2C172-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
 
-## 本版亮点（v1.18.68）
+## 本版亮点（v1.19.5）
+
+- 🛡 **账号包读取失败不再裸 500**：签发台账 / 导入回执读取异常收敛为 `AP_DB_ERROR`（HTTP 503）可读提示；
+  授权目录构建失败降级空目录，数据目录探测与审计写入失败不再阻断或误报 500。
+- ⚙️ **「账号与权限」设置中心**：管理端新增快速开通 / 本机账户 / 权限口径三页签；账号包提供
+  **业务员（54 项）** 与 **超级管理员（75 项）** 两种快速授权模板，单机版本机直接开通
+  （`POST /api/v1/account-packages/local-open`）；权限面板只写规范码并兼容旧前缀。
+- 🔐 **权限守卫灰度与数据范围统一**：`perm_modes.py` 集中读取写/动作/读守卫模式（默认 off/shadow），
+  `require_action` 接入帮扶村写路由（shadow 只记日志），新增动作覆盖与边界坐标系门禁；
+  部门级 admin 的数据范围在列表/导出/详情统一为「本组织及子树」（无会话时回退本组织）。
+- 🗺 **离线瓦片升级 `tiles-v2`**：内置瓦片与修复后的边界坐标系一致、补齐缺失的 11 县多部件几何；
+  体积 −24.6 MB，注记避让比例尺/署名，全量重渲 86,945 张 0 失败。
+- 🧪 后端 **16,452** / 前端 **356 files / 7,697 tests** / Electron **23** 全绿；静态门禁 44/44。
+
+## 历史亮点（v1.18.68）
 
 - 🗂 **系统管理信息架构收敛**：6 个聚合页、**26 个功能 Tab**（原 31 个）；删除只读「菜单管理」，
   把独立「角色管理」「健康检查」「加密设置」「导入授权包」分别并入权限包、系统健康、加密与密钥、
@@ -392,8 +406,8 @@
 
 | 指标 | 结果 |
 |------|------|
-| 后端测试 | **16,271 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
-| 前端测试 | **7,677 passed**（354 个 `.test.ts`），0 失败 |
+| 后端测试 | **16,452 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
+| 前端测试 | **7,697 passed**（356 个 `.test.ts`），0 失败 |
 | 后端覆盖率 | **100%**（可覆盖集口径，门禁 `backend/.coveragerc` fail_under=100） |
 | 分支覆盖 | **100%**（`.coveragerc` `branch=True` 严格门禁 + 棘轮基线 100.0） |
 | 前端覆盖率 | **100%**（门禁 `vitest.config.ts` 12 组 glob 阈值 ×100） |
@@ -413,9 +427,9 @@
 | 深审台账 | OCR 2026-09-17 全量审查的 358 条 critical/high 已逐条复核（LIVE 337 条），本轮处置与遗留见 `deliverables/ocr-findings-ledger-2026-09-30.md` |
 | 真实 HTTP 探测 | 11 个探针脚本（`backend/tests/probe/`，覆盖认证/帮扶村/学校/经费/项目/政策/组织/报表/备份/审批/数据包），**与运行时刻/时区无关**（v1.12.11 起 `probe_r10` 的 `next_send_at` 断言按本地语义解析带偏移的 ISO） |
 
-> **本次全量验证**: 2026-12-11（v1.19.3）— 后端 **16,271** 用例（CI 4 分片矩阵，0 skipped）、
-> 前端 **354 个 `.test.ts` / 7,677 用例**、
-> Electron 外壳 **23 用例**；质量门禁脚本 **42/42 PASS**。
+> **本次全量验证**: 2026-12-16（v1.19.5 遗留风险审计）— 后端 **16,452** 用例（CI 4 分片矩阵，0 skipped）、
+> 前端 **356 个 `.test.ts` / 7,697 用例**、
+> Electron 外壳 **23 用例**；质量门禁脚本 **44/44 PASS**。
 > 覆盖率门禁：后端行+分支 **100%**、前端 12 组 glob 阈值 **100%**（CI 实测，精确分母以 CI 报告为准）。
 > flake8 app 0 / vue-tsc 0 / 源码 eslint 0；Alembic 单 head；
 > 三层对齐、菜单对齐、同步覆盖率、零断言棘轮、迁移自证等门禁全绿。
@@ -503,10 +517,10 @@ cd frontend && npm install && npm run dev
 
 | 测试类型 | 工具 | 数量 | 覆盖范围 |
 |---------|------|------|---------|
-| 后端测试（全量） | pytest | 16,219（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
+| 后端测试（全量） | pytest | 16,452（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
 | 后端集成测试 | pytest | 8 套 | Auth/Users/Policies/Search/Audit/API |
 | 后端安全测试 | pytest | 3 套 | Data Isolation/Audit/Retry |
-| 前端单元测试 | Vitest | 7,677（354 文件） | API/Store/Component/Composable/Utils |
+| 前端单元测试 | Vitest | 7,697（356 文件） | API/Store/Component/Composable/Utils |
 | E2E 测试 | Playwright | 154+ 流程（17 个 spec） | Login/Dashboard/Projects/Approval/Funds/导航正确性/响应时间 |
 | 视觉回归 | Playwright | 44 个关键页面（DOM 结构快照，非像素；含 26 个 tab 与 4 个表单） | 工作台/帮扶村/项目/经费/一户一档/影像库/消费帮扶/系统管理/数据校验/大屏 等 |
 | UI Token 契约 | Vitest | `tests/unit/ui/ui-tokens.test.ts` | 主题 3 套/字号缩放/密度/高对比/简化/大屏字号档/全局类 |

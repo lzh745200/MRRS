@@ -1,9 +1,13 @@
-"""R30 回归锁定：依赖安全加固。
+"""R30 回归锁定：依赖安全加固（2026-12-16 二次升级后）。
 
-一、可修复依赖已升级（pip-audit：5 包 24 条唯一公告 → 1 包 1 条）
-    pyjwt 2.9.0 → 2.13.0、pillow 12.2.0 → 12.3.0、mammoth 1.6.0 → 1.11.0、
-    filelock 3.13.1 → 3.32.6（四个 requirements 文件同步）。
-    本文件锁定"安装版本不低于修复版本"，防止回退。
+一、可修复依赖已升级：
+    * 2026-12-16 pip-audit（88 条 / 5 包）：
+      pillow 12.3.0→13.0.0（44 条公告）、filelock 3.32.6→4.6.1（30+ 条）、
+      certifi 2026.5.20→2026.11.20（PYSEC-2026-4320）、dnspython 2.8.0→2.9.2
+      （CVE-2026-114605 / CVE-2026-128089）。
+    * 历史：pyjwt 2.9.0→2.13.0、pillow 12.2.0→12.3.0、mammoth 1.6.0→1.11.0、
+      filelock 3.13.1→3.32.6。
+    本文件锁定"安装版本不低于修复版本"，防止回退；升级后仅剩 diskcache 无上游修复公告。
 
 二、不可修复依赖改用安全序列化：diskcache ≤5.6.3 默认 pickle
     （CVE-2025-69872 / PYSEC-2026-2447：能写缓存目录者可在读取时执行任意代码，
@@ -24,9 +28,11 @@ REQ = BACKEND / "requirements.txt"
 # pip-audit 给出的修复版本（PyPI 包名 → 最低安全版本）
 MIN_SAFE = {
     "PyJWT": (2, 13, 0),
-    "pillow": (12, 3, 0),
+    "pillow": (13, 0, 0),
     "mammoth": (1, 11, 0),
-    "filelock": (3, 32, 6),
+    "filelock": (4, 6, 1),
+    "certifi": (2026, 11, 20),
+    "dnspython": (2, 9, 2),
 }
 
 
@@ -52,8 +58,12 @@ class TestVulnerablePinsUpgraded:
 
     def test_all_requirement_files_share_the_pins(self):
         """四个 requirements 文件不得留下旧的脆弱 pin。"""
-        old = ("PyJWT==2.9.0", "pillow==12.2.0", "Pillow==12.2.0",
-               "mammoth==1.6.0", "filelock==3.13.1")
+        old = (
+            "PyJWT==2.9.0", "pillow==12.2.0", "Pillow==12.2.0",
+            "pillow==12.3.0", "Pillow==12.3.0", "mammoth==1.6.0",
+            "filelock==3.13.1", "filelock==3.32.6",
+            "certifi==2026.5.20", "dnspython==2.8.0",
+        )
         for f in sorted(BACKEND.glob("requirements*.txt")):
             text = f.read_text(encoding="utf-8")
             for token in old:
