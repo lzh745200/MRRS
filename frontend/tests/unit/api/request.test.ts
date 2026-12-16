@@ -235,11 +235,11 @@ describe('api/request — request 拦截器', () => {
     expect(config.headers['X-CSRF-Token']).toBeUndefined()
   })
 
-  it('POST 请求回填 cookie 中的 CSRF token', async () => {
-    document.cookie = 'csrftoken=csrf-abc; path=/'
+  it('POST 请求不回填签名 cookie 值（原始 token 只来自 /auth/csrf-token）', async () => {
+    document.cookie = 'csrftoken=signed-cookie-value; path=/'
     const config = makeConfig({ method: 'POST', url: '/unsafe' })
     await handlers.request(config)
-    expect(config.headers['X-CSRF-Token']).toBe('csrf-abc')
+    expect(config.headers['X-CSRF-Token']).toBeUndefined()
   })
 
   it('GET 请求不设置 CSRF 头', async () => {
@@ -418,14 +418,14 @@ describe('api/request — response 错误拦截器', () => {
     expect(mockInst.request).toHaveBeenCalledWith(config)
   })
 
-  it('403 + CSRF 重试时回填新 token（cookie 可用）', async () => {
-    document.cookie = 'csrftoken=csrf-retry; path=/'
+  it('403 + CSRF 重试时不使用签名 cookie 值（测试环境无 token 可回填）', async () => {
+    document.cookie = 'csrftoken=signed-retry; path=/'
     mockInst.request.mockResolvedValueOnce('retried-2')
     const config = makeConfig({ method: 'POST', url: '/secure2' })
     const error = { response: { status: 403, data: { detail: 'csrf failed' } }, config }
     const result = await handlers.responseR(error)
     expect(result).toBe('retried-2')
-    expect(config.headers['X-CSRF-Token']).toBe('csrf-retry')
+    expect(config.headers['X-CSRF-Token']).toBeUndefined()
   })
 
   it('403 + CSRF 已重试过 → 挂载安全校验过期消息', async () => {
@@ -1160,11 +1160,11 @@ describe('api/request — MODE=development 分支', () => {
     expect(await m.prefetchCsrfToken()).toBe('flat-tok')
   })
 
-  it('prefetchCsrfToken 懒加载：cookie 兜底', async () => {
-    document.cookie = 'csrftoken=cookie-tok; path=/'
+  it('prefetchCsrfToken 懒加载：响应无 token 时返回 null（不读签名 cookie）', async () => {
+    document.cookie = 'csrftoken=signed-cookie-tok; path=/'
     mockAxiosGet.mockResolvedValueOnce({ data: {} })
     const m = await import('@/api/request')
-    expect(await m.prefetchCsrfToken()).toBe('cookie-tok')
+    expect(await m.prefetchCsrfToken()).toBeNull()
   })
 
   it('prefetchCsrfToken 懒加载失败返回 null（不阻断）', async () => {

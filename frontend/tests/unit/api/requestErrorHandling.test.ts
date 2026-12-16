@@ -136,11 +136,11 @@ describe('api/request — 拦截器未覆盖分支', () => {
   })
 
   describe('request interceptor', () => {
-    it('POST 请求回填 cookie 中的 CSRF token', async () => {
-      document.cookie = 'csrftoken=csrf-abc; path=/'
+    it('POST 请求不回填签名 cookie 值（原始 token 只来自 /auth/csrf-token）', async () => {
+      document.cookie = 'csrftoken=signed-cookie-value; path=/'
       const config = makeConfig({ method: 'POST', url: '/unsafe' })
       await handlers.request(config)
-      expect(config.headers['X-CSRF-Token']).toBe('csrf-abc')
+      expect(config.headers['X-CSRF-Token']).toBeUndefined()
     })
 
     it('GET 请求不设置 CSRF 头', async () => {

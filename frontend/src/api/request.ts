@@ -126,9 +126,7 @@ function _handleSessionExpired(error: any): Promise<never> {
 
 // ── CSRF Token 管理（Double Submit Cookie 模式）──
 // 后端开启 CSRF 保护后，POST/PUT/DELETE/PATCH 需在 X-CSRF-Token 头回填 token。
-// token 来源：优先从 csrftoken Cookie 读取；若无则懒加载 GET /auth/csrf-token 获取
-// （响应会同时 Set-Cookie）。测试环境（MODE=test）不发起自动获取，避免影响单测。
-const _CSRF_COOKIE_NAME = 'csrftoken'
+// token 来源：懒加载 GET /auth/csrf-token 的响应体（原始 token）；Cookie 里是签名值，不可当 header。测试环境（MODE=test）不发起自动获取，避免影响单测。
 const _CSRF_HEADER_NAME = 'X-CSRF-Token'
 const _CSRF_TOKEN_ENDPOINT = '/auth/csrf-token'
 const _UNSAFE_METHODS = new Set(['post', 'put', 'delete', 'patch'])
@@ -136,30 +134,18 @@ const _isTestEnv = import.meta.env.MODE === 'test'
 let _csrfToken: string | null = null
 let _csrfFetchInFlight: Promise<string | null> | null = null
 
-/** 从 document.cookie 读取指定 cookie 值 */
-function _readCookie(name: string): string | null {
-  if (typeof document === 'undefined' || !document.cookie) return null
-  const match = document.cookie.match(
-    new RegExp('(?:^|; )' + name.replace(/([.$?*|{}()[\]\\/+^])/g, '\\$1') + '=([^;]*)')
-  )
-  return match ? decodeURIComponent(match[1]) : null
-}
-
 /**
- * 确保已获取 CSRF token（cookie 优先，缺失时懒加载一次）。
+ * 确保已获取 CSRF token（从 /auth/csrf-token 响应体取原始 token，懒加载一次）。
+ *
+ * 注意：`csrftoken` Cookie 里存的是 HMAC 签名值（后端签名流程），**不是**请求头要的
+ * 原始 token —— 把 cookie 当 header 发会走「明文比对退化路径」并持续打 WARNING。
  * 测试环境直接返回 null，不发起网络请求。
  */
 async function _ensureCsrfToken(): Promise<string | null> {
   if (_csrfToken) return _csrfToken
-  // 1. 优先从 cookie 读取（Double Submit Cookie）
-  const fromCookie = _readCookie(_CSRF_COOKIE_NAME)
-  if (fromCookie) {
-    _csrfToken = fromCookie
-    return _csrfToken
-  }
-  // 2. 测试环境不自动获取，避免单测触发真实网络请求
+  // 1. 测试环境不自动获取，避免单测触发真实网络请求
   if (_isTestEnv || typeof document === 'undefined') return null
-  // 3. 懒加载获取（去重并发请求）
+  // 2. 懒加载获取（去重并发请求）
   if (!_csrfFetchInFlight) {
     _csrfFetchInFlight = (async () => {
       try {
@@ -176,10 +162,7 @@ async function _ensureCsrfToken(): Promise<string | null> {
           | undefined
         const asToken = (value: unknown): string | null =>
           typeof value === 'string' && value ? value : null
-        const token =
-          asToken(envelope?.data?.csrf_token) ??
-          asToken(envelope?.csrf_token) ??
-          _readCookie(_CSRF_COOKIE_NAME)
+        const token = asToken(envelope?.data?.csrf_token) ?? asToken(envelope?.csrf_token)
         if (token) _csrfToken = token
         return _csrfToken
       } catch {

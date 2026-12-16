@@ -148,10 +148,10 @@ describe('api/request — 非测试环境 CSRF 懒加载', () => {
     expect(await requestModule.prefetchCsrfToken()).toBeNull()
   })
 
-  it('懒加载响应无 token 时回退读取 cookie', async () => {
-    document.cookie = 'csrftoken=cookie-t; path=/'
+  it('懒加载响应无 token 时返回 null（不读签名 cookie）', async () => {
+    document.cookie = 'csrftoken=signed-cookie-t; path=/'
     mockAxiosGet.mockResolvedValueOnce({ data: {} })
-    expect(await requestModule.prefetchCsrfToken()).toBe('cookie-t')
+    expect(await requestModule.prefetchCsrfToken()).toBeNull()
   })
 
   it('懒加载获取失败返回 null 且不阻断后续请求', async () => {
@@ -195,14 +195,14 @@ describe('api/request — 测试环境 CSRF 分支', () => {
     expect(mockAxiosGet).not.toHaveBeenCalled()
   })
 
-  it('CSRF token 缓存后后续不安全请求直接复用缓存', async () => {
-    document.cookie = 'csrftoken=csrf-cached; path=/'
+  it('测试环境不读取签名 cookie：不安全请求不带 CSRF 头', async () => {
+    document.cookie = 'csrftoken=signed-cached; path=/'
     const cfg1 = makeConfig({ method: 'PUT', url: '/cache-1' })
     await handlers.request(cfg1)
-    expect(cfg1.headers['X-CSRF-Token']).toBe('csrf-cached')
+    expect(cfg1.headers['X-CSRF-Token']).toBeUndefined()
     const cfg2 = makeConfig({ method: 'DELETE', url: '/cache-2' })
     await handlers.request(cfg2)
-    expect(cfg2.headers['X-CSRF-Token']).toBe('csrf-cached')
+    expect(cfg2.headers['X-CSRF-Token']).toBeUndefined()
     expect(mockAxiosGet).not.toHaveBeenCalled()
   })
 })
