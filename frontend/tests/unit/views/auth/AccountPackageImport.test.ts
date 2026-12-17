@@ -376,5 +376,9 @@ describe('AccountPackageImport.vue', () => {
     vm.result = { organization_code: '520100', organization_created: false, users: [] }
     await nextTick()
     expect(w.text()).toContain('已向既有单位追加账号并合并授权')
+    // 新建单位的结果页不得出现“向既有单位追加”的提示（覆盖条件分支的另一侧）。
+    vm.result = { organization_code: '520100', organization_created: true, users: [] }
+    await nextTick()
+    expect(w.text()).not.toContain('已向既有单位追加账号并合并授权')
   })
 })

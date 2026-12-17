@@ -280,7 +280,7 @@ def _merge_org_grants(db: Session, org: Organization, grants: Dict[str, str]) ->
         if row is None:
             db.add(OrgGrant(organization_id=org.id, module_key=module_key, level=level))
             changed = True
-        elif LEVEL_RANK.get(level, 0) > LEVEL_RANK.get(row.level, 0):
+        elif LEVEL_RANK.get(level, 0) > LEVEL_RANK.get(row.level or "", 0):
             row.level = level
             changed = True
     if changed:
@@ -807,7 +807,7 @@ class AccountPackageService:
 
         code = str(manifest.get("organization_code") or "")
         org, created_organization = _ensure_target_organization(self.db, manifest, code)
-        code = org.code
+        code = org.code or code
 
         users = []
         user_service = UserService(self.db)

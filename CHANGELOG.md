@@ -19,6 +19,7 @@
 - 后端账号包定向：`test_account_package_service.py` + `test_account_package_api.py` 53 passed；`factory_admin` + `rate_limit` + `local_open` + `foundation` 38 passed（合计 91）；账号包 15 个测试文件 207 passed，`account_package_service.py` / `api/v1/account_package.py` 行与分支覆盖 **100%**。
 - 前端定向：`LoginEnhanced.test.ts` + `AccountPackageImport.test.ts` 106 passed；全量 `npm test -- --run` **356 文件 / 7,713 用例全过**。
 - 静态门禁 **44/44 PASS**（含 stack alignment、doc numbers、changelog、type_debt 等）；`flake8 app/`、`npm run lint:check`、`npm run type-check` 全过。
+- CI 首轮补充（仅测试/类型标注，无行为变化）：`_merge_org_grants` 对可空 `row.level` 的字典键取值、`confirm` 对可空 `org.code` 的赋值做类型收窄（mypy 错误 71 → 69，守住基线）；`AccountPackageImport.test.ts` 补“新建单位结果页不出现‘向既有单位追加’提示”断言，`AccountPackageImport.vue` 分支覆盖 98.52% → 100%。
 - 真机端到端验证见发布说明（1.19.9 安装包：同机导出 → 登录页匿名导入 → 初始口令登录 → 强制改密 → 新口令登录）。
 
 ## [1.19.8] - 2026-12-17 — 安全基线收紧与性能补强：权限判定统一、未签名包默认拒收、PII 漂移 fail-fast、外键索引补齐
