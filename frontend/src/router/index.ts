@@ -782,7 +782,7 @@ export const routes: RouteRecordRaw[] = [
       },
       {
         path: '/system/account-packages',
-        redirect: '/system/console/org?tab=account-packages',
+        redirect: '/system/settings-center?tab=quick',
         meta: { title: '账号开通包' },
       },
       // ── 系统管理聚合页（v1.13.0 单一菜单源：6 个板块共用同一容器页）──

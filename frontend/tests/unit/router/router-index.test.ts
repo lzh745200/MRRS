@@ -231,7 +231,7 @@ describe('router/index.ts', () => {
       ['/system/health-check', '/system/console/ops'],
       ['/system/encryption', '/system/console/security'],
       ['/system/data-tier', '/system/console/storage'],
-      ['/system/account-packages', '/system/console/org'],
+      ['/system/account-packages', '/system/settings-center'],
       ['/system/menu-permissions', '/system/users'],
       // W8-018：用户权限管理页下线重定向 + 年度概览过渡页移除后的兼容重定向
       ['/system/user-permissions', '/system/permission-packs'],
