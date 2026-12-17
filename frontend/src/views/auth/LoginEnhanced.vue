@@ -1129,99 +1129,6 @@ const goToMachineCode = () => {
   text-decoration: underline;
 }
 
-/* 首启提示条：只占一行，不把提交按钮挤出登录卡可视区 */
-.first-use-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin: 0 0 12px;
-  padding: 8px 10px;
-  border: 1px solid var(--color-gold-a40);
-  border-radius: 7px;
-  background: var(--color-gold-a10);
-  color: var(--color-white-80);
-  font-size: 12px;
-  line-height: 1.5;
-}
-.first-use-banner-btn {
-  flex: none;
-  padding: 4px 8px;
-  border: 1px solid var(--color-gold-a40);
-  border-radius: 5px;
-  background: transparent;
-  color: var(--military-gold-light);
-  cursor: pointer;
-}
-.first-use-banner-btn:hover {
-  background: var(--color-gold-a20);
-}
-
-/* 首次使用三步引导 */
-.first-use {
-  margin-top: 22px;
-  border-top: 1px solid var(--color-white-15);
-  padding-top: 14px;
-}
-
-.first-use-toggle {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 2px;
-  background: transparent;
-  border: none;
-  color: var(--color-white-80);
-  font-size: 13px;
-  cursor: pointer;
-  transition: color 160ms ease;
-}
-
-.first-use-toggle:hover {
-  color: var(--military-gold-light);
-}
-
-.chev {
-  transition: transform 160ms ease;
-}
-
-.chev.is-open {
-  transform: rotate(180deg);
-}
-
-.first-use-done-btn {
-  width: 100%;
-  margin-top: 12px;
-  padding: 8px 12px;
-  border: 1px solid var(--color-gold-a40);
-  border-radius: 7px;
-  background: var(--color-gold-a10);
-  color: var(--military-gold-light);
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.first-use-done-btn:hover {
-  background: var(--color-gold-a20);
-}
-
-.first-use-steps {
-  list-style: none;
-  margin: 10px 0 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.first-use-steps li {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-}
-
 .step-no {
   flex: none;
   width: 20px;
@@ -1328,11 +1235,6 @@ const goToMachineCode = () => {
 
   .form-group {
     margin-bottom: 14px;
-  }
-
-  .first-use {
-    margin-top: 14px;
-    padding-top: 10px;
   }
 
   .card-footer {
