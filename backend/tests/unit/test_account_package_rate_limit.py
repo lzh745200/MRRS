@@ -245,15 +245,15 @@ def test_confirm_failure_counts_and_success_clears(client, api_env):
     assert r.status_code == 200, r.text
     raw = (api_env / f"account-package-{r.json()['data']['package_id']}.apkg").read_bytes()
 
-    # 目标机已有同码组织 → confirm 冲突计一次失败
+    # confirm 失败（包口令错误）计一次失败
     target = _db(); parent = _org(target, "520000")
     _org(target, "520100", "已存在市局", parent, "2")
     _use_db(target)
     try:
         files = {"file": ("pkg.apkg", raw, "application/octet-stream")}
-        conflict = client.post("/api/v1/account-packages/confirm", files=files, data={"password": "passw0rd-pass"})
-        assert conflict.status_code == 409
-        assert conflict.json()["detail"]["code"] == "AP_ORG_CONFLICT"
+        conflict = client.post("/api/v1/account-packages/confirm", files=files, data={"password": "wrong-pass-123"})
+        assert conflict.status_code == 400
+        assert conflict.json()["detail"]["code"] == "ACCOUNT_PACKAGE_DECRYPT_FAILED"
         row = target.query(AccountPackageAttempt).filter_by(subject_key="import:MC-API-123").one()
         assert row.fail_count == 1
     finally:
@@ -274,10 +274,9 @@ def test_confirm_failure_counts_and_success_clears(client, api_env):
 
 def test_prerequisite_rejection_does_not_count(client, api_env, monkeypatch):
     target = _db()
-    from app.models.user import User
-    target.add(User(username="seeded", hashed_password="x")); target.commit()
     _use_db(target)
-    monkeypatch.setattr("app.api.v1.account_package.is_pristine_first_run", lambda d: False)
+    # 已初始化机器的匿名导入已允许（仅受信任签发机）；这里改用“非本机”触发 AP_PREREQUISITE。
+    monkeypatch.setattr("app.api.v1.account_package._client_is_loopback", lambda r: False)
     try:
         files = {"file": ("pkg.apkg", b"x", "application/octet-stream")}
         denied = client.post("/api/v1/account-packages/preview", files=files, data={"password": "passw0rd-pass"})

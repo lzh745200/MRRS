@@ -16,7 +16,7 @@
           </div>
           <h2>导入账号开通包</h2>
           <p>
-            仅全新机器（除出厂管理员外尚无账号）可在登录前导入；已初始化机器请登录管理员后在「组织与权限
+            全新机器可直接在登录前导入；已初始化机器可导入本机签发或已受信任签发机的账号包。其他来源的账号包请登录管理员后在「组织与权限
             → 账号开通包」导入。
           </p>
         </div>
@@ -55,6 +55,14 @@
           <h3>包内容预览</h3>
           <p>组织：{{ previewData.organization_name }}（{{ previewData.organization_code }}）</p>
           <p>过期时间：{{ formatExpiry(previewData.expires_at) }}</p>
+          <el-alert
+            v-if="previewData.organization_exists"
+            type="info"
+            :closable="false"
+            show-icon
+            data-testid="account-import-existing-org"
+            title="目标单位已存在：导入不会新建单位，将为该单位追加账号，并与现有授权合并（只增不减）。"
+          />
           <div
             v-if="previewData.signer_fingerprint"
             class="signer-trust"
@@ -110,6 +118,7 @@
       <div v-else class="result" data-testid="account-import-result">
         <el-result icon="success" title="账号包导入成功" />
         <p>组织编码：{{ result.organization_code }}</p>
+        <p v-if="result.organization_created === false">已向既有单位追加账号并合并授权。</p>
         <el-alert
           type="warning"
           :closable="false"
@@ -145,6 +154,7 @@ interface PreviewData {
   organization_code: string
   organization_name: string
   expires_at: string | null
+  organization_exists?: boolean
   accounts?: PreviewAccount[]
   signer_public_key?: string
   signer_fingerprint?: string
@@ -160,6 +170,7 @@ interface PreviewData {
 
 interface ImportResult {
   organization_code: string
+  organization_created?: boolean
   users: Array<{ user_id: number; username: string }>
 }
 

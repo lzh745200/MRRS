@@ -457,6 +457,8 @@ describe('LoginEnhanced.vue', () => {
     const vm = w.vm as any
     vm.goToForgotPassword()
     expect(mockPushSafe).toHaveBeenCalledWith('/forgot-password')
+    vm.goToAccountPackageImport()
+    expect(mockPushSafe).toHaveBeenCalledWith('/account-package-import')
     vm.goToMachineCode()
     expect(mockPushSafe).toHaveBeenCalledWith('/get-machine-code')
   })
@@ -1058,6 +1060,15 @@ describe('LoginEnhanced.vue', () => {
       const link = w.findAll('.login-extras .text-link').find((a) => a.text().includes('导入权限包'))!
       await link.trigger('click')
       expect((w.vm as any).permissionImportVisible).toBe(true)
+    })
+
+    it('登录前可从登录卡片底部进入“导入账号开通包”页面', async () => {
+      const w = await mountComp()
+      const link = w.find('[data-testid="go-account-package-import"]')
+      expect(link.exists()).toBe(true)
+      expect(link.text()).toContain('导入账号开通包')
+      await link.trigger('click')
+      expect(mockPushSafe).toHaveBeenCalledWith('/account-package-import')
     })
 
     it('提示条清空后不渲染', async () => {

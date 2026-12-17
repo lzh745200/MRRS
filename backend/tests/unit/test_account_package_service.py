@@ -256,6 +256,10 @@ def test_confirm_conflicts_and_api_helpers(env, monkeypatch):
     db = _db(); db.add(User(username="a", hashed_password="x")); db.commit()
     monkeypatch.setattr(api, "_client_is_loopback", lambda r: True)
     monkeypatch.setattr(api, "is_pristine_first_run", lambda d: False)
+    # 已初始化机器的登录页匿名导入：允许继续走 preview/confirm，但服务层会强制受信任签发机。
+    assert api._assert_import_principal(SimpleNamespace(), None, db, "", require_confirm=False) is True
+    # 非本机匿名始终拒绝。
+    monkeypatch.setattr(api, "_client_is_loopback", lambda r: False)
     with pytest.raises(Exception):
         api._assert_import_principal(SimpleNamespace(), None, db, "", require_confirm=False)
 
@@ -263,7 +267,17 @@ def test_confirm_conflicts_and_api_helpers(env, monkeypatch):
 _UNSET_HASH = object()
 
 
-def _raw_package(env, package_id, *, parent_code="520000", org_name="市局", credential_hash=_UNSET_HASH, org_code="520100"):
+def _raw_package(
+    env,
+    package_id,
+    *,
+    parent_code="520000",
+    org_name="市局",
+    credential_hash=_UNSET_HASH,
+    org_code="520100",
+    grants=None,
+    username="xuser",
+):
     from app.core.account_package import build_manifest, seal_package
 
     priv = env[0]
@@ -272,7 +286,8 @@ def _raw_package(env, package_id, *, parent_code="520000", org_name="市局", cr
     manifest = build_manifest(
         package_id=package_id, organization_code=org_code, organization_name=org_name,
         parent_code=parent_code, target_machine_code="MC-API-123",
-        items=[{"username": "xuser", "full_name": "X", "credential_hash": credential_hash,
+        grants=grants,
+        items=[{"username": username, "full_name": "X", "credential_hash": credential_hash,
                 "role": "admin", "data_scope": "org"}],
     )
     return seal_package(manifest, password="passw0rd-pass", private_key_hex=priv, iterations=310_000)
@@ -300,9 +315,13 @@ def test_more_confirm_conflicts(env):
 
     parent = _org(target)
     _org(target, "520100", "市局", parent, "2")
-    with pytest.raises(AccountPackageBusinessError) as exc:
-        AccountPackageService(target).confirm(_raw_package(env, pid), password="passw0rd-pass", machine_code="MC-API-123")
-    assert exc.value.code == "AP_ORG_CONFLICT"
+    # 目标组织已存在：同机导出→再导入不再拒绝，而是向已有单位追加账号。
+    merged = AccountPackageService(target).confirm(
+        _raw_package(env, pid), password="passw0rd-pass", machine_code="MC-API-123"
+    )
+    assert merged["organization_created"] is False
+    assert target.query(Organization).filter(Organization.code == "520100").count() == 1
+    assert target.query(User).filter(User.username == "xuser").first() is not None
 
     # 旧版空授权包不得激活矩阵：不写 OrgGrant，grant_version 保持 0。
     legacy_target = _db()
@@ -323,6 +342,171 @@ def test_more_confirm_conflicts(env):
     with pytest.raises(AccountPackageBusinessError) as exc:
         AccountPackageService(fresh).preview(raw, password="passw0rd-pass", machine_code="MC-API-123")
     assert exc.value.code == "AP_ORG_NOT_FOUND"
+
+
+def test_confirm_existing_org_merges_grants_and_appends_accounts(env):
+    """已存在单位再次导入：授权只增不减（不降级、不清空），只有实际变化才 bump 版本。"""
+    target = _db()
+    root = _org(target)
+    existing = _org(target, "520100", "贵阳市局", root, "2")
+    existing.grant_version = 3
+    target.add_all(
+        [
+            OrgGrant(organization_id=existing.id, module_key="projects", level="view"),
+            OrgGrant(organization_id=existing.id, module_key="funds", level="edit"),
+        ]
+    )
+    target.commit()
+
+    raw = _raw_package(
+        env,
+        "abababab-abab-abab-abab-abababababab",
+        grants={"projects": "edit"},
+    )
+    svc = AccountPackageService(target)
+    assert svc.preview(raw, password="passw0rd-pass", machine_code="MC-API-123")["organization_exists"] is True
+    result = svc.confirm(raw, password="passw0rd-pass", machine_code="MC-API-123")
+    assert result["organization_created"] is False
+    assert result["organization_id"] == existing.id
+
+    org = target.query(Organization).filter(Organization.code == "520100").first()
+    assert target.query(Organization).filter(Organization.code == "520100").count() == 1
+    assert org.name == "贵阳市局"
+    assert org.grant_version == 4
+    levels = {
+        row.module_key: row.level
+        for row in target.query(OrgGrant).filter(OrgGrant.organization_id == existing.id)
+    }
+    # projects 由 view 升级为 edit；funds 原有 edit 不得被清空或降级。
+    assert levels == {"projects": "edit", "funds": "edit"}
+    added = target.query(User).filter(User.username == "xuser").first()
+    assert added is not None and added.organization_id == existing.id
+
+    # 再导一份级别更低、且不带 funds 的包：不得降级已有授权，也不得无变化却 bump 版本。
+    raw2 = _raw_package(
+        env,
+        "cdcdcdcd-cdcd-cdcd-cdcd-cdcdcdcdcdcd",
+        grants={"projects": "view", "funds": "view"},
+        username="xuser2",
+    )
+    svc.confirm(raw2, password="passw0rd-pass", machine_code="MC-API-123")
+    target.expire_all()
+    org = target.query(Organization).filter(Organization.code == "520100").first()
+    assert org.grant_version == 4
+    levels = {
+        row.module_key: row.level
+        for row in target.query(OrgGrant).filter(OrgGrant.organization_id == existing.id)
+    }
+    assert levels == {"projects": "edit", "funds": "edit"}
+
+
+def test_confirm_alias_normalized_code_reuses_existing_org(env):
+    """区划别名归一后落到本机已有单位（520222→520281）：复用而不是新建重复组织。"""
+    target = _db()
+    existing = _org(target, "520281", "盘州市局", None, "3")
+    raw = _raw_package(
+        env,
+        "efefefef-efef-efef-efef-efefefefefef",
+        org_code="520222",
+        parent_code="",
+        org_name="盘州市局",
+        grants={"projects": "view"},
+    )
+    result = AccountPackageService(target).confirm(
+        raw, password="passw0rd-pass", machine_code="MC-API-123"
+    )
+    assert result["organization_created"] is False
+    assert result["organization_id"] == existing.id
+    assert target.query(Organization).filter(Organization.code == "520222").count() == 0
+    assert target.query(Organization).filter(Organization.code == "520281").count() == 1
+    merged = target.query(OrgGrant).filter(OrgGrant.organization_id == existing.id).all()
+    assert {(row.module_key, row.level) for row in merged} == {("projects", "view")}
+
+
+def test_initialized_login_anonymous_import_requires_trusted_signer(tmp_path, monkeypatch):
+    """已初始化机器登录页匿名导入：本机签发可导入，外来未受信签发机不得现场 TOFU。"""
+    from app.core import account_package_keys
+
+    monkeypatch.setenv("RUNTIME_SECRETS_FILE", str(tmp_path / "target-runtime-secrets.json"))
+    local_priv, _local_pub = generate_keypair()
+    monkeypatch.setattr(settings, "ACCOUNT_PACKAGE_ENABLED", True)
+    monkeypatch.setattr(settings, "ACCOUNT_PACKAGE_SIGNING_KEY", local_priv)
+    monkeypatch.setattr(settings, "ACCOUNT_PACKAGE_PUBKEY", "")
+    monkeypatch.setattr(settings, "ACCOUNT_PACKAGE_KDF_ITERATIONS", 310_000)
+    monkeypatch.setattr(AccountPackageService, "package_dir", classmethod(lambda cls: tmp_path))
+
+    def _source_and_export(username: str, package_id: str, machine_code: str = "MC-ANON"):
+        source = _db()
+        root = _org(source)
+        _org(source, "520100", "贵阳", root, "2")
+        out = AccountPackageService(source).export_package(
+            package_id=package_id,
+            organization_code="520100",
+            organization_name="贵阳市局",
+            parent_code="520000",
+            admin_username=username,
+            admin_full_name="匿名导入管理员",
+            target_machine_code=machine_code,
+            grants={"projects": "edit"},
+            password="passw0rd-pass",
+            issued_by=SimpleNamespace(id=1, organization_id=root.id),
+        )
+        return out, (tmp_path / out["file_name"]).read_bytes()
+
+    # 1) 本机签发（目标机同私钥）→ 匿名登录页导入放行；组织已存在 → 追加合并。
+    same_machine, raw = _source_and_export("same_machine_user", "12121212-3434-5656-7878-909090909090")
+    target = _db()
+    _org(target, "520000")
+    _org(target, "520100", "旧市局", None, "2")
+    svc = AccountPackageService(target)
+    preview = svc.preview(raw, password="passw0rd-pass", machine_code="MC-ANON", require_trusted_signer=True)
+    assert preview["signer_trusted"] is True
+    assert preview["organization_exists"] is True
+    result = svc.confirm(raw, password="passw0rd-pass", machine_code="MC-ANON", require_trusted_signer=True)
+    assert result["organization_created"] is False
+    assert result["users"][0]["username"] == "same_machine_user"
+    assert target.query(Organization).filter(Organization.code == "520100").count() == 1
+
+    # 2) 外来签发机（未在本机信任列表）→ 匿名登录页路径即使带正确指纹也拒绝，且不落信任。
+    other_priv, _other_pub = generate_keypair()
+    monkeypatch.setattr(settings, "ACCOUNT_PACKAGE_SIGNING_KEY", other_priv)
+    foreign, raw_foreign = _source_and_export("foreign_user", "34343434-5656-7878-9090-121212121212")
+    monkeypatch.setattr(settings, "ACCOUNT_PACKAGE_SIGNING_KEY", local_priv)
+    target2 = _db()
+    _org(target2, "520000")
+    svc2 = AccountPackageService(target2)
+    with pytest.raises(AccountPackageBusinessError) as exc:
+        svc2.preview(
+            raw_foreign, password="passw0rd-pass", machine_code="MC-ANON", require_trusted_signer=True
+        )
+    assert exc.value.code == "AP_PREREQUISITE"
+    assert exc.value.status == 403
+    with pytest.raises(AccountPackageBusinessError) as exc:
+        svc2.confirm(
+            raw_foreign,
+            password="passw0rd-pass",
+            machine_code="MC-ANON",
+            confirmed_fingerprint=foreign["signer_fingerprint"],
+            require_trusted_signer=True,
+        )
+    assert exc.value.code == "AP_PREREQUISITE"
+    assert exc.value.status == 403
+    assert account_package_keys.trusted_key_info() == []
+    assert target2.query(User).filter(User.username == "foreign_user").first() is None
+
+    # 3) 管理员登录后导入同一外来包：仍可走指纹确认（TOFU）并成功。
+    target2_admin = SimpleNamespace(id=1, username="admin", role="admin", is_superuser=False)
+    admin_svc = AccountPackageService(target2)
+    # 直接调用 service：管理员路径由 API 层鉴权，服务层只按 confirmed_fingerprint 放行。
+    admin_result = admin_svc.confirm(
+        raw_foreign,
+        password="passw0rd-pass",
+        machine_code="MC-ANON",
+        confirmed_fingerprint=foreign["signer_fingerprint"],
+    )
+    assert admin_result["users"][0]["username"] == "foreign_user"
+    assert account_package_keys.trusted_key_info()[0]["fingerprint"] == foreign["signer_fingerprint"]
+    assert target2_admin.username == "admin"
 
 
 def test_invalid_hash_and_commit_rollback(env, monkeypatch):
@@ -709,6 +893,14 @@ def test_legacy_package_preview_uses_pretrusted_public_key(env, tmp_path):
     preview = AccountPackageService(target).preview(raw, password="passw0rd-pass", machine_code="MC-LEGACY")
     assert preview["signer_fingerprint"] == ""
     assert preview["signer_trusted"] is True
+    # 登录页匿名路径同样接受“由本机预置公钥验签的旧包”：无内嵌签发公钥时
+    # 以 trusted_keys 判定来源可信，仍要求预置公钥可验签。
+    result = AccountPackageService(target).confirm(
+        raw, password="passw0rd-pass", machine_code="MC-LEGACY", require_trusted_signer=True
+    )
+    assert result["organization_created"] is True
+    assert result["users"][0]["username"] == "legacy_admin"
+    assert result["signer_trusted"] is True
 
 
 def test_persist_signer_trust_failure_is_non_fatal(monkeypatch):

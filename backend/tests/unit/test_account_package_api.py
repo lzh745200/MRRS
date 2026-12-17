@@ -9,10 +9,11 @@ from sqlalchemy.pool import StaticPool
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.grant_signing import generate_keypair
-from app.core.security import get_current_user
+from app.core.security import get_current_user, get_password_hash
 from app.main import app
 from app.models.base import Base
 from app.models.organization import Organization
+from app.models.user import User
 from app.services.account_package_service import AccountPackageService
 from app.services.machine_code_service import MachineCodeService
 from app.utils.audit_logger import AuditLogger
@@ -136,6 +137,77 @@ def test_pristine_preview_confirm(client, api_env):
         confirm = client.post("/api/v1/account-packages/confirm", files=files, data={"password": "passw0rd-pass"})
         assert confirm.status_code == 200, confirm.text
         assert confirm.json()["data"]["users"][0]["username"] == "p_admin"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_initialized_login_import_then_login_and_force_change_password(client, api_env):
+    """闭环：已初始化机器登录页匿名导入 → 初始密码登录 → 强制改密 → 新密码登录。"""
+    source = _db()
+    root = _org(source)
+    _org(source, "520100", "市局", root, "2")
+    admin = SimpleNamespace(id=1, username="root", role="super_admin", is_superuser=True, organization_id=root.id)
+    _use_db(source, admin)
+    r = client.post("/api/v1/account-packages/export", json={
+        "organization_code": "520100", "organization_name": "市局", "parent_code": "520000",
+        "admin_username": "e2e_admin", "admin_full_name": "闭环管理员",
+        "target_machine_code": "MC-API-123", "package_password": "passw0rd-pass",
+        "grants": {"projects": "view"},
+    })
+    assert r.status_code == 200, r.text
+    exported = r.json()["data"]
+    pid = exported["package_id"]
+    initial_password = exported["accounts"][0]["one_time_password"]
+    raw = (api_env / f"account-package-{pid}.apkg").read_bytes()
+
+    # 目标机不是全新机器：已有本地管理员 + 同名单位（同机再次导入的典型现场）。
+    target = _db()
+    _org(target, "520000")
+    _org(target, "520100", "市局", None, "2")
+    target.add(User(
+        username="local_admin",
+        hashed_password=get_password_hash("Local#Admin2026"),
+        role="super_admin",
+        is_superuser=True,
+        is_active=True,
+        must_change_password=False,
+    ))
+    target.commit()
+    app.dependency_overrides[get_db] = lambda: target
+    app.dependency_overrides.pop(get_current_user, None)
+    try:
+        files = {"file": ("pkg.apkg", raw, "application/octet-stream")}
+        preview = client.post("/api/v1/account-packages/preview", files=files, data={"password": "passw0rd-pass"})
+        assert preview.status_code == 200, preview.text
+        preview_data = preview.json()["data"]
+        assert preview_data["signer_trusted"] is True
+        assert preview_data["organization_exists"] is True
+
+        confirm = client.post("/api/v1/account-packages/confirm", files=files, data={"password": "passw0rd-pass"})
+        assert confirm.status_code == 200, confirm.text
+        confirmed = confirm.json()["data"]
+        assert confirmed["organization_created"] is False
+        assert confirmed["users"][0]["username"] == "e2e_admin"
+
+        login = client.post("/api/v1/auth/login", json={"username": "e2e_admin", "password": initial_password})
+        assert login.status_code == 200, login.text
+        login_body = login.json()
+        assert login_body["must_change_password"] is True
+        token = login_body["data"]["access_token"]
+        user_id = login_body["data"]["user"]["id"]
+
+        changed = client.put(
+            f"/api/v1/users/{user_id}/password",
+            json={"old_password": initial_password, "new_password": "Changed#Pass2026"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert changed.status_code == 200, changed.text
+
+        old_login = client.post("/api/v1/auth/login", json={"username": "e2e_admin", "password": initial_password})
+        assert old_login.status_code == 401
+        new_login = client.post("/api/v1/auth/login", json={"username": "e2e_admin", "password": "Changed#Pass2026"})
+        assert new_login.status_code == 200, new_login.text
+        assert new_login.json()["must_change_password"] is False
     finally:
         app.dependency_overrides.clear()
 

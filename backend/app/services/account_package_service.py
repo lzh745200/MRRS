@@ -37,7 +37,7 @@ from app.core.security import get_password_hash
 from app.core.transaction import safe_commit
 from app.models.account_package import AccountPackageAttempt, AccountPackageExport, AccountPackageReceipt
 from app.models.organization import Organization
-from app.models.org_grant import OrgGrant
+from app.models.org_grant import LEVEL_RANK, OrgGrant
 from app.models.user import User
 from app.services.effective_grant_service import clear_cache
 from app.services.user_service import UserService
@@ -47,6 +47,12 @@ from app.utils.time_utils import utcnow
 logger = logging.getLogger(__name__)
 
 _BCRYPT_PREFIXES = ("$2a$", "$2b$", "$2y$")
+
+# 已初始化机器的登录页匿名导入只接受本机签发或已受信任签发机：
+# 不允许现场用 confirmed_fingerprint 把新的签发机直接加入既有系统的信任根。
+_UNTRUSTED_ANONYMOUS_SIGNER = (
+    "系统已初始化，登录页仅支持导入本机签发或已受信任签发机的账号包；请登录管理员账号后导入"
+)
 
 
 class AccountPackageBusinessError(RuntimeError):
@@ -191,6 +197,95 @@ def _assert_signer_trusted(
             code="AP_SIGNING_UNTRUSTED",
             status=403,
         )
+
+
+def _assert_anonymous_signer_trusted(signer_trusted: bool) -> None:
+    """登录页匿名导入（已初始化机器）必须来自本机或已受信任签发机。"""
+    if signer_trusted:
+        return
+    raise AccountPackageBusinessError(
+        _UNTRUSTED_ANONYMOUS_SIGNER, code="AP_PREREQUISITE", status=403
+    )
+
+
+def _ensure_target_organization(
+    db: Session, manifest: Dict[str, Any], code: str
+) -> tuple[Organization, bool]:
+    """定位账号包的目标单位：已存在则复用，不存在才校验编码并新建。
+
+    返回 ``(org, created)``。已存在的单位不改名称/层级/上级/编码（同机导出后再导入、
+    或目标单位已存在时只做账号追加与授权合并）；新建路径仍走与
+    ``POST /organizations`` 相同的编码校验入口。
+    """
+    from app.services.organization_code_service import OrganizationCodeService
+
+    org = db.query(Organization).filter(Organization.code == code).first()
+    if org is not None:
+        return org, False
+
+    parent_code = str(manifest.get("parent_code") or "").strip() or None
+    parent = None
+    if parent_code:
+        parent = db.query(Organization).filter(Organization.code == parent_code).first()
+        if parent is None:
+            raise AccountPackageBusinessError("上级组织不存在", code="AP_ORG_NOT_FOUND", status=404)
+        # 业务层级只有省/市州/县市三级（level_1..3），县级下不得再建单位。
+        if (OrganizationCodeService.level_order(getattr(parent, "level", None)) or 0) >= 3:
+            raise AccountPackageBusinessError("包内组织层级超过三级上限", code="AP_BAD_ORG_CODE", status=400)
+    # 组织编码是跨机匹配主键，必须走与 POST /organizations 同一个落库校验入口：
+    # 格式/区划存在性/父子同属一次校验，避免账号包成为绕过校验的后门。
+    try:
+        code = OrganizationCodeService.validate_admin_code(code, parent_code)
+    except ValueError as exc:
+        raise AccountPackageBusinessError(
+            f"包内组织编码不合法：{exc}", code="AP_BAD_ORG_CODE", status=400
+        ) from exc
+    # 别名归一后可能落到本机已有单位：同样按“已存在”合并处理。
+    org = db.query(Organization).filter(Organization.code == code).first()
+    if org is not None:
+        return org, False
+
+    org = Organization(
+        code=code,
+        name=manifest.get("organization_name") or code,
+        parent_id=getattr(parent, "id", None),
+        level=str(int(getattr(parent, "level", 0) or 0) + 1) if parent else "1",
+        path=None,
+        is_active=True,
+        sort_order=0,
+        created_by=None,
+    )
+    db.add(org)
+    db.flush()
+    org.path = f"{parent.path or f'/{parent.id}/'}{org.id}/" if parent else f"/{org.id}/"
+    return org, True
+
+
+def _merge_org_grants(db: Session, org: Organization, grants: Dict[str, str]) -> bool:
+    """把包内授权并集式合并进已存在单位的矩阵（只增不减）。
+
+    同机导出后再导入时目标单位必然已存在；此时不能用替换语义清掉原有授权，
+    也不能让较弱级别的旧值覆盖包内更高的授权。只有矩阵确实发生变化才递增
+    ``grant_version``，避免无意义地触发权限缓存失效。
+    """
+    if not grants:
+        return False
+    existing = {
+        row.module_key: row
+        for row in db.query(OrgGrant).filter(OrgGrant.organization_id == org.id).all()
+    }
+    changed = False
+    for module_key, level in grants.items():
+        row = existing.get(module_key)
+        if row is None:
+            db.add(OrgGrant(organization_id=org.id, module_key=module_key, level=level))
+            changed = True
+        elif LEVEL_RANK.get(level, 0) > LEVEL_RANK.get(row.level, 0):
+            row.level = level
+            changed = True
+    if changed:
+        org.grant_version = int(org.grant_version or 0) + 1
+    return changed
 
 
 def _persist_signer_trust(signer: str, signer_trusted: bool) -> bool:
@@ -623,7 +718,14 @@ class AccountPackageService:
             "authorization": authorization_summary(grants),
         }
 
-    def preview(self, raw: bytes, *, password: str, machine_code: str) -> Dict[str, Any]:
+    def preview(
+        self,
+        raw: bytes,
+        *,
+        password: str,
+        machine_code: str,
+        require_trusted_signer: bool = False,
+    ) -> Dict[str, Any]:
         _head, signer, signer_trusted, trusted_keys = _signature_trust(raw)
         candidates = ([signer] if signer else []) + trusted_keys
         manifest = open_package(
@@ -634,6 +736,8 @@ class AccountPackageService:
         if not signer:
             # 旧包：只有本机信任公钥能验通，open_package 已证明来源可信。
             signer_trusted = bool(trusted_keys)
+        if require_trusted_signer:
+            _assert_anonymous_signer_trusted(signer_trusted)
         if _normalize_machine(manifest.get("target_machine_code")) != _normalize_machine(machine_code):
             raise AccountPackageBusinessError("账号包与当前机器不匹配", code="AP_MACHINE_MISMATCH", status=403)
         grants = _normalize_grants(manifest.get("grants"))
@@ -667,15 +771,25 @@ class AccountPackageService:
         password: str,
         machine_code: str,
         confirmed_fingerprint: Optional[str] = None,
+        require_trusted_signer: bool = False,
     ) -> Dict[str, Any]:
         _head, signer, signer_trusted, trusted_keys = _signature_trust(raw)
-        _assert_signer_trusted(signer, signer_trusted, confirmed_fingerprint)
+        if require_trusted_signer:
+            # 登录页匿名导入：签发机必须在信任范围内，不得用指纹确认现场扩权。
+            if signer:
+                _assert_anonymous_signer_trusted(signer_trusted)
+        else:
+            _assert_signer_trusted(signer, signer_trusted, confirmed_fingerprint)
         candidates = ([signer] if signer else []) + trusted_keys
         manifest = open_package(
             raw,
             password=password,
             public_key_hex=candidates or None,
         )
+        if not signer:
+            signer_trusted = bool(trusted_keys)
+        if require_trusted_signer:
+            _assert_anonymous_signer_trusted(signer_trusted)
         if _normalize_machine(manifest.get("target_machine_code")) != _normalize_machine(machine_code):
             raise AccountPackageBusinessError("账号包与当前机器不匹配", code="AP_MACHINE_MISMATCH", status=403)
         package_id = str(manifest.get("package_id") or "")
@@ -691,46 +805,9 @@ class AccountPackageService:
         # 已 flush 的组织/前序账号会被失败记录 committed，形成半成品。
         _assert_no_username_conflict(self.db, accounts)
 
-        from app.services.organization_code_service import OrganizationCodeService
-
         code = str(manifest.get("organization_code") or "")
-        parent_code = str(manifest.get("parent_code") or "").strip() or None
-        parent = None
-        if parent_code:
-            parent = self.db.query(Organization).filter(
-                Organization.code == parent_code
-            ).first()
-            if parent is None:
-                raise AccountPackageBusinessError("上级组织不存在", code="AP_ORG_NOT_FOUND", status=404)
-            # 业务层级只有省/市州/县市三级（level_1..3），县级下不得再建单位。
-            if (OrganizationCodeService.level_order(getattr(parent, "level", None)) or 0) >= 3:
-                raise AccountPackageBusinessError(
-                    "包内组织层级超过三级上限", code="AP_BAD_ORG_CODE", status=400
-                )
-        # 组织编码是跨机匹配主键，必须走与 POST /organizations 同一个落库校验入口：
-        # 格式/区划存在性/父子同属一次校验，避免账号包成为绕过校验的后门。
-        try:
-            code = OrganizationCodeService.validate_admin_code(code, parent_code)
-        except ValueError as exc:
-            raise AccountPackageBusinessError(
-                f"包内组织编码不合法：{exc}", code="AP_BAD_ORG_CODE", status=400
-            ) from exc
-        if self.db.query(Organization.id).filter(Organization.code == code).first() is not None:
-            raise AccountPackageBusinessError("目标组织已存在", code="AP_ORG_CONFLICT", status=409)
-
-        org = Organization(
-            code=code,
-            name=manifest.get("organization_name") or code,
-            parent_id=getattr(parent, "id", None),
-            level=str(int(getattr(parent, "level", 0) or 0) + 1) if parent else "1",
-            path=None,
-            is_active=True,
-            sort_order=0,
-            created_by=None,
-        )
-        self.db.add(org)
-        self.db.flush()
-        org.path = f"{parent.path or f'/{parent.id}/'}{org.id}/" if parent else f"/{org.id}/"
+        org, created_organization = _ensure_target_organization(self.db, manifest, code)
+        code = org.code
 
         users = []
         user_service = UserService(self.db)
@@ -752,10 +829,13 @@ class AccountPackageService:
                 self.db.rollback()
                 raise AccountPackageBusinessError(str(exc), code="AP_USERNAME_TAKEN", status=409) from exc
 
-        # 只有包内授权非空才激活矩阵；空 grants 绝不能把组织切到“仅授权矩阵可见”。
-        for module_key, level in grants.items():
-            self.db.add(OrgGrant(organization_id=org.id, module_key=module_key, level=level))
-        org.grant_version = 1 if grants else 0
+        if created_organization:
+            # 只有包内授权非空才激活矩阵；空 grants 绝不能把组织切到“仅授权矩阵可见”。
+            for module_key, level in grants.items():
+                self.db.add(OrgGrant(organization_id=org.id, module_key=module_key, level=level))
+            org.grant_version = 1 if grants else 0
+        else:
+            _merge_org_grants(self.db, org, grants)
 
         receipt = AccountPackageReceipt(
             package_id=package_id,
@@ -792,6 +872,7 @@ class AccountPackageService:
             "package_id": package_id,
             "organization_id": org.id,
             "organization_code": org.code,
+            "organization_created": created_organization,
             "authorization": authorization_summary(grants),
             "signer_fingerprint": account_package_keys.key_fingerprint(signer) if signer else "",
             "signer_trusted": signer_trusted,

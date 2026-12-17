@@ -28,6 +28,7 @@ from app.core.grant_signing import generate_keypair
 from app.core.security import get_password_hash, verify_password
 from app.models import Base
 from app.models.organization import Organization
+from app.models.org_grant import OrgGrant
 from app.models.user import User
 from app.services.account_package_service import (
     AccountPackageBusinessError,
@@ -184,20 +185,32 @@ def test_preview_and_confirm_never_return_password_material(tmp_path):
     db.close()
 
 
-def test_failed_import_leaves_no_half_built_org(tmp_path):
-    """目标组织已存在时整笔回滚：不会留下空组织，也不会动超管。"""
-    db = _fresh_db(tmp_path / "conflict.db", with_factory_admin=True)
-    db.add(Organization(code=ORG_CODE, name="已存在", level="1", is_active=True))
+def test_existing_org_import_appends_accounts_and_keeps_factory_admin(tmp_path):
+    """目标组织已存在（同机导出后再导入）不再冲突：追加账号并合并授权，不动超管。"""
+    db = _fresh_db(tmp_path / "merge.db", with_factory_admin=True)
+    existing = Organization(code=ORG_CODE, name="已存在", level="1", is_active=True)
+    db.add(existing)
     db.commit()
     admin = _factory_admin(db)
 
-    with pytest.raises(AccountPackageBusinessError) as exc:
-        AccountPackageService(db).confirm(
-            _sealed_package(), password=PASSWORD, machine_code=MACHINE_CODE
-        )
-    assert exc.value.code == "AP_ORG_CONFLICT"
-    db.rollback()
+    result = AccountPackageService(db).confirm(
+        _sealed_package(), password=PASSWORD, machine_code=MACHINE_CODE
+    )
+    assert result["organization_created"] is False
+    assert result["organization_id"] == existing.id
     assert db.query(Organization).filter(Organization.code == ORG_CODE).count() == 1
+    org = db.query(Organization).filter(Organization.code == ORG_CODE).first()
+    assert org.name == "已存在"
+    assert org.grant_version == 1
+    assert [
+        (grant.module_key, grant.level)
+        for grant in db.query(OrgGrant).filter(OrgGrant.organization_id == existing.id)
+    ] == [("projects", "edit")]
+    imported = db.query(User).filter(User.username == "unit_admin").first()
+    assert imported is not None and imported.organization_id == existing.id
+    assert imported.must_change_password is True
+
+    db.refresh(admin)
     assert verify_password(FACTORY_ADMIN_PASSWORD, admin.hashed_password) is True
     assert admin.token_version == 3
     db.close()

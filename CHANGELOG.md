@@ -1,3 +1,26 @@
+## [1.19.9] - 2026-12-17 — 账号开通包登录页闭环：恢复 .apkg 入口、已初始化机器受信匿名导入、已有单位追加合并
+
+> 本版无数据库结构变更、无新增迁移（head 仍为 `perf_fk_indexes_001`）；可直接覆盖安装。
+
+### Fixed
+
+- **登录页恢复“导入账号开通包”入口**：`LoginEnhanced.vue` 在“忘记密码？”与“导入权限包”之间重新提供 `.apkg` 入口（`data-testid="go-account-package-import"` → 既有免登录路由 `/account-package-import`）。v1.19.5 移除登录页首用指引时把该入口一并删掉，用户手册却一直写着可从登录页导入，导致“生成成功但登录页无处可导”。
+- **已初始化机器支持登录页匿名导入本机 / 已受信任签发机的账号包**：`_assert_import_principal` 对“已初始化 + 本机 + 匿名”不再直接 403，而是返回 `require_trusted_signer` 交给服务层判断；`preview` / `confirm` 在 `require_trusted_signer=True` 时必须 `signer_trusted`（本机公钥、`ACCOUNT_PACKAGE_PUBKEY` 或已信任列表），否则 403 `AP_PREREQUISITE`。匿名入口不允许用 `confirmed_fingerprint` 现场把新签发机加入信任；管理员登录后的指纹核对（TOFU）流程不变。全新机器匿名导入不变。
+- **已有单位不再冲突：同机导出 → 登录页导入闭环**：`confirm` 遇到目标单位编码已存在时不再返回 `AP_ORG_CONFLICT`，而是复用已有单位（不改名称/层级/上级/路径/编码，也不再要求本机存在父级单位），追加包内账号，并把包内授权与现有 `OrgGrant` 并集式合并（`none < view < edit`，只增不减；仅确有变化才 `grant_version += 1`）。包内账号与现有账号用户名冲突仍在落库前整单 409 拒绝。
+- **导入结果与文案**：`confirm` 响应新增 `organization_created`；登录页导入页与管理员导入弹窗在 `organization_exists` 时提示“目标单位已存在：将追加账号并合并授权（只增不减）”，结果页提示“已向既有单位追加账号并合并授权”；更新导入页/导出向导中“仅全新机器”“首次登录设置本机管理员新密码”等过时文案。
+
+### Changed
+
+- 文档：`docs/02-用户手册/系统管理操作说明.md` §5 与 `docs/账号开通包-双机离线演练清单.md` 同步新规则（登录页匿名受信范围、已有单位合并、同机自闭环步骤）。
+- 口径同步：后端 **16,538** 用例 / 897 文件（新增服务层受信签发机 / 别名归并 / 旧包确认用例 + API 级“导出→登录页导入→登录→强制改密”E2E）；前端 356 文件。
+
+### Verification
+
+- 后端账号包定向：`test_account_package_service.py` + `test_account_package_api.py` 53 passed；`factory_admin` + `rate_limit` + `local_open` + `foundation` 38 passed（合计 91）；账号包 15 个测试文件 207 passed，`account_package_service.py` / `api/v1/account_package.py` 行与分支覆盖 **100%**。
+- 前端定向：`LoginEnhanced.test.ts` + `AccountPackageImport.test.ts` 106 passed；全量 `npm test -- --run` **356 文件 / 7,713 用例全过**。
+- 静态门禁 **44/44 PASS**（含 stack alignment、doc numbers、changelog、type_debt 等）；`flake8 app/`、`npm run lint:check`、`npm run type-check` 全过。
+- 真机端到端验证见发布说明（1.19.9 安装包：同机导出 → 登录页匿名导入 → 初始口令登录 → 强制改密 → 新口令登录）。
+
 ## [1.19.8] - 2026-12-17 — 安全基线收紧与性能补强：权限判定统一、未签名包默认拒收、PII 漂移 fail-fast、外键索引补齐
 
 > 本版无新增表；新增索引迁移 `perf_fk_indexes_001`（幂等、可回退），可直接覆盖安装。

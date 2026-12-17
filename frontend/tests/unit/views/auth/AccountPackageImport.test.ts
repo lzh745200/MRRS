@@ -345,4 +345,36 @@ describe('AccountPackageImport.vue', () => {
     expect(vm.previewData).toBeNull()
     expect(ElMessage.error).not.toHaveBeenCalledWith('late-error')
   })
+
+  it('目标单位已存在时提示将追加账号并合并授权（只增不减）', async () => {
+    const w = mountPageReal()
+    const vm = w.vm as any
+    vm.previewData = {
+      organization_code: '520100',
+      organization_name: '市局',
+      expires_at: null,
+      organization_exists: true,
+    }
+    await nextTick()
+    expect(w.find('[data-testid="account-import-existing-org"]').exists()).toBe(true)
+    expect(w.text()).toContain('追加账号')
+    expect(w.text()).toContain('只增不减')
+  })
+
+  it('目标单位不存在时不显示已存在提示；结果页展示追加账号提示', async () => {
+    const w = mountPageReal()
+    const vm = w.vm as any
+    vm.previewData = {
+      organization_code: '520100',
+      organization_name: '市局',
+      expires_at: null,
+      organization_exists: false,
+    }
+    await nextTick()
+    expect(w.find('[data-testid="account-import-existing-org"]').exists()).toBe(false)
+
+    vm.result = { organization_code: '520100', organization_created: false, users: [] }
+    await nextTick()
+    expect(w.text()).toContain('已向既有单位追加账号并合并授权')
+  })
 })

@@ -154,6 +154,13 @@
                 <span>记住登录</span>
               </label>
               <a href="#" class="text-link" @click.prevent="goToForgotPassword">忘记密码？</a>
+              <a
+                href="#"
+                class="text-link"
+                data-testid="go-account-package-import"
+                @click.prevent="goToAccountPackageImport"
+                >导入账号开通包</a
+              >
               <a href="#" class="text-link" @click.prevent="openPermissionImport">导入权限包</a>
             </div>
           </template>
@@ -700,6 +707,10 @@ const goToForgotPassword = () => {
   pushSafe('/forgot-password')
 }
 
+const goToAccountPackageImport = () => {
+  pushSafe('/account-package-import')
+}
+
 const goToMachineCode = () => {
   pushSafe('/get-machine-code')
 }
@@ -1098,8 +1109,9 @@ const goToMachineCode = () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   margin-top: 14px;
-  gap: 12px;
+  gap: 8px 12px;
 }
 
 .remember-me {

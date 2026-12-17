@@ -1,7 +1,8 @@
 """账号开通包 API（P1-b）。
 
 - 导出/下载/撤销：super_admin；
-- 预览/确认：出厂首装允许本机匿名，已初始化机器要求管理员 + X-Confirm-Password；
+- 预览/确认：出厂首装允许本机匿名；已初始化机器允许管理员 + X-Confirm-Password，
+  也允许登录页匿名导入本机签发或已受信任签发机的账号包（否则仍需管理员登录）；
 - 所有响应统一 ``success_response``，错误映射为稳定 AP_* 码。
 """
 
@@ -120,25 +121,28 @@ def _assert_import_principal(
     confirm_password: str,
     *,
     require_confirm: bool,
-):
+) -> bool:
+    """校验匿名/管理员导入权限，返回是否“已初始化机器上的登录页匿名导入”。
+
+    该返回值交给服务层作为 ``require_trusted_signer``：登录页匿名导入只接受
+    本机签发或已受信任签发机的包，不能在匿名入口用指纹确认把新签发机加入信任。
+    """
     if current_user is not None:
         require_admin(current_user)
         if require_confirm:
             from app.api.v1.deps import verify_confirm_password_value
 
             verify_confirm_password_value(request, confirm_password, current_user)
-        return
+        return False
     if not _client_is_loopback(request):
         _raise_http_error(
             AccountPackageBusinessError("仅允许本机导入账号包", code="AP_PREREQUISITE", status=403)
         )
     # 真·空库（一个用户都没有）直接放行；仅出厂种子账号未使用时复用共享判定。
-    if db.query(User.id).first() is not None and not is_pristine_first_run(db):
-        _raise_http_error(
-            AccountPackageBusinessError(
-                "系统已初始化，请登录管理员账号后导入", code="AP_PREREQUISITE", status=403
-            )
-        )
+    if db.query(User.id).first() is None or is_pristine_first_run(db):
+        return False
+    # 已初始化机器的登录页匿名导入：只允许本机或已受信任签发机。
+    return True
 
 
 @router.post("/export")
@@ -492,7 +496,9 @@ async def preview_account_package(
     current_user: Optional[User] = Depends(_optional_current_user),
     db: Session = Depends(get_db),
 ):
-    _assert_import_principal(request, current_user, db, "", require_confirm=False)
+    require_trusted_signer = _assert_import_principal(
+        request, current_user, db, "", require_confirm=False
+    )
     raw = await file.read(MAX_PACKAGE_BYTES + 1)
     if len(raw) > MAX_PACKAGE_BYTES:
         _raise_http_error(AccountPackageBusinessError("账号包超过大小上限", code="AP_FILE_TOO_LARGE", status=413))
@@ -504,7 +510,12 @@ async def preview_account_package(
     except AccountPackageBusinessError as exc:
         _raise_http_error(exc)
     try:
-        data = service.preview(raw, password=password, machine_code=machine_code)
+        data = service.preview(
+            raw,
+            password=password,
+            machine_code=machine_code,
+            require_trusted_signer=require_trusted_signer,
+        )
     except (AccountPackageBusinessError, AccountPackageError) as exc:
         err = _fail(exc)
         service.record_attempt_failure(subject, err.code)
@@ -523,7 +534,9 @@ async def confirm_account_package(
     confirm_password: str = Header("", alias="X-Confirm-Password"),
     db: Session = Depends(get_db),
 ):
-    _assert_import_principal(request, current_user, db, confirm_password, require_confirm=True)
+    require_trusted_signer = _assert_import_principal(
+        request, current_user, db, confirm_password, require_confirm=True
+    )
     raw = await file.read(MAX_PACKAGE_BYTES + 1)
     if len(raw) > MAX_PACKAGE_BYTES:
         _raise_http_error(AccountPackageBusinessError("账号包超过大小上限", code="AP_FILE_TOO_LARGE", status=413))
@@ -541,6 +554,7 @@ async def confirm_account_package(
             password=password,
             machine_code=machine_code,
             confirmed_fingerprint=confirmed_fingerprint or None,
+            require_trusted_signer=require_trusted_signer,
         )
     except (AccountPackageBusinessError, AccountPackageError) as exc:
         err = _fail(exc)

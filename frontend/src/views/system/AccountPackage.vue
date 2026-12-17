@@ -220,8 +220,8 @@
         <div class="open-flow-hint">
           <strong>开通流程（3 步）：</strong>
           ① 选模板（业务员 / 超级管理员），需要时逐页勾选/取消 → ② 填写账号（业务员建议角色
-          user，超级管理员建议 admin）→ ③
-          设置包口令并生成开通包，到目标机导入后首次登录设置本机管理员新密码。
+          user，超级管理员建议 admin）→ ③ 设置包口令并生成开通包 →
+          在目标机导入（全新机器可在登录页直接导入；已初始化机器由管理员导入，或登录页导入本机/已受信任签发机的包）后，用包内账号的初始口令登录并修改密码。
         </div>
         <el-form-item label="页面授权">
           <div class="grant-block">
@@ -482,6 +482,14 @@
               </span>
             </dd>
           </dl>
+          <el-alert
+            v-if="importPreview.organization_exists"
+            type="info"
+            :closable="false"
+            show-icon
+            data-testid="import-existing-org"
+            title="目标单位已存在：导入不会新建单位，将为该单位追加账号，并与现有授权合并（只增不减）。"
+          />
           <div
             v-if="importPreview.signer_fingerprint"
             class="signer-trust"
@@ -540,6 +548,7 @@
           title="导入只创建包内账号，不会修改本机超级管理员口令；包内账号首次登录须修改一次性口令。"
         />
         <p>组织编码：{{ importResult.organization_code }}</p>
+        <p v-if="importResult.organization_created === false">已向既有单位追加账号并合并授权。</p>
         <div v-for="user in importResult.users" :key="user.user_id" class="imported-user">
           {{ user.username }}<span v-if="user.must_change_password">（首次登录须修改密码）</span>
         </div>
@@ -681,6 +690,7 @@ interface ImportPreview {
   organization_code: string
   organization_name: string
   expires_at: string | null
+  organization_exists?: boolean
   admin?: PreviewAccount
   accounts?: PreviewAccount[]
   signer_public_key?: string
@@ -698,6 +708,7 @@ interface ImportPreview {
 
 interface ImportResult {
   organization_code: string
+  organization_created?: boolean
   users: Array<{ user_id: number; username: string; must_change_password: boolean }>
 }
 
