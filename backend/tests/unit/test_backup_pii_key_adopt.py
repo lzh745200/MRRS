@@ -1,0 +1,94 @@
+"""备份携带 PII 密钥 + 恢复时自动接管（跨机恢复不再 409 / 敏感字段可读）。
+
+验证：
+1. 备份含 pii_key_secret 且指纹不一致 → 自动接管并返回 adopted=True（不抛错）；
+2. 旧备份（无 pii_key_secret）指纹不一致 → 仍抛 BackupKeyMismatchError；
+3. 接管失败（如本机 ENCRYPTION_KEY 冲突）→ 仍抛 BackupKeyMismatchError；
+4. adopt_secret 在 ENCRYPTION_KEY 冲突时拒绝；export_secret 返回当前生效 secret。
+"""
+
+from __future__ import annotations
+
+import json
+import zipfile
+from types import SimpleNamespace
+
+import pytest
+
+from app.core import pii_crypto
+from app.services import backup_service as bs
+from app.services.backup_service import BackupKeyMismatchError, BackupService
+
+CURRENT_FP = "0123456789abcdef"
+OTHER_FP = "fedcba9876543210"
+
+
+def _zip_with_info(tmp_path, info: dict) -> str:
+    path = tmp_path / "b.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("backup_info.json", json.dumps(info, ensure_ascii=False))
+    return str(path)
+
+
+def _svc():
+    svc = BackupService.__new__(BackupService)
+    svc._audit_key_mismatch = lambda **kwargs: None  # type: ignore[method-assign]
+    return svc
+
+
+def test_backup_with_pii_key_adopts_on_mismatch(tmp_path, monkeypatch):
+    zip_path = _zip_with_info(
+        tmp_path, {bs.KEY_FINGERPRINT_FIELD: OTHER_FP, bs.PII_KEY_SECRET_FIELD: "backup-secret"}
+    )
+    monkeypatch.setattr(bs, "_current_key_fingerprint", lambda: CURRENT_FP)
+    calls = []
+
+    def fake_adopt(secret):
+        calls.append(secret)
+        return OTHER_FP
+
+    monkeypatch.setattr(pii_crypto, "adopt_secret", fake_adopt)
+    result = _svc()._enforce_key_fingerprint(zip_path, zip_path, allow_key_mismatch=False)
+    assert result is not None and result.get("adopted") is True
+    assert calls == ["backup-secret"]
+
+
+def test_old_backup_without_secret_still_rejects(tmp_path, monkeypatch):
+    zip_path = _zip_with_info(tmp_path, {bs.KEY_FINGERPRINT_FIELD: OTHER_FP})
+    monkeypatch.setattr(bs, "_current_key_fingerprint", lambda: CURRENT_FP)
+    with pytest.raises(BackupKeyMismatchError):
+        _svc()._enforce_key_fingerprint(zip_path, zip_path, allow_key_mismatch=False)
+
+
+def test_adopt_failure_still_rejects(tmp_path, monkeypatch):
+    zip_path = _zip_with_info(
+        tmp_path, {bs.KEY_FINGERPRINT_FIELD: OTHER_FP, bs.PII_KEY_SECRET_FIELD: "backup-secret"}
+    )
+    monkeypatch.setattr(bs, "_current_key_fingerprint", lambda: CURRENT_FP)
+
+    def boom(_secret):
+        raise RuntimeError("ENCRYPTION_KEY 冲突")
+
+    monkeypatch.setattr(pii_crypto, "adopt_secret", boom)
+    with pytest.raises(BackupKeyMismatchError):
+        _svc()._enforce_key_fingerprint(zip_path, zip_path, allow_key_mismatch=False)
+
+
+def test_export_secret_returns_env_secret(monkeypatch):
+    monkeypatch.setattr("app.core.config.settings", SimpleNamespace(ENCRYPTION_KEY="env-secret"))
+    assert pii_crypto.export_secret() == "env-secret"
+
+
+def test_adopt_secret_rejects_conflicting_env(monkeypatch):
+    monkeypatch.setattr("app.core.config.settings", SimpleNamespace(ENCRYPTION_KEY="env-secret"))
+    with pytest.raises(RuntimeError):
+        pii_crypto.adopt_secret("other-secret")
+
+
+def test_adopt_secret_writes_runtime_secret_and_resets_cache(monkeypatch):
+    monkeypatch.setattr("app.core.config.settings", SimpleNamespace(ENCRYPTION_KEY=""))
+    written = []
+    monkeypatch.setattr("app.utils.runtime_secrets.set_secret", lambda k, v: written.append((k, v)))
+    monkeypatch.setattr(pii_crypto, "key_fingerprint", lambda: "new-fp")
+    assert pii_crypto.adopt_secret(" backup-secret ") == "new-fp"
+    assert written == [("PII_AESSIV_KEY", "backup-secret")]

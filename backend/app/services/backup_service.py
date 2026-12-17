@@ -63,6 +63,8 @@ class BackupIncompleteError(Exception):
 # 只写 SHA-256 前 16 位指纹（``app.core.pii_crypto.key_fingerprint``，与
 # 自检「PII 密钥指纹」同一口径），恢复时比对；不一致默认拒绝，可显式强制。
 KEY_FINGERPRINT_FIELD = "key_fingerprint"
+# 备份携带的 PII 密钥原始 secret（恢复时用于跨密钥接管；旧包无此字段）
+PII_KEY_SECRET_FIELD = "pii_key_secret"
 
 KEY_MISMATCH_MESSAGE = (
     "备份来自不同密钥的机器，恢复后敏感字段（身份证号/联系电话等）将不可读；"
@@ -511,6 +513,17 @@ class BackupService:
                 _fp = _current_key_fingerprint()
                 if _fp:
                     backup_info[KEY_FINGERPRINT_FIELD] = _fp
+                # 备份同时携带 PII 密钥 secret：跨机恢复时由恢复端自动接管，
+                # 避免「指纹不一致 → 409 → 强制恢复后敏感字段永久不可读」。
+                # 加密备份整包加密，密钥随之受口令保护；明文备份建议仅在内网/可信介质流转。
+                try:
+                    from app.core.pii_crypto import export_secret
+
+                    _pii_secret = export_secret()
+                except Exception:  # noqa: BLE001 - 取不到密钥时退化为仅指纹
+                    _pii_secret = None
+                if _pii_secret:
+                    backup_info[PII_KEY_SECRET_FIELD] = _pii_secret
                 # 写合法 JSON（历史用 str(dict)，preview/verify 的 json.loads 必然失败）
                 zipf.writestr(
                     "backup_info.json",
@@ -1026,6 +1039,22 @@ class BackupService:
     # ── PII 密钥指纹校验（批次 2：备份可迁移性）──────────────────────
 
     @staticmethod
+    def _read_backup_pii_secret(zip_path: str) -> Optional[str]:
+        """读取备份包携带的 PII 密钥 secret；旧包/无密钥返回 None。"""
+        try:
+            with zipfile.ZipFile(zip_path, "r") as zipf:
+                raw = read_zip_member(zipf, "backup_info.json")
+        except Exception:  # noqa: BLE001 - 与指纹读取同口径：读不到按旧包处理
+            return None
+        info = _parse_backup_info(raw)
+        if not info:
+            return None
+        secret = info.get(PII_KEY_SECRET_FIELD)
+        if isinstance(secret, str) and secret.strip():
+            return secret.strip()
+        return None
+
+    @staticmethod
     def _read_backup_key_fingerprint(zip_path: str) -> Optional[str]:
         """读取备份包记录的本机 PII 密钥指纹；无法读到则返回 None。
 
@@ -1122,6 +1151,29 @@ class BackupService:
             forced=allow_key_mismatch,
             operator=operator,
         )
+        secret = self._read_backup_pii_secret(restore_source)
+        if secret:
+            try:
+                from app.core.pii_crypto import adopt_secret
+
+                new_fp = adopt_secret(secret)
+            except Exception as exc:  # noqa: BLE001 - 接管失败按原拒绝语义处理
+                logger.error("接管备份 PII 密钥失败: %s", exc)
+                raise BackupKeyMismatchError(
+                    KEY_MISMATCH_MESSAGE,
+                    backup_fingerprint=backup_fp,
+                    current_fingerprint=current_fp,
+                ) from exc
+            if new_fp == backup_fp:
+                logger.info(
+                    "已接管备份包内的 PII 密钥（备份=%s，本机=%s）: %s",
+                    backup_fp, new_fp, filename,
+                )
+                return {
+                    "adopted": True,
+                    "backup_fingerprint": backup_fp,
+                    "current_fingerprint": new_fp,
+                }
         if allow_key_mismatch:
             logger.warning(
                 "备份密钥指纹与本机不一致（备份=%s，本机=%s），已按强制恢复继续: %s",

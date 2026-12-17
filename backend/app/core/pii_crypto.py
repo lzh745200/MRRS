@@ -58,6 +58,50 @@ def _load_key() -> bytes:
     return _key_cache
 
 
+def export_secret() -> Optional[str]:
+    """返回当前生效的 PII 密钥原始 secret（供备份携带）；无法取得时返回 None。"""
+    try:
+        from app.core.config import settings
+
+        secret = (getattr(settings, "ENCRYPTION_KEY", None) or "").strip()
+        if secret:
+            return secret
+        from app.utils.runtime_secrets import get_or_create_secret
+
+        return get_or_create_secret(
+            "PII_AESSIV_KEY",
+            generate=lambda: base64.b64encode(os.urandom(64)).decode(),
+            require_persisted=True,
+        )
+    except Exception as exc:  # noqa: BLE001 - 备份不带密钥时恢复端走原有指纹校验
+        logger.warning("导出 PII 密钥失败（备份不携带密钥）: %s", exc)
+        return None
+
+
+def adopt_secret(secret: str) -> str:
+    """接管备份包携带的 PII 密钥：写入运行时密钥存储并清缓存，返回接管后的指纹。
+
+    仅当本机没有用 ENCRYPTION_KEY 环境变量固定为另一把密钥时允许；
+    否则抛 RuntimeError（环境变量优先级高于运行时密钥文件，写入也不会生效）。
+    """
+    value = (secret or "").strip()
+    if not value:
+        raise RuntimeError("备份包携带的 PII 密钥为空")
+    from app.core.config import settings
+
+    env_secret = (getattr(settings, "ENCRYPTION_KEY", None) or "").strip()
+    if env_secret and env_secret != value:
+        raise RuntimeError(
+            "本机通过 ENCRYPTION_KEY 环境变量指定了不同的 PII 密钥，无法自动接管备份密钥；"
+            "请将 ENCRYPTION_KEY 改为与备份一致的密钥，或移除该环境变量后重试"
+        )
+    from app.utils.runtime_secrets import set_secret
+
+    set_secret("PII_AESSIV_KEY", value)
+    reset_key_cache()
+    return key_fingerprint()
+
+
 def _aessiv():
     from cryptography.hazmat.primitives.ciphers.aead import AESSIV
 
