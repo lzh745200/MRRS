@@ -1120,7 +1120,7 @@ class DataSyncService:
                     str(package_file),
                     password,
                     public_key=getattr(settings, "SYNC_PACKAGE_PUBKEY", ""),
-                    allow_unsigned=getattr(settings, "SYNC_PACKAGE_ALLOW_UNSIGNED", True),
+                    allow_unsigned=getattr(settings, "SYNC_PACKAGE_ALLOW_UNSIGNED", False),
                 )
             except ValueError as e:
                 raise BusinessLogicError(str(e))

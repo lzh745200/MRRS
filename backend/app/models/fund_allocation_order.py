@@ -53,6 +53,7 @@ class FundAllocationOrder(Base):
         ForeignKey("organizations.id", ondelete="CASCADE"),
         nullable=True,
         comment="目标单位ID",
+        index=True,
     )
     target_organization_name = Column(String(200), nullable=True, comment="目标单位名称")
     target_account = Column(String(200), nullable=True, comment="目标账户(虚拟或实有)")

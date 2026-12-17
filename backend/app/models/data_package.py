@@ -83,6 +83,7 @@ class DataPackage(Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
         comment="创建人ID",
+        index=True,
     )
 
     # 导入信息
@@ -92,6 +93,7 @@ class DataPackage(Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
         comment="导入人ID",
+        index=True,
     )
 
     # 更新信息

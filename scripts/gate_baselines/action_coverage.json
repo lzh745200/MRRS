@@ -1,7 +1,7 @@
 {
   "_comment": "动作守卫覆盖棘轮基线：guarded 只增、unguarded 只减。生成：cd backend && python ../scripts/check_action_coverage.py --update-baseline",
   "total_routes": 865,
-  "guarded_routes": 3,
-  "unguarded_routes": 862,
-  "ratio": 0.0035
+  "guarded_routes": 56,
+  "unguarded_routes": 809,
+  "ratio": 0.0647
 }

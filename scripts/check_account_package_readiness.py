@@ -9,8 +9,7 @@
 2. 签发私钥是否可用（未配置=警告：首次使用自动生成；格式非法=阻断）；
 3. 预置信任公钥格式与指纹（未配置=警告：首次导入人工核对指纹；非法=阻断）；
 4. 私钥落盘位置与账号包输出目录是否同盘（同盘=警告）；
-5. 口令策略：最小口令长度 / KDF 迭代次数 / 包有效期 / 凭据有效期 / 失败锁定；
-6. ``ACCOUNT_PACKAGE_ALLOW_UNSIGNED`` 空壳配置提示（无消费方）。
+5. 口令策略：最小口令长度 / KDF 迭代次数 / 包有效期 / 凭据有效期 / 失败锁定。
 
 ## 退出码
 
@@ -175,15 +174,6 @@ def evaluate(
         _check(checks, "attempt_lockout", WARN, "ACCOUNT_PACKAGE_MAX_ATTEMPTS<=0：已关闭失败锁定")
     else:
         _check(checks, "attempt_lockout", OK, f"连续失败 {max_attempts} 次锁定")
-
-    # 6) 空壳配置提示
-    if bool(getattr(settings_obj, "ACCOUNT_PACKAGE_ALLOW_UNSIGNED", False)):
-        _check(
-            checks, "allow_unsigned", WARN,
-            "ACCOUNT_PACKAGE_ALLOW_UNSIGNED 当前无消费方（账号包始终要求签名），改 true 不会生效",
-        )
-    else:
-        _check(checks, "allow_unsigned", OK, "未开启空壳的 ALLOW_UNSIGNED")
 
     blocking = sum(1 for item in checks if item["status"] == BLOCK)
     warnings = sum(1 for item in checks if item["status"] == WARN)

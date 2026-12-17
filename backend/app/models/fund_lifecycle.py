@@ -136,6 +136,7 @@ class ProjectFundPhase(Base):
         ForeignKey("funds.id", ondelete="CASCADE"),
         nullable=True,
         comment="关联经费ID",
+        index=True,
     )
     phase = Column(Integer, nullable=False, comment="阶段编号(1-7)")
     status = Column(String(20), default=PhaseStatus.NOT_STARTED.value, comment="阶段状态")
@@ -316,6 +317,7 @@ class FundContractPayment(Base):
         ForeignKey("project_tasks.id", ondelete="SET NULL"),
         nullable=True,
         comment="关联项目任务ID",
+        index=True,
     )
 
     def __repr__(self):

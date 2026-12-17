@@ -36,6 +36,7 @@ class PermissionPack(Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
         comment="创建人用户ID",
+        index=True,
     )
     created_at = Column(UtcDateTime(), server_default=func.now(), comment="创建时间")
     updated_at = Column(UtcDateTime(), onupdate=func.now(), comment="更新时间")

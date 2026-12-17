@@ -6,6 +6,8 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from app.startup import preflight
 
 
@@ -192,3 +194,44 @@ class TestRunPreflightChecks:
         with patch("app.core.database.SessionLocal", return_value=session):
             assert preflight._latest_audit_time() is None
         session.close.assert_called_once()
+
+
+class TestEncryptionKeyPolicy:
+    """PII_KEY_MISMATCH_POLICY：warn（默认）仅告警；fail 时启动阶段 fail-loud。"""
+
+    def _set_policy(self, monkeypatch, value):
+        from app.core.config import settings
+
+        monkeypatch.setattr(settings, "PII_KEY_MISMATCH_POLICY", value)
+
+    def test_warn_policy_does_not_raise(self, monkeypatch):
+        self._set_policy(monkeypatch, "warn")
+        assert preflight.enforce_encryption_key_policy(
+            {"status": "warning", "reason": "existing_ciphertext_undecryptable"}
+        ) is None
+
+    def test_fail_policy_raises_on_warning(self, monkeypatch):
+        self._set_policy(monkeypatch, "fail")
+        with pytest.raises(RuntimeError) as exc:
+            preflight.enforce_encryption_key_policy(
+                {"status": "warning", "reason": "existing_ciphertext_undecryptable"}
+            )
+        assert "existing_ciphertext_undecryptable" in str(exc.value)
+        assert "PII_KEY_MISMATCH_POLICY" in str(exc.value)
+
+    def test_fail_policy_passes_when_ok(self, monkeypatch):
+        self._set_policy(monkeypatch, "fail")
+        assert preflight.enforce_encryption_key_policy({"status": "ok"}) is None
+
+    def test_invalid_policy_falls_back_to_warn(self, monkeypatch):
+        self._set_policy(monkeypatch, "typo")
+        assert preflight.enforce_encryption_key_policy({"status": "warning"}) is None
+
+    def test_fail_policy_runs_check_when_result_omitted(self, monkeypatch):
+        self._set_policy(monkeypatch, "fail")
+        monkeypatch.setattr(preflight, "_check_encryption_key", lambda: {"status": "ok"})
+        assert preflight.enforce_encryption_key_policy() is None
+
+    def test_blank_policy_treated_as_warn(self, monkeypatch):
+        self._set_policy(monkeypatch, "")
+        assert preflight.enforce_encryption_key_policy({"status": "warning"}) is None

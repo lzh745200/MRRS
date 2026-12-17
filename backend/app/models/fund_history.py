@@ -44,6 +44,7 @@ class FundStatusHistory(Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
         comment="操作人ID",
+        index=True,
     )
     operator_name = Column(String(100), nullable=True, comment="操作人姓名")
     # 列声明为 timezone=True 却写 naive utcnow：会话时区不同即静默偏移；
@@ -99,6 +100,7 @@ class FundFieldChange(Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
         comment="修改人ID",
+        index=True,
     )
     changed_by_name = Column(String(100), nullable=True, comment="修改人姓名")
     changed_at = Column(
@@ -154,6 +156,7 @@ class FundOperationLog(Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
         comment="操作人ID",
+        index=True,
     )
     operator_name = Column(String(100), nullable=True, comment="操作人姓名")
     created_at = Column(UtcDateTime(), server_default=func.now(), comment="操作时间")

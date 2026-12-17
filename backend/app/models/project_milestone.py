@@ -90,6 +90,7 @@ class ProjectChangeLog(Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
         comment="操作人ID",
+        index=True,
     )
     created_at = Column(
         UtcDateTime(),

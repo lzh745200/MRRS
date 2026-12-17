@@ -10,6 +10,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.api.v1.deps import require_action
 from app.core.database import get_db
 from app.core.exceptions import NotFoundException
 from app.core.response import ok_list
@@ -148,7 +149,11 @@ async def get_rural_work(
     return ResponseModel(code=200, data=work, message="success")
 
 
-@router.post("", response_model=ResponseModel)
+@router.post(
+    "",
+    response_model=ResponseModel,
+    dependencies=[Depends(require_action("rural-works:write", module="rural-works"))],
+)
 async def create_rural_work(
     data: RuralWorkCreate,
     db: Session = Depends(get_db),
@@ -180,7 +185,11 @@ async def create_rural_work(
     return ResponseModel(code=200, data=work, message="创建成功")
 
 
-@router.put("/{work_id}", response_model=ResponseModel)
+@router.put(
+    "/{work_id}",
+    response_model=ResponseModel,
+    dependencies=[Depends(require_action("rural-works:write", module="rural-works"))],
+)
 async def update_rural_work(
     work_id: int,
     data: RuralWorkUpdate,
@@ -210,7 +219,11 @@ async def update_rural_work(
     return ResponseModel(code=200, data=work, message="更新成功")
 
 
-@router.delete("/{work_id}", response_model=ResponseModel)
+@router.delete(
+    "/{work_id}",
+    response_model=ResponseModel,
+    dependencies=[Depends(require_action("rural-works:write", module="rural-works"))],
+)
 async def delete_rural_work(
     work_id: int,
     db: Session = Depends(get_db),
@@ -235,7 +248,11 @@ async def delete_rural_work(
     return ResponseModel(code=200, message="删除成功")
 
 
-@router.post("/batch-delete", response_model=ResponseModel)
+@router.post(
+    "/batch-delete",
+    response_model=ResponseModel,
+    dependencies=[Depends(require_action("rural-works:write", module="rural-works"))],
+)
 async def batch_delete_rural_works(
     payload: dict,
     db: Session = Depends(get_db),

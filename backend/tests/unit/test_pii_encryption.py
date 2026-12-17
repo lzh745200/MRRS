@@ -164,3 +164,23 @@ def test_key_fingerprint_is_stable_and_not_the_key(monkeypatch):
         assert pii_crypto.key_fingerprint() != fp1
     finally:
         pii_crypto.reset_key_cache()
+
+
+def test_bind_rejects_undecryptable_ciphertext():
+    """密文回写保护：无法用当前密钥解开的密文不得原样落库（防固化损坏）。"""
+    col = EncryptedText()
+    with pytest.raises(ValueError, match="无法解密的密文"):
+        col.process_bind_param("enc.v1:!!!坏数据", None)
+
+
+def test_bind_accepts_decryptable_ciphertext():
+    """同密钥跨机导入的密文允许原样通过（不重复加密、不报错）。"""
+    col = EncryptedText()
+    ct = encrypt_pii(PHONE)
+    assert col.process_bind_param(ct, None) == ct
+
+
+def test_bind_encrypts_plaintext_and_keeps_none():
+    col = EncryptedText()
+    assert col.process_bind_param(PHONE, None) == encrypt_pii(PHONE)
+    assert col.process_bind_param(None, None) is None

@@ -206,3 +206,27 @@ def run_preflight_checks() -> Dict:
         if result.get("status") == "warning":
             logger.warning("启动预检告警 [%s]: %s", name, result)
     return results
+
+
+def enforce_encryption_key_policy(result: Optional[Dict] = None) -> None:
+    """按 ``PII_KEY_MISMATCH_POLICY`` 决定密钥漂移是否阻断启动。
+
+    背景：密钥漂移（换机/恢复库/重装）后既有 PII 密文全部不可解。历史行为是
+    启动仅告警 + 读取时原样返回密文 —— 用户会看到满屏 ``enc.v1:...`` 并在其上
+    继续录入/保存（密文被回写固化）。``fail`` 策略在启动阶段 fail-loud，让
+    运维在服务可用前先修密钥；``warn``（默认）保持存量行为；非法值按 warn 处理
+    （配置写错不得把服务锁死）。
+    """
+    from app.core.config import settings
+
+    policy = str(getattr(settings, "PII_KEY_MISMATCH_POLICY", "warn") or "warn").strip().lower()
+    if policy != "fail":
+        return
+    check = result if result is not None else _check_encryption_key()
+    if check.get("status") == "warning":
+        raise RuntimeError(
+            "PII 加密密钥与库内既有密文不匹配（reason=%s）。请先修复密钥"
+            "（导入源机密钥 / 设置 ENCRYPTION_KEY / 恢复 runtime_secrets.json）再启动；"
+            "如需临时带病启动，将 PII_KEY_MISMATCH_POLICY 设为 warn。"
+            % check.get("reason", "unknown")
+        )

@@ -34,7 +34,7 @@ class DataSyncLog(BaseModel):
     error_message = Column(Text)
 
     # 操作人
-    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"))
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), index=True)
     user_name = Column(String(100))
 
     started_at = Column(UtcDateTime(), default=lambda: datetime.now(timezone.utc))
@@ -47,7 +47,8 @@ class DataConflict(BaseModel):
     __tablename__ = "data_conflicts"
 
     sync_log_id = Column(
-        Integer, ForeignKey("data_sync_logs.id", ondelete="CASCADE"), nullable=False
+        Integer, ForeignKey("data_sync_logs.id", ondelete="CASCADE"), nullable=False,
+        index=True,
     )  # 关联的同步日志ID
 
     # 冲突信息

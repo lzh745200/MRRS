@@ -76,6 +76,10 @@ _migration_status: dict = {"at_head": None, "head": None, "error_type": None}
 async def lifespan(app: FastAPI) -> AsyncGenerator:
     """应用生命周期：启动时初始化数据库、种子数据、依赖检查"""
     _init_database_tables()
+    # PII 密钥漂移策略（默认 warn 仅告警；fail 时既有密文解不开即拒绝启动，见 startup/preflight）
+    from app.startup.preflight import enforce_encryption_key_policy
+
+    enforce_encryption_key_policy()
     _load_token_blacklist()
     _recover_interrupted_exports()
     # C1 恢复演练：启动时回填上次演练结论，/health 重启后仍有数据

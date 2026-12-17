@@ -50,6 +50,7 @@ class PhotoArchive(Base):
         Integer,
         ForeignKey("schools.id", ondelete="SET NULL"),
         nullable=True,
+        index=True,
         comment="关联帮扶学校ID",
     )
     project_id = Column(
@@ -57,6 +58,7 @@ class PhotoArchive(Base):
         ForeignKey("projects.id", ondelete="SET NULL"),
         nullable=True,
         comment="关联帮扶项目ID",
+        index=True,
     )
     tag = Column(String(50), nullable=True, comment="标签")
     spot_key = Column(String(100), nullable=True, comment="拍摄点标识（多期对比依据）")

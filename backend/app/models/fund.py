@@ -105,7 +105,7 @@ class Fund(BaseModel):
         Integer, ForeignKey("supported_villages.id", ondelete="CASCADE"),
         nullable=True, comment="帮扶村ID"
     )
-    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), nullable=True, comment="学校ID")
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), nullable=True, comment="学校ID", index=True)
 
     purpose = Column(Text, nullable=True, comment="用途")
     source = Column(String(200), nullable=True, comment="来源说明")

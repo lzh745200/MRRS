@@ -343,6 +343,7 @@ class ProjectFile(Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
         comment="上传人ID",
+        index=True,
     )
     created_at = Column(
         UtcDateTime(),

@@ -39,6 +39,7 @@ class PackageVersion(Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
         comment="创建人ID",
+        index=True,
     )
 
     # 关系

@@ -402,6 +402,46 @@ def require_permission(permission: str):
     return decorator
 
 
+def _parse_permission_codes(raw) -> list:
+    """把 permissions / allowed_permissions 字段解析为字符串列表。
+
+    兼容 JSON 数组字符串、逗号分隔字符串与 Python 列表；脏值一律返回空列表。
+    """
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return []
+        try:
+            import json
+
+            parsed = json.loads(text)
+        except (json.JSONDecodeError, ValueError):
+            return [p.strip() for p in text.split(",") if p.strip()]
+        raw = parsed if isinstance(parsed, list) else [parsed]
+    if not isinstance(raw, (list, tuple, set, frozenset)):
+        return []
+    return [str(p).strip() for p in raw if str(p).strip()]
+
+
+def _permission_covers(perm_list: list, resource: str, action: str) -> bool:
+    """权限码列表是否覆盖 resource:action。
+
+    支持：精确码、`*:*` / `*:action` / `resource:*` 通配、单数前缀归一
+    （`village:read` → `villages:read`）与 legacy 粗粒度别名展开（`data:write` 等），
+    归一与展开规则统一复用 `core.permission_catalog`，与 RBAC/前端同一口径。
+    """
+    required = f"{resource}:{action}"
+    wildcards = ("*:*", f"*:{action}", f"{resource}:*")
+    if any(p in (required, *wildcards) for p in perm_list):
+        return True
+    try:
+        from app.core.permission_catalog import get_catalog
+
+        return required in get_catalog().expand(perm_list)
+    except Exception:  # nosec:swallow - 目录不可用时只按原始码匹配，不放宽权限
+        return False
+
+
 def check_permission(user, resource: str, action: str) -> bool:
     """检查用户对特定资源的特定操作权限
 
@@ -412,6 +452,11 @@ def check_permission(user, resource: str, action: str) -> bool:
 
     Returns:
         bool: 是否有权限
+
+    口径统一（2026-12-17）：与 RBAC 有效权限解析保持一致 ——
+    1. 权限码经 `permission_catalog` 归一（单数前缀 / legacy 粗粒度别名可命中）；
+    2. 用户配置了 ``allowed_permissions`` 白名单时，请求权限必须在白名单内
+       （白名单只收窄不放宽，避免"旧字段有权限、白名单已收窄"时被绕过）。
     """
     if user is None:
         return False
@@ -421,32 +466,19 @@ def check_permission(user, resource: str, action: str) -> bool:
         return True
 
     # 检查用户的 permissions 字段（JSON 格式或逗号分隔字符串）
-    if hasattr(user, "permissions"):
-        perms = user.permissions
-        if not perms:
+    if not hasattr(user, "permissions"):
+        return False
+    perm_list = _parse_permission_codes(user.permissions)
+    if not perm_list:
+        return False
+    if not _permission_covers(perm_list, resource, action):
+        return False
+
+    # 白名单收窄：allowed_permissions 非空时必须同样命中（与 rbac_service 取交集口径一致）
+    allowed_raw = getattr(user, "allowed_permissions_list", None)
+    if allowed_raw:
+        allowed_list = _parse_permission_codes(allowed_raw)
+        if not allowed_list or not _permission_covers(allowed_list, resource, action):
             return False
 
-        # 如果是字符串，解析为列表
-        if isinstance(perms, str):
-            # 尝试 JSON 解析
-            try:
-                import json
-                perm_list = json.loads(perms)
-            except (json.JSONDecodeError, ValueError):
-                # 逗号分隔格式
-                perm_list = [p.strip() for p in perms.split(",")]
-        else:
-            perm_list = list(perms)
-
-        # 检查权限格式：resource:action 或 *:* (全部权限)
-        required = f"{resource}:{action}"
-        wildcard_all = "*:*"
-        wildcard_resource = f"*:{action}"
-        wildcard_action = f"{resource}:*"
-
-        return any(
-            p in (required, wildcard_all, wildcard_resource, wildcard_action)
-            for p in perm_list
-        )
-
-    return False
+    return True

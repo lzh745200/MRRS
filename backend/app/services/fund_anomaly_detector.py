@@ -75,18 +75,20 @@ def detect_anomalies(db: Session, project_id: int) -> List[dict]:
             db.add(anomaly)
             new_anomalies.append(r)
 
-    # 更新 Fund.has_anomaly 标志
-    for fund in funds:
-        unresolved = (
-            db.query(sa_func.count(FundAnomaly.id))
-            .filter(
-                FundAnomaly.fund_id == fund.id,
-                FundAnomaly.resolved == False,  # noqa: E712
-            )
-            .scalar()
-            or 0
+    # 更新 Fund.has_anomaly 标志（单次 GROUP BY 取代逐条 COUNT，消除 N+1）
+    fund_ids = [fund.id for fund in funds]
+    unresolved_rows = (
+        db.query(FundAnomaly.fund_id, sa_func.count(FundAnomaly.id))
+        .filter(
+            FundAnomaly.fund_id.in_(fund_ids),
+            FundAnomaly.resolved == False,  # noqa: E712
         )
-        fund.has_anomaly = unresolved > 0
+        .group_by(FundAnomaly.fund_id)
+        .all()
+    )
+    unresolved_by_fund = {row[0]: int(row[1] or 0) for row in unresolved_rows}
+    for fund in funds:
+        fund.has_anomaly = unresolved_by_fund.get(fund.id, 0) > 0
 
     db.flush()
     return new_anomalies

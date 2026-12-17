@@ -25,7 +25,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
-from app.api.v1.deps import enforce_admin_include_deleted
+from app.api.v1.deps import enforce_admin_include_deleted, require_action
 from app.core.async_utils import run_in_thread
 from app.core.data_permission import OrgScopeFilter, get_org_scope
 from app.core.database import get_db
@@ -82,7 +82,10 @@ async def list_households(
     return ok_list(items=items, total=total, page=page, page_size=page_size)
 
 
-@router.post("")
+@router.post(
+    "",
+    dependencies=[Depends(require_action("households:write", module="households"))],
+)
 async def create_household(
     payload: HouseholdCreate,
     current_user=Depends(get_current_user),
@@ -108,7 +111,10 @@ async def get_household_alerts(
     return ok_list(items=items, total=len(items), page=1, page_size=max(len(items), 1))
 
 
-@router.post("/rollup")
+@router.post(
+    "/rollup",
+    dependencies=[Depends(require_action("households:write", module="households"))],
+)
 async def rollup_households(
     village_id: int = Query(..., description="帮扶村ID"),
     year: Optional[int] = Query(None, description="统计年度，缺省当前年"),
@@ -162,7 +168,10 @@ async def export_households(
     )
 
 
-@router.put("/risk-records/{record_id}/close")
+@router.put(
+    "/risk-records/{record_id}/close",
+    dependencies=[Depends(require_action("households:write", module="households"))],
+)
 async def close_risk_record(
     record_id: int,
     payload: HouseholdRiskRecordClose,
@@ -193,7 +202,10 @@ async def get_household(
     return success_response(data=data, message="成功")
 
 
-@router.put("/{household_id}")
+@router.put(
+    "/{household_id}",
+    dependencies=[Depends(require_action("households:write", module="households"))],
+)
 async def update_household(
     household_id: int,
     payload: HouseholdUpdate,
@@ -209,7 +221,10 @@ async def update_household(
     )
 
 
-@router.delete("/{household_id}")
+@router.delete(
+    "/{household_id}",
+    dependencies=[Depends(require_action("households:write", module="households"))],
+)
 async def delete_household(
     household_id: int,
     current_user=Depends(get_current_user),
@@ -238,7 +253,10 @@ async def list_members(
     return ok_list(items=items, total=len(items), page=1, page_size=max(len(items), 1))
 
 
-@router.post("/{household_id}/members")
+@router.post(
+    "/{household_id}/members",
+    dependencies=[Depends(require_action("households:write", module="households"))],
+)
 async def create_member(
     household_id: int,
     payload: HouseholdMemberCreate,
@@ -254,7 +272,10 @@ async def create_member(
     )
 
 
-@router.put("/{household_id}/members/{member_id}")
+@router.put(
+    "/{household_id}/members/{member_id}",
+    dependencies=[Depends(require_action("households:write", module="households"))],
+)
 async def update_member(
     household_id: int,
     member_id: int,
@@ -272,7 +293,10 @@ async def update_member(
     )
 
 
-@router.delete("/{household_id}/members/{member_id}")
+@router.delete(
+    "/{household_id}/members/{member_id}",
+    dependencies=[Depends(require_action("households:write", module="households"))],
+)
 async def delete_member(
     household_id: int,
     member_id: int,
@@ -303,7 +327,10 @@ async def list_risk_records(
     return ok_list(items=items, total=len(items), page=1, page_size=max(len(items), 1))
 
 
-@router.post("/{household_id}/risk-records")
+@router.post(
+    "/{household_id}/risk-records",
+    dependencies=[Depends(require_action("households:write", module="households"))],
+)
 async def create_risk_record(
     household_id: int,
     payload: HouseholdRiskRecordCreate,

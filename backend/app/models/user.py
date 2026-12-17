@@ -73,6 +73,7 @@ class User(Base):
         ForeignKey("permission_packs.id", ondelete="SET NULL"),
         nullable=True,
         comment="绑定的权限包ID，NULL表示未绑定（菜单解析优先级：allowed_menus > 权限包 > 角色默认）",
+        index=True,
     )
     token_version = Column(Integer, default=0, comment="Token版本号，递增后旧token全部失效")
     must_change_password = Column(Boolean, default=False, comment="是否必须修改密码")

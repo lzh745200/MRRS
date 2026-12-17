@@ -107,7 +107,7 @@ class SecurityEvent(Base):
     severity = Column(String(20), nullable=False, index=True)
 
     source_ip = Column(String(45), nullable=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     username = Column(String(100), nullable=True)
 
     description = Column(Text, nullable=False)
@@ -117,7 +117,7 @@ class SecurityEvent(Base):
 
     resolved = Column(Boolean, default=False)
     resolved_at = Column(UtcDateTime(), nullable=True)
-    resolved_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    resolved_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     resolution_notes = Column(Text, nullable=True)
 
     created_at = Column(UtcDateTime(), server_default=func.now(), index=True)

@@ -78,7 +78,7 @@ class Settings(BaseSettings):
     PROJECT_NAME: str = "帮扶管理信息系统"
     # 优先从环境变量 PROJECT_VERSION 读取（Electron 从 package.json 注入），
     # 未设置时使用硬编码默认值
-    PROJECT_VERSION: str = "1.19.7"
+    PROJECT_VERSION: str = "1.19.8"
     API_PREFIX: str = "/api/v1"
     SECRET_KEY: str = ""  # 自动生成并持久化到 runtime_secrets.json（无需手动配置）
     ALGORITHM: str = "HS256"
@@ -100,6 +100,9 @@ class Settings(BaseSettings):
 
     # 字段加密密钥（用于 encrypt_field/decrypt_field）
     ENCRYPTION_KEY: str = ""  # 空字符串表示使用默认测试密钥
+    # PII 密钥漂移策略：warn（默认，预检仅告警，读取侧降级返回密文）/
+    # fail（启动同步预检发现既有密文无法用当前密钥解密时拒绝启动，避免带病运行）。
+    PII_KEY_MISMATCH_POLICY: str = "warn"
     # 加密后端: "aes256" (AES-256-GCM, 高安全推荐) | "fernet" (Fernet/AES-128-CBC, 兼容旧版)
     ENCRYPTION_BACKEND: str = "aes256"
     # 密钥派生方式: "pbkdf2" (PBKDF2-SHA256, 200000迭代, 推荐) | "raw" (直接使用密钥)
@@ -227,12 +230,11 @@ class Settings(BaseSettings):
     # 下级只配公钥，即使被提取也无法伪造签名。
     GRANT_SIGNING_KEY: str = ""
     GRANT_PUBKEY: str = ""
-    # 是否允许导入未签名的授权包（v1.18.45 起默认放行）。
-    # 设计：默认不强制验签 —— 现场多数授权包由上级在没有密钥基建时导出，
-    # 强制验签会让"自己刚导出的包"被本机拒收。
-    # 需要强验签的部署：配置 GRANT_PUBKEY（验签公钥）即可启用；如再要求
-    # 「无签名一律拒绝」，把本项显式设为 False。
-    GRANT_ALLOW_UNSIGNED: bool = True
+    # 是否允许导入未签名的授权包（v1.19.8 起默认关闭，安全基线）。
+    # 设计：默认强制验签 —— 未签名包一律拒收；确需兼容无密钥基建的离线摆渡时，
+    # 显式设置 GRANT_ALLOW_UNSIGNED=true（会在日志留痕：授权矩阵的"无来源证明"入口）。
+    # 配置 GRANT_PUBKEY（验签公钥）后，无论本项如何设置，未签名包都不会被接受。
+    GRANT_ALLOW_UNSIGNED: bool = False
 
     # W27 三类包（管控配置包 / 系统配置包 / 权限包）完整性校验。
     # 分层策略（详见 app/core/package_integrity.py 模块文档）：
@@ -246,10 +248,10 @@ class Settings(BaseSettings):
 
     # 跨机 .rrs 数据包来源签名（独立于四类“人带包”的 PACKAGE_* 语义）：
     # 生成方配 SYNC_PACKAGE_SIGNING_KEY，导入方配 SYNC_PACKAGE_PUBKEY。
-    # 过渡期默认允许未签名包（只 warn），下一版本再收紧。
+    # v1.19.8 起过渡期结束：默认拒绝未签名包；确需兼容旧链路时显式设 true。
     SYNC_PACKAGE_SIGNING_KEY: str = ""
     SYNC_PACKAGE_PUBKEY: str = ""
-    SYNC_PACKAGE_ALLOW_UNSIGNED: bool = True
+    SYNC_PACKAGE_ALLOW_UNSIGNED: bool = False
 
     # 账号开通包（P1）：开箱即用。
     # 默认开启；签发私钥在首次使用时自动生成并持久化到 runtime_secrets.json，
@@ -259,7 +261,6 @@ class Settings(BaseSettings):
     ACCOUNT_PACKAGE_ENABLED: bool = True
     ACCOUNT_PACKAGE_SIGNING_KEY: str = ""
     ACCOUNT_PACKAGE_PUBKEY: str = ""
-    ACCOUNT_PACKAGE_ALLOW_UNSIGNED: bool = False
     ACCOUNT_PACKAGE_TTL_DAYS: int = 7
     ACCOUNT_PACKAGE_KDF_ITERATIONS: int = 600_000
     ACCOUNT_PACKAGE_MAX_ATTEMPTS: int = 5

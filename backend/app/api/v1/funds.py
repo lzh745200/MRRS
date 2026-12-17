@@ -36,6 +36,7 @@ from app.api.v1.deps import (
     authenticated_username,
     build_viewable_because,
     enforce_admin_include_deleted,
+    require_action,
     require_funds_operator_role,
 )
 from app.core.database import get_db
@@ -566,7 +567,11 @@ def get_fund(
     return success_response(data=data)
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("funds:write", module="funds"))],
+)
 def create_fund(
     data: FundCreate,
     current_user: User = Depends(get_current_user),
@@ -592,7 +597,11 @@ def create_fund(
     )
 
 
-@router.post("/apply", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/apply",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_action("funds:write", module="funds"))],
+)
 def apply_fund(
     data: FundCreate,
     current_user: User = Depends(get_current_user),
@@ -618,7 +627,10 @@ def apply_fund(
     )
 
 
-@router.put("/{fund_id}")
+@router.put(
+    "/{fund_id}",
+    dependencies=[Depends(require_action("funds:write", module="funds"))],
+)
 def update_fund(
     fund_id: int,
     data: FundUpdate,
@@ -688,7 +700,10 @@ def update_fund(
     return success_response(message="更新成功")
 
 
-@router.delete("/{fund_id}")
+@router.delete(
+    "/{fund_id}",
+    dependencies=[Depends(require_action("funds:write", module="funds"))],
+)
 def delete_fund(
     fund_id: int,
     current_user: User = Depends(get_current_user),
@@ -996,7 +1011,10 @@ def _assert_can_approve_fund(fund, current_user) -> None:
         )
 
 
-@router.post("/{fund_id}/approve")
+@router.post(
+    "/{fund_id}/approve",
+    dependencies=[Depends(require_action("funds:write", module="funds"))],
+)
 def approve_fund(fund_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     require_funds_operator_role(current_user)
     fund = _get_fund_or_404(db, fund_id, current_user)
@@ -1011,7 +1029,10 @@ def approve_fund(fund_id: int, current_user: User = Depends(get_current_user), d
     return success_response(data={"fund_id": fund.id, "resolved_tasks": resolved}, message="审批通过")
 
 
-@router.post("/{fund_id}/reject")
+@router.post(
+    "/{fund_id}/reject",
+    dependencies=[Depends(require_action("funds:write", module="funds"))],
+)
 def reject_fund(
     fund_id: int,
     opinion: Optional[str] = Body(None, embed=True),
@@ -1032,7 +1053,10 @@ def reject_fund(
     return success_response(data={"fund_id": fund.id, "resolved_tasks": resolved}, message="审批驳回")
 
 
-@router.post("/{fund_id}/allocate")
+@router.post(
+    "/{fund_id}/allocate",
+    dependencies=[Depends(require_action("funds:write", module="funds"))],
+)
 def allocate_fund(
     fund_id: int,
     milestone_id: Optional[int] = Query(None, description="关联里程碑ID（可选，传入则校验完成状态）"),
@@ -1069,7 +1093,10 @@ def allocate_fund(
     return success_response(message="经费已拨付")
 
 
-@router.post("/{fund_id}/start-use")
+@router.post(
+    "/{fund_id}/start-use",
+    dependencies=[Depends(require_action("funds:write", module="funds"))],
+)
 def start_use_fund(fund_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     require_funds_operator_role(current_user)
     fund = _get_fund_or_404(db, fund_id, current_user)
@@ -1079,7 +1106,10 @@ def start_use_fund(fund_id: int, current_user: User = Depends(get_current_user),
     return success_response(message="经费已开始使用")
 
 
-@router.post("/{fund_id}/complete")
+@router.post(
+    "/{fund_id}/complete",
+    dependencies=[Depends(require_action("funds:write", module="funds"))],
+)
 def complete_fund(fund_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     require_funds_operator_role(current_user)
     fund = _get_fund_or_404(db, fund_id, current_user)
@@ -1089,7 +1119,10 @@ def complete_fund(fund_id: int, current_user: User = Depends(get_current_user), 
     return success_response(message="经费使用完成")
 
 
-@router.post("/{fund_id}/audit")
+@router.post(
+    "/{fund_id}/audit",
+    dependencies=[Depends(require_action("funds:write", module="funds"))],
+)
 def audit_fund(fund_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     require_funds_operator_role(current_user)
     fund = _get_fund_or_404(db, fund_id, current_user)
@@ -1443,7 +1476,10 @@ async def preview_fund_attachment(
     )
 
 
-@router.delete("/attachments/{attachment_id}")
+@router.delete(
+    "/attachments/{attachment_id}",
+    dependencies=[Depends(require_action("funds:write", module="funds"))],
+)
 async def delete_fund_attachment(
     attachment_id: int,
     current_user: User = Depends(get_current_user),
@@ -1508,7 +1544,10 @@ async def list_fund_attachments(
     return ok_list(items, len(items))
 
 
-@router.post("/{fund_id}/attachments")
+@router.post(
+    "/{fund_id}/attachments",
+    dependencies=[Depends(require_action("funds:write", module="funds"))],
+)
 async def upload_fund_attachment(
     fund_id: int,
     file: UploadFile = File(...),
@@ -1591,7 +1630,11 @@ def _ocr_unavailable_response() -> JSONResponse:
     )
 
 
-@router.post("/ocr-voucher", summary="经费凭证 OCR 识别")
+@router.post(
+    "/ocr-voucher",
+    summary="经费凭证 OCR 识别",
+    dependencies=[Depends(require_action("funds:write", module="funds"))],
+)
 async def ocr_voucher(
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),

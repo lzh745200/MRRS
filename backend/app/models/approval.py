@@ -69,6 +69,7 @@ class ApprovalWorkflow(Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
         comment="创建人ID",
+        index=True,
     )
     created_at = Column(UtcDateTime(), server_default=func.now(), comment="创建时间")
     updated_at = Column(UtcDateTime(), onupdate=func.now(), comment="更新时间")
@@ -248,6 +249,7 @@ class ApprovalRecord(Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
         comment="转交目标用户ID",
+        index=True,
     )
     transfer_reason = Column(Text, nullable=True, comment="转交原因")
     created_at = Column(UtcDateTime(), server_default=func.now(), comment="审批时间")

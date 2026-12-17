@@ -92,7 +92,7 @@ class UserRole(Base):
 
     id = Column(String(36), primary_key=True, default=_uuid)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    role_id = Column(String(36), ForeignKey("rbac_roles.id", ondelete="CASCADE"), nullable=False)
+    role_id = Column(String(36), ForeignKey("rbac_roles.id", ondelete="CASCADE"), nullable=False, index=True)
     granted_by = Column(Integer, comment="授权人ID")
     expires_at = Column(UtcDateTime(), comment="过期时间")
     created_at = Column(UtcDateTime(), server_default=func.now(), nullable=False)

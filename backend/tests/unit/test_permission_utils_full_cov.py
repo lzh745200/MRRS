@@ -406,3 +406,87 @@ class TestCheckPermission:
     def test_no_match(self):
         user = SimpleNamespace(role="user", is_superuser=False, permissions=["funds:read"])
         assert pu.check_permission(user, "villages", "write") is False
+
+
+class TestCheckPermissionUnification:
+    """2026-12-17：权限码归一（目录别名）+ allowed_permissions 白名单收窄。"""
+
+    def test_singular_prefix_normalized(self):
+        user = SimpleNamespace(
+            role="user", is_superuser=False, permissions=["village:read"]
+        )
+        assert pu.check_permission(user, "villages", "read") is True
+
+    def test_legacy_data_alias_expanded(self):
+        # legacy 粗粒度码 data:edit 按目录展开后覆盖数据域页面的 write 动作
+        user = SimpleNamespace(
+            role="user", is_superuser=False, permissions=["data:edit"]
+        )
+        assert pu.check_permission(user, "villages", "write") is True
+
+    def test_allowed_permissions_narrows(self):
+        user = SimpleNamespace(
+            role="user",
+            is_superuser=False,
+            permissions=["villages:write", "villages:read"],
+            allowed_permissions_list=["villages:read"],
+        )
+        assert pu.check_permission(user, "villages", "read") is True
+        assert pu.check_permission(user, "villages", "write") is False
+
+    def test_empty_allowed_permissions_does_not_narrow(self):
+        user = SimpleNamespace(
+            role="user",
+            is_superuser=False,
+            permissions=["villages:write"],
+            allowed_permissions_list=[],
+        )
+        assert pu.check_permission(user, "villages", "write") is True
+
+    def test_allowed_permissions_json_string(self):
+        user = SimpleNamespace(
+            role="user",
+            is_superuser=False,
+            permissions="villages:read,villages:write",
+            allowed_permissions_list='["villages:read"]',
+        )
+        assert pu.check_permission(user, "villages", "read") is True
+        assert pu.check_permission(user, "villages", "write") is False
+
+    def test_dirty_permissions_value_is_denied(self):
+        user = SimpleNamespace(role="user", is_superuser=False, permissions=12345)
+        assert pu.check_permission(user, "villages", "read") is False
+
+    def test_catalog_failure_falls_back_to_raw_match(self, monkeypatch):
+        import app.core.permission_catalog as pcat
+
+        def _boom():
+            raise RuntimeError("catalog unavailable")
+
+        monkeypatch.setattr(pcat, "get_catalog", _boom)
+        user = SimpleNamespace(
+            role="user", is_superuser=False, permissions=["villages:read"]
+        )
+        assert pu.check_permission(user, "villages", "read") is True
+        assert pu.check_permission(user, "villages", "write") is False
+
+    def test_empty_string_and_none_permissions_denied(self):
+        u1 = SimpleNamespace(role="user", is_superuser=False, permissions="")
+        u2 = SimpleNamespace(role="user", is_superuser=False, permissions=None)
+        assert pu.check_permission(u1, "villages", "read") is False
+        assert pu.check_permission(u2, "villages", "read") is False
+
+    def test_json_string_permission_scalar(self):
+        user = SimpleNamespace(
+            role="user", is_superuser=False, permissions='"villages:read"'
+        )
+        assert pu.check_permission(user, "villages", "read") is True
+
+    def test_allowed_permissions_blank_list_item_denies(self):
+        user = SimpleNamespace(
+            role="user",
+            is_superuser=False,
+            permissions=["villages:read"],
+            allowed_permissions_list=[""],
+        )
+        assert pu.check_permission(user, "villages", "read") is False

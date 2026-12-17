@@ -63,8 +63,8 @@ class RuralWork(Base):
     progress = Column(Integer, default=0)
     created_at = Column(UtcDateTime(), server_default=func.now())
     updated_at = Column(UtcDateTime(), server_default=func.now(), onupdate=func.now())
-    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
-    updated_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    updated_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     organization_id = Column(
         Integer, ForeignKey("organizations.id", ondelete="SET NULL"), nullable=True, index=True,
         comment="所属组织ID（数据权限隔离；历史数据为空时按创建人过滤）",

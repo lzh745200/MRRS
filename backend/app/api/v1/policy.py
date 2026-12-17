@@ -22,7 +22,7 @@ from ...core.response import ok_list, success_response
 from ...core.security import get_current_user
 from ...models.policy import Policy, PolicyCategory, PolicyFavorite
 from app.core.transaction import safe_commit
-from app.api.v1.deps import require_policy_operator_role
+from app.api.v1.deps import require_action, require_policy_operator_role
 from app.utils.upload_helper import save_upload_file
 from app.services.work_log_service import write_work_log
 from app.services.approval_workflow_service import (
@@ -470,7 +470,10 @@ async def get_category_tree(current_user=Depends(get_current_user), db: Session 
         return success_response(data=[])
 
 
-@router.post("/categories")
+@router.post(
+    "/categories",
+    dependencies=[Depends(require_action("policies:write", module="policies"))],
+)
 async def create_category(
     data: PolicyCategoryCreate,
     current_user=Depends(get_current_user),
@@ -497,7 +500,10 @@ async def create_category(
     )
 
 
-@router.put("/categories/{category_id}")
+@router.put(
+    "/categories/{category_id}",
+    dependencies=[Depends(require_action("policies:write", module="policies"))],
+)
 async def update_category(
     category_id: int,
     data: PolicyCategoryCreate,
@@ -524,7 +530,10 @@ async def update_category(
     )
 
 
-@router.delete("/categories/{category_id}")
+@router.delete(
+    "/categories/{category_id}",
+    dependencies=[Depends(require_action("policies:write", module="policies"))],
+)
 async def delete_category(
     category_id: int,
     current_user=Depends(get_current_user),
@@ -623,7 +632,10 @@ async def download_import_template():
     )
 
 
-@router.post("/import")
+@router.post(
+    "/import",
+    dependencies=[Depends(require_action("policies:write", module="policies"))],
+)
 async def import_policies(
     file: UploadFile = File(...),
     current_user=Depends(get_current_user),
@@ -659,7 +671,10 @@ async def import_policies(
 # 保留旧路径做兼容
 
 
-@router.post("/import/excel")
+@router.post(
+    "/import/excel",
+    dependencies=[Depends(require_action("policies:write", module="policies"))],
+)
 async def import_policies_excel(
     file: UploadFile = File(...),
     current_user=Depends(get_current_user),
@@ -1061,7 +1076,10 @@ async def get_status_options():
 # ==================== 文件上传与预览 API ====================
 
 
-@router.post("/{policy_id}/upload")
+@router.post(
+    "/{policy_id}/upload",
+    dependencies=[Depends(require_action("policies:write", module="policies"))],
+)
 async def upload_policy_file(
     policy_id: int,
     file: UploadFile = File(...),
@@ -1240,7 +1258,10 @@ async def download_policy_file(
 # ==================== 批量操作 API ====================
 
 
-@router.post("/batch-delete")
+@router.post(
+    "/batch-delete",
+    dependencies=[Depends(require_action("policies:write", module="policies"))],
+)
 async def batch_delete_policies(data: dict, current_user=Depends(get_current_user), db: Session = Depends(get_db)):
     """批量删除政策"""
     require_policy_operator_role(current_user)
@@ -1508,7 +1529,10 @@ async def get_policy(
     return success_response(data=_policy_to_frontend(policy))
 
 
-@router.post("")
+@router.post(
+    "",
+    dependencies=[Depends(require_action("policies:write", module="policies"))],
+)
 async def create_policy(  # noqa: C901
     data: PolicyCreateRequest,
     current_user=Depends(get_current_user),
@@ -1596,7 +1620,10 @@ def _filter_valid_columns(policy_cls, update_data: dict):
     return attachment_urls
 
 
-@router.put("/{policy_id}")
+@router.put(
+    "/{policy_id}",
+    dependencies=[Depends(require_action("policies:write", module="policies"))],
+)
 async def update_policy(
     policy_id: int,
     data: PolicyUpdateRequest,
@@ -1662,7 +1689,10 @@ async def update_policy(
         raise HTTPException(status_code=500, detail="更新政策失败，请稍后重试或联系管理员")
 
 
-@router.delete("/{policy_id}")
+@router.delete(
+    "/{policy_id}",
+    dependencies=[Depends(require_action("policies:write", module="policies"))],
+)
 async def delete_policy(
     policy_id: int,
     current_user=Depends(get_current_user),
@@ -1690,7 +1720,10 @@ async def delete_policy(
     return success_response(message="删除成功")
 
 
-@router.post("/{policy_id}/publish")
+@router.post(
+    "/{policy_id}/publish",
+    dependencies=[Depends(require_action("policies:write", module="policies"))],
+)
 async def publish_policy(
     policy_id: int,
     current_user=Depends(get_current_user),
@@ -1731,7 +1764,10 @@ async def publish_policy(
     return success_response(data={"id": policy_id}, message="发布成功")
 
 
-@router.post("/{policy_id}/archive")
+@router.post(
+    "/{policy_id}/archive",
+    dependencies=[Depends(require_action("policies:write", module="policies"))],
+)
 async def archive_policy(
     policy_id: int,
     current_user=Depends(get_current_user),
@@ -1773,7 +1809,10 @@ async def archive_policy(
 # ==================== 收藏API ====================
 
 
-@router.post("/{policy_id}/favorite")
+@router.post(
+    "/{policy_id}/favorite",
+    dependencies=[Depends(require_action("policies:write", module="policies"))],
+)
 async def add_favorite(
     policy_id: int,
     current_user=Depends(get_current_user),
@@ -1799,7 +1838,10 @@ async def add_favorite(
     return success_response(message="收藏成功")
 
 
-@router.delete("/{policy_id}/favorite")
+@router.delete(
+    "/{policy_id}/favorite",
+    dependencies=[Depends(require_action("policies:write", module="policies"))],
+)
 async def remove_favorite(
     policy_id: int,
     current_user=Depends(get_current_user),

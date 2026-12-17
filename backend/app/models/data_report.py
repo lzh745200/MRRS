@@ -41,6 +41,7 @@ class DataReport(Base):
         ForeignKey("data_packages.id", ondelete="SET NULL"),
         nullable=True,
         comment="数据包ID(数据包删除后置空，上报留痕保留)",
+        index=True,
     )
     source_org_id = Column(
         Integer,
@@ -70,6 +71,7 @@ class DataReport(Base):
         Integer,
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
+        index=True,
         comment="提交人ID",
     )
 
@@ -79,6 +81,7 @@ class DataReport(Base):
         Integer,
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
+        index=True,
         comment="审批人ID",
     )
 
@@ -92,6 +95,7 @@ class DataReport(Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
         comment="创建人ID",
+        index=True,
     )
     updated_at = Column(
         UtcDateTime(),

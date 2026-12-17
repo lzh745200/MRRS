@@ -30,7 +30,6 @@ def _settings(**overrides):
         ACCOUNT_PACKAGE_TTL_DAYS=7,
         ACCOUNT_PACKAGE_CREDENTIAL_VALID_DAYS=30,
         ACCOUNT_PACKAGE_MAX_ATTEMPTS=5,
-        ACCOUNT_PACKAGE_ALLOW_UNSIGNED=False,
     )
     base.update(overrides)
     return SimpleNamespace(**base)
@@ -124,7 +123,6 @@ def test_policy_thresholds():
         ACCOUNT_PACKAGE_TTL_DAYS=0,
         ACCOUNT_PACKAGE_CREDENTIAL_VALID_DAYS=0,
         ACCOUNT_PACKAGE_MAX_ATTEMPTS=0,
-        ACCOUNT_PACKAGE_ALLOW_UNSIGNED=True,
     ))
     statuses = {item["item"]: item["status"] for item in report["checks"]}
     assert statuses["password_policy"] == "BLOCK"
@@ -132,7 +130,8 @@ def test_policy_thresholds():
     assert statuses["package_ttl"] == "BLOCK"
     assert statuses["credential_validity"] == "BLOCK"
     assert statuses["attempt_lockout"] == "WARN"
-    assert statuses["allow_unsigned"] == "WARN"
+    # 空壳配置 ACCOUNT_PACKAGE_ALLOW_UNSIGNED 已移除：不再出现在检查项中
+    assert "allow_unsigned" not in statuses
 
     report2 = _eval(module, _settings(
         ACCOUNT_PACKAGE_MIN_PASSWORD=10,

@@ -66,6 +66,7 @@ class MachineCode(Base):
         Integer,
         ForeignKey("users.id", ondelete="SET NULL"),
         comment="创建人ID（管理员）",
+        index=True,
     )
     created_at = Column(UtcDateTime(), server_default=func.now(), comment="创建时间")
     activated_at = Column(UtcDateTime(), nullable=True, comment="激活时间")

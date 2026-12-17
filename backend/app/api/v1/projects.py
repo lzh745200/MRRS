@@ -31,7 +31,7 @@ from app.core.transaction import safe_commit
 from app.core.data_permission import require_data_permission, check_record_access
 from app.core.data_permission import apply_scope_filter
 from app.core.permission_utils import is_superuser
-from app.api.v1.deps import enforce_admin_include_deleted, build_viewable_because
+from app.api.v1.deps import enforce_admin_include_deleted, build_viewable_because, require_action
 from app.core.errors import AppError
 from app.core.exceptions import NotFoundException
 from app.core.response import ok_list, success_response
@@ -805,7 +805,12 @@ async def get_project(
     return success_response(data=data, message="成功")
 
 
-@router.post("", status_code=status.HTTP_201_CREATED, summary="创建项目")
+@router.post(
+    "",
+    status_code=status.HTTP_201_CREATED,
+    summary="创建项目",
+    dependencies=[Depends(require_action("projects:write", module="projects"))],
+)
 @handle_db_errors_async
 async def create_project(
     data: ProjectCreate,
@@ -1057,7 +1062,11 @@ def _invalidate_project_cache() -> None:
         logger.debug("仪表盘缓存失效失败")
 
 
-@router.put("/{project_id}", summary="更新项目")
+@router.put(
+    "/{project_id}",
+    summary="更新项目",
+    dependencies=[Depends(require_action("projects:write", module="projects"))],
+)
 @handle_db_errors_async
 async def update_project(
     project_id: int,
@@ -1120,7 +1129,11 @@ async def update_project(
     return success_response(data=payload, message="更新成功")
 
 
-@router.delete("/{project_id}", summary="删除项目")
+@router.delete(
+    "/{project_id}",
+    summary="删除项目",
+    dependencies=[Depends(require_action("projects:write", module="projects"))],
+)
 @handle_db_errors_async
 async def delete_project(
     project_id: int,
@@ -1248,7 +1261,12 @@ async def get_project_funds(
     return ok_list(items=[f.to_dict() for f in funds], total=total, page=page, page_size=page_size)
 
 
-@router.post("/{project_id}/funds", status_code=201, summary="添加项目经费")
+@router.post(
+    "/{project_id}/funds",
+    status_code=201,
+    summary="添加项目经费",
+    dependencies=[Depends(require_action("projects:write", module="projects"))],
+)
 async def create_project_fund(
     project_id: int,
     data: ProjectFundCreate,
@@ -1340,7 +1358,12 @@ async def get_project_tasks(
     return ok_list(items=[_task_to_dict(t) for t in tasks], total=total, page=page, page_size=page_size)
 
 
-@router.post("/{project_id}/tasks", status_code=201, summary="创建项目任务")
+@router.post(
+    "/{project_id}/tasks",
+    status_code=201,
+    summary="创建项目任务",
+    dependencies=[Depends(require_action("projects:write", module="projects"))],
+)
 async def create_project_task(
     project_id: int,
     data: TaskCreate,
@@ -1370,7 +1393,11 @@ async def create_project_task(
         raise HTTPException(status_code=500, detail="创建任务失败")
 
 
-@router.put("/{project_id}/tasks/{task_id}", summary="更新项目任务")
+@router.put(
+    "/{project_id}/tasks/{task_id}",
+    summary="更新项目任务",
+    dependencies=[Depends(require_action("projects:write", module="projects"))],
+)
 async def update_project_task(
     project_id: int,
     task_id: int,
@@ -1406,7 +1433,11 @@ async def update_project_task(
         raise HTTPException(status_code=500, detail="更新任务失败")
 
 
-@router.delete("/{project_id}/tasks/{task_id}", summary="删除项目任务")
+@router.delete(
+    "/{project_id}/tasks/{task_id}",
+    summary="删除项目任务",
+    dependencies=[Depends(require_action("projects:write", module="projects"))],
+)
 async def delete_project_task(
     project_id: int,
     task_id: int,
@@ -1909,7 +1940,11 @@ def _process_import_rows(db: Session, ws, header_row: int, headers: dict, curren
     return created, failed, errors
 
 
-@router.post("/import", summary="批量导入帮扶项目")
+@router.post(
+    "/import",
+    summary="批量导入帮扶项目",
+    dependencies=[Depends(require_action("projects:write", module="projects"))],
+)
 async def import_projects(
     file: UploadFile = File(..., description="Excel文件"),
     mode: str = Query("incremental", description="导入模式: incremental / overwrite"),
@@ -1992,7 +2027,11 @@ def _file_to_dict(f: ProjectFile) -> dict:
     }
 
 
-@router.post("/{project_id}/files", summary="上传项目文件")
+@router.post(
+    "/{project_id}/files",
+    summary="上传项目文件",
+    dependencies=[Depends(require_action("projects:write", module="projects"))],
+)
 async def upload_project_files(
     project_id: int,
     category: str = Form(..., description="分类: research/implementation/acceptance/photo"),
@@ -2069,7 +2108,11 @@ async def list_project_files(
     return success_response(data={"files": [_file_to_dict(f) for f in items], "grouped": grouped})
 
 
-@router.delete("/{project_id}/files/{file_id}", summary="删除项目文件")
+@router.delete(
+    "/{project_id}/files/{file_id}",
+    summary="删除项目文件",
+    dependencies=[Depends(require_action("projects:write", module="projects"))],
+)
 async def delete_project_file(
     project_id: int,
     file_id: int,

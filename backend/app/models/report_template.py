@@ -62,7 +62,7 @@ class ReportTemplate(Base):
     # 是否启用
     is_active = Column(Boolean, default=True, nullable=False)
     # 创建人
-    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     # 审计
     created_at = Column(UtcDateTime(), server_default=func.now())
     updated_at = Column(UtcDateTime(), server_default=func.now(), onupdate=func.now())

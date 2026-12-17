@@ -520,7 +520,7 @@ class BackupService:
                     from app.core.pii_crypto import export_secret
 
                     _pii_secret = export_secret()
-                except Exception:  # noqa: BLE001 - 取不到密钥时退化为仅指纹
+                except Exception:  # nosec:swallow - 取不到密钥时退化为仅指纹（显式降级）
                     _pii_secret = None
                 if _pii_secret:
                     backup_info[PII_KEY_SECRET_FIELD] = _pii_secret
@@ -1044,7 +1044,7 @@ class BackupService:
         try:
             with zipfile.ZipFile(zip_path, "r") as zipf:
                 raw = read_zip_member(zipf, "backup_info.json")
-        except Exception:  # noqa: BLE001 - 与指纹读取同口径：读不到按旧包处理
+        except Exception:  # nosec:swallow - 与指纹读取同口径：读不到按旧包处理（显式降级）
             return None
         info = _parse_backup_info(raw)
         if not info:

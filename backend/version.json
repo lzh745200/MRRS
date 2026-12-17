@@ -1,8 +1,8 @@
 {
-  "version": "1.19.7",
+  "version": "1.19.8",
   "build": "20261217",
   "release_date": "2026-12-17",
-  "description": "全仓审计修复：账号包原子性与回执隔离 + 启动补列 fail-loud + 同步截断可观测 + PII 降噪与前端权限别名对齐",
+  "description": "安全基线收紧与性能补强：权限判定统一、未签名包默认拒收、PII 漂移 fail-fast、外键索引补齐",
   "features": [
     "安装 TEMP 兜底：Helper 同目录查找 + Install-MRRS.cmd；",
     "刷新令牌统一为 30 天长期会话；",

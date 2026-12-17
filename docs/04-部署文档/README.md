@@ -51,15 +51,15 @@
 ### 3. R33 单位授权包签名（生产建议配置验签公钥）
 
 授权包 = 上级单位下发给下级单位的"模块授权矩阵"JSON，Ed25519 签名用于防篡改。
-**出厂配置不强制签名**：`GRANT_ALLOW_UNSIGNED` 默认 `true`（v1.18.45 起，兼容没有密钥基建的离线摆渡），
-未签名包可直接导入；带签名但本机未配置 `GRANT_PUBKEY` 时：宽松模式（默认）跳过验签并写 WARNING，
-严格模式（`GRANT_ALLOW_UNSIGNED=false`）**直接拒收**——否则自签包可绕过强制验签。
+**默认强制验签（fail-closed，v1.19.8 起）**：`GRANT_ALLOW_UNSIGNED` 默认 `false`，未签名授权包一律拒收；
+配置 `GRANT_PUBKEY` 后未签名与验签失败均直接拒收（不存在绕过路径）。需要兼容没有密钥基建的离线摆渡时，
+显式设 `GRANT_ALLOW_UNSIGNED=true`（日志写 WARNING 留痕）。
 
 - **上级（下发方）**：配置 `GRANT_SIGNING_KEY`（32 字节 hex Ed25519 **私钥**）用于签发授权包。
   ⚠️ 私钥必须保密、不得提交版本库、不得下发给下级。未配置时导出的包为未签名包。
 - **下级（接收方）**：配置 `GRANT_PUBKEY`（32 字节 hex **公钥**）后，带签名包强制验签、失败即拒收（fail-closed）。
-- **生产 / 多机建议**：配置 `GRANT_PUBKEY`；如需"无签名一律拒收"，显式设 `GRANT_ALLOW_UNSIGNED=false`
-  （`.env.example` 即该严格示例）。这会拒绝上级在无密钥基建下导出的未签名包，需两侧同步启用签名。
+- **生产 / 多机建议**：配置 `GRANT_PUBKEY`（默认即严格：未签名包拒收）。如现场尚未建立密钥基建，
+  可临时显式设 `GRANT_ALLOW_UNSIGNED=true` 兼容未签名包（不推荐长期开启，日志会留痕）。
 - 单机离线不导入授权包时，上述配置均无影响。
 - 生成密钥对（在 `backend` 目录执行，输出 hex 私钥/公钥；私钥只留在上级机器）：
 
@@ -273,7 +273,7 @@ sudo dpkg -i assistance-management-system_1.18.33_arm64.deb
   请核对 SHA256 后选择「仍要运行」。
 - 监控面板业务计数为 0：本版计数为进程内累计，重启后归零；跨重启请查日志/导出记录。
 - 多机/局域网注册被拒 403：所有实例统一配置同一 PASS_CODE_SECRET。
-- 导入授权包被拒：严格模式（`GRANT_ALLOW_UNSIGNED=false`）下未签名包、或带签名但本机未配置 `GRANT_PUBKEY` 的包会被拒收；宽松模式仅未签名包可导入并告警。见 README「部署前置检查」第 3 条。
+- 导入授权包被拒：默认（`GRANT_ALLOW_UNSIGNED=false`）未签名包、或带签名但本机未配置 `GRANT_PUBKEY` 的包会被拒收；仅显式设 `GRANT_ALLOW_UNSIGNED=true` 时未签名包可导入并告警。见 README「部署前置检查」第 3 条。
 - 写操作被 403 且响应头有 X-Org-Module-Policy：组织模块策略处于 shadow/enforce 下的预期拦截，
   联系超管调整「组织模块策略」。
 
@@ -317,7 +317,7 @@ sudo dpkg -i assistance-management-system_1.18.33_arm64.deb
 - 装完打不开 / 白屏 / 启动即退：见《打包态启动排障与离线包验证》
   （冻结模块自检 verify_frozen_modules.py、环境变量清单、日志位置）。
 - 多机/局域网注册被拒 403：所有实例统一配置同一 PASS_CODE_SECRET。
-- 导入授权包被拒：严格模式（`GRANT_ALLOW_UNSIGNED=false`）下未签名包、或带签名但本机未配置 `GRANT_PUBKEY` 的包会被拒收；宽松模式仅未签名包可导入并告警。见 README「部署前置检查」第 3 条。
+- 导入授权包被拒：默认（`GRANT_ALLOW_UNSIGNED=false`）未签名包、或带签名但本机未配置 `GRANT_PUBKEY` 的包会被拒收；仅显式设 `GRANT_ALLOW_UNSIGNED=true` 时未签名包可导入并告警。见 README「部署前置检查」第 3 条。
 - 写操作被 403 且响应头有 X-Org-Module-Policy：组织模块策略处于 shadow/enforce 下的预期拦截，
   联系超管调整「组织模块策略」。
 
@@ -363,7 +363,7 @@ sudo dpkg -i assistance-management-system_1.18.33_arm64.deb
 - 装完打不开 / 白屏 / 启动即退：见《打包态启动排障与离线包验证》
   （冻结模块自检 verify_frozen_modules.py、环境变量清单、日志位置）。
 - 多机/局域网注册被拒 403：所有实例统一配置同一 PASS_CODE_SECRET。
-- 导入授权包被拒：严格模式（`GRANT_ALLOW_UNSIGNED=false`）下未签名包、或带签名但本机未配置 `GRANT_PUBKEY` 的包会被拒收；宽松模式仅未签名包可导入并告警。见 README「部署前置检查」第 3 条。
+- 导入授权包被拒：默认（`GRANT_ALLOW_UNSIGNED=false`）未签名包、或带签名但本机未配置 `GRANT_PUBKEY` 的包会被拒收；仅显式设 `GRANT_ALLOW_UNSIGNED=true` 时未签名包可导入并告警。见 README「部署前置检查」第 3 条。
 
 五、反馈
 请在派单中附：安装包名 + 架构 + 操作系统版本 + 报错截图 + 日志
@@ -396,7 +396,7 @@ sudo dpkg -i assistance-management-system_1.18.33_arm64.deb
 - 装完打不开 / 白屏 / 启动即退：见《打包态启动排障与离线包验证》
   （冻结模块自检 verify_frozen_modules.py、环境变量清单、日志位置）。
 - 多机/局域网注册被拒 403：所有实例统一配置同一 PASS_CODE_SECRET。
-- 导入授权包被拒：严格模式（`GRANT_ALLOW_UNSIGNED=false`）下未签名包、或带签名但本机未配置 `GRANT_PUBKEY` 的包会被拒收；宽松模式仅未签名包可导入并告警。见 README「部署前置检查」第 3 条。
+- 导入授权包被拒：默认（`GRANT_ALLOW_UNSIGNED=false`）未签名包、或带签名但本机未配置 `GRANT_PUBKEY` 的包会被拒收；仅显式设 `GRANT_ALLOW_UNSIGNED=true` 时未签名包可导入并告警。见 README「部署前置检查」第 3 条。
 
 五、反馈
 请在派单中附：安装包名 + 架构 + 操作系统版本 + 报错截图 + 日志

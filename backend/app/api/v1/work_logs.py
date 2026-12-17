@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 
+from app.api.v1.deps import require_action
 from app.core.database import get_db
 from app.core.response import ok_list, success_response
 from app.core.security import get_current_user
@@ -175,7 +176,11 @@ async def get_work_logs(
     return ok_list(items=result_items, total=total, page=page, page_size=page_size)
 
 
-@router.post("", response_model=WorkLogResponse)
+@router.post(
+    "",
+    response_model=WorkLogResponse,
+    dependencies=[Depends(require_action("work-calendar:write", module="work-calendar"))],
+)
 async def create_work_log(
     data: WorkLogCreate,
     current_user=Depends(get_current_user),
@@ -255,7 +260,11 @@ async def create_work_log(
     return result
 
 
-@router.put("/{log_id}", response_model=WorkLogResponse)
+@router.put(
+    "/{log_id}",
+    response_model=WorkLogResponse,
+    dependencies=[Depends(require_action("work-calendar:write", module="work-calendar"))],
+)
 async def update_work_log(
     log_id: int,
     data: WorkLogUpdate,
@@ -312,7 +321,10 @@ async def update_work_log(
     return result
 
 
-@router.delete("/{log_id}")
+@router.delete(
+    "/{log_id}",
+    dependencies=[Depends(require_action("work-calendar:write", module="work-calendar"))],
+)
 async def delete_work_log(
     log_id: int,
     current_user=Depends(get_current_user),

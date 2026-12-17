@@ -67,12 +67,14 @@ class DonationItem(Base):
         Integer,
         ForeignKey("supported_villages.id", ondelete="SET NULL"),
         nullable=True,
+        index=True,
         comment="去向帮扶村ID（去向为村时必填）",
     )
     school_id = Column(
         Integer,
         ForeignKey("schools.id", ondelete="SET NULL"),
         nullable=True,
+        index=True,
         comment="去向帮扶学校ID（去向为学校时必填）",
     )
     project_id = Column(
@@ -80,6 +82,7 @@ class DonationItem(Base):
         ForeignKey("projects.id", ondelete="SET NULL"),
         nullable=True,
         comment="去向帮扶项目ID（去向为项目时必填）",
+        index=True,
     )
     delivery_date = Column(Date, nullable=True, comment="交付日期")
     receiver = Column(String(64), nullable=True, comment="签收人")

@@ -46,6 +46,7 @@ class WorkLog(Base):
         ForeignKey("schools.id", ondelete="CASCADE"),
         nullable=True,
         comment="关联学校ID",
+        index=True,
     )
     category = Column(
         String(50),

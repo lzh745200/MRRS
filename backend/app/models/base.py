@@ -49,8 +49,16 @@ class EncryptedText(TypeDecorator):
         super().__init__(length=length, **kw)
 
     def process_bind_param(self, value, dialect):
-        from app.core.pii_crypto import encrypt_pii
+        from app.core.pii_crypto import decrypt_pii, encrypt_pii, is_encrypted
 
+        # 密文回写保护（2026-12-17）：解密失败时读取侧会原样返回 `enc.v1:` 密文，
+        # 若前端把该值提交回来，历史实现会原样落库 → 密文被"固化"，即便密钥修好也
+        # 无法恢复原文。这里只放行「当前密钥能解开」的密文（跨机同密钥导入仍可用），
+        # 解不开的密文直接拒绝写入，把静默损坏变成显式失败。
+        if is_encrypted(value) and is_encrypted(decrypt_pii(value)):
+            raise ValueError(
+                "PII 字段为无法解密的密文（密钥不匹配或密文损坏），已拒绝写入以免固化损坏"
+            )
         return encrypt_pii(value)
 
     def process_result_value(self, value, dialect):

@@ -40,6 +40,7 @@ class PairingRecord(Base):
         Integer,
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
+        index=True,
         comment="关联系统用户（帮扶干部本人，可空）",
     )
     partner_type = Column(String(16), nullable=False, comment="帮扶对象类型: village/school/student")
@@ -47,6 +48,7 @@ class PairingRecord(Base):
         Integer,
         ForeignKey("supported_villages.id", ondelete="SET NULL"),
         nullable=True,
+        index=True,
         comment="帮扶村ID（对象为帮扶村时必填）",
     )
     school_id = Column(
@@ -54,6 +56,7 @@ class PairingRecord(Base):
         ForeignKey("schools.id", ondelete="SET NULL"),
         nullable=True,
         comment="帮扶学校ID（对象为帮扶学校时必填）",
+        index=True,
     )
     student_name = Column(String(64), nullable=True, comment="困难学生姓名（对象为学生时必填）")
     title = Column(String(200), nullable=False, comment="帮扶事项")
@@ -145,6 +148,7 @@ class VisitRecord(Base):
         ForeignKey("households.id", ondelete="SET NULL"),
         nullable=True,
         comment="关联一户一档ID",
+        index=True,
     )
     # 数据权限字段（新建时从结对记录继承，保证与主表同域）
     organization_id = Column(

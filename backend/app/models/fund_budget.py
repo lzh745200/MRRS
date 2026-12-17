@@ -46,6 +46,7 @@ class FundBudget(Base):
         Integer,
         ForeignKey("organizations.id", ondelete="CASCADE"),
         nullable=True,
+        index=True,
         comment="所属单位ID",
     )
     description = Column(Text, nullable=True, comment="预算说明")
@@ -55,6 +56,7 @@ class FundBudget(Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
         comment="创建人ID",
+        index=True,
     )
     created_at = Column(UtcDateTime(), server_default=func.now(), nullable=False)
     updated_at = Column(UtcDateTime(), server_default=func.now(), onupdate=func.now())
@@ -111,6 +113,7 @@ class FundTransaction(Base):
         ForeignKey("fund_budgets.id", ondelete="SET NULL"),
         nullable=True,
         comment="关联预算ID",
+        index=True,
     )
 
     amount = Column(Numeric(15, 4), nullable=False, comment="金额(万元)")
@@ -130,6 +133,7 @@ class FundTransaction(Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
         comment="录入人ID",
+        index=True,
     )
     created_at = Column(UtcDateTime(), server_default=func.now(), nullable=False)
     updated_at = Column(UtcDateTime(), server_default=func.now(), onupdate=func.now())

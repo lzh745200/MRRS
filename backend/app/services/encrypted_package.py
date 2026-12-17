@@ -128,7 +128,7 @@ def _verify_source_signature(
     input_path: str,
     *,
     public_key: str = "",
-    allow_unsigned: bool = True,
+    allow_unsigned: bool = False,
 ) -> None:
     sig_path = Path(f"{input_path}.sig")
     if not public_key:
@@ -155,7 +155,7 @@ def extract_encrypted_package(
     password: str,
     *,
     public_key: str = "",
-    allow_unsigned: bool = True,
+    allow_unsigned: bool = False,
 ) -> Dict[str, Any]:
     """解析并解密数据包，自动验证完整性.
 

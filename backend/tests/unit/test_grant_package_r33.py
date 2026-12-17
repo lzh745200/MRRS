@@ -269,14 +269,16 @@ class TestApplyPackage:
             apply_package(db, pkg, public_key=public_hex)
         assert "不存在" in str(exc.value)
 
-    def test_unsigned_accepted_by_default(self, db):
-        """v1.18.45 起默认放行未签名授权包（现场大多没有密钥基建）。"""
+    def test_unsigned_rejected_by_default(self, db):
+        """v1.19.8 起默认强制验签：未签名授权包默认拒收（fail-closed）。"""
         _org(db)
         pkg = build_package(org_code="C001", grants={"projects": "edit"}, version=1)
-        result = apply_package(db, pkg)
-        assert result["signed"] is False
+        with pytest.raises(GrantPackageError) as exc:
+            apply_package(db, pkg)
+        assert "未签名" in str(exc.value)
 
     def test_unsigned_allowed_when_explicit(self, db):
+        """显式开启宽松模式（部署级兼容开关）时未签名包才放行。"""
         _org(db)
         pkg = build_package(org_code="C001", grants={"projects": "edit"}, version=1)
         result = apply_package(db, pkg, allow_unsigned=True)
@@ -290,12 +292,29 @@ class TestApplyPackage:
             apply_package(db, pkg, allow_unsigned=False)
         assert "未签名" in str(exc.value)
 
+    def test_unsigned_rejected_when_public_key_configured(self, db, keys):
+        """配置了 GRANT_PUBKEY 时，未签名包即使 allow_unsigned=True 也必须拒收。
+
+        历史缺陷：`if signature and public_key` 分支不覆盖"未签名 + 已配公钥"，
+        请求会落到 allow_unsigned 分支被放行 —— 配了公钥也拦不住无签名包。
+        """
+        _org(db)
+        _private, public_hex = keys
+        pkg = build_package(org_code="C001", grants={"projects": "edit"}, version=1)
+        with pytest.raises(GrantPackageError) as exc:
+            apply_package(db, pkg, public_key=public_hex, allow_unsigned=True)
+        assert "未签名" in str(exc.value)
+        assert "GRANT_PUBKEY" in str(exc.value)
+
     def test_signed_but_no_public_key(self, db, keys, caplog):
-        """未配置公钥时跳过验签并留痕，而不是拒收（配了公钥才回到严格校验）。"""
+        """未配置公钥时：默认拒收无法验签的带签名包；显式宽松模式才留痕放行。"""
         _org(db)
         pkg, _ = self._pkg(keys)
+        with pytest.raises(GrantPackageError) as exc:
+            apply_package(db, pkg)
+        assert "GRANT_PUBKEY" in str(exc.value)
         with caplog.at_level("WARNING", logger="app.services.grant_package_service"):
-            result = apply_package(db, pkg)
+            result = apply_package(db, pkg, allow_unsigned=True)
         assert result["signed"] is True
         assert "GRANT_PUBKEY" in caplog.text
 

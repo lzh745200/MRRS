@@ -162,15 +162,27 @@ def apply_package(
     raw: Union[bytes, str, Dict[str, Any]],
     *,
     public_key: str = "",
-    allow_unsigned: bool = True,
+    allow_unsigned: bool = False,
     expected_org_code: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """校验并应用授权包；成功后**替换**该单位的授权矩阵并递增版本号。"""
+    """校验并应用授权包；成功后**替换**该单位的授权矩阵并递增版本号。
+
+    验签策略（fail-closed）：
+    - 配置了 ``public_key``：无论 ``allow_unsigned`` 取何值，未签名包一律拒收，
+      且签名必须验过 —— 否则"已配置公钥启用验签"会被未签名包绕过；
+    - 未配置 ``public_key``：默认（``allow_unsigned=False``）拒收未签名与无法验签的包，
+      仅显式 ``allow_unsigned=True`` 时为存量离线摆渡放行并留痕。
+    """
     package = parse_package(raw)
     signature = package.get(SIGNATURE_FIELD) or ""
 
-    if signature and public_key:
-        # 配置了验签公钥才强制验签：验签失败一律拒绝（fail-closed）。
+    if public_key:
+        # 配置了验签公钥：强制验签。未签名包必须直接拒绝（此前会落入 allow_unsigned
+        # 分支被放行，导致配置 GRANT_PUBKEY 也拦不住无签名包）。
+        if not signature:
+            raise GrantPackageError(
+                "本机已配置 GRANT_PUBKEY（强制验签），未签名授权包已拒绝导入"
+            )
         if not verify_payload(package, signature, public_key):
             raise GrantPackageError("授权包签名校验失败（可能被篡改或来自非授权上级）")
     elif signature:
@@ -187,7 +199,7 @@ def apply_package(
     elif not allow_unsigned:
         raise GrantPackageError("授权包未签名；本机已开启强制验签（GRANT_ALLOW_UNSIGNED=false）")
     else:
-        # 默认允许未签名是为了存量离线摆渡可用，但必须在日志里留痕：
+        # 显式允许未签名是为了存量离线摆渡可用，但必须在日志里留痕：
         # 这是本机授权矩阵唯一的“无来源证明”入口。
         logger.warning(
             "授权包未签名，本机 GRANT_ALLOW_UNSIGNED=true 已放行；"

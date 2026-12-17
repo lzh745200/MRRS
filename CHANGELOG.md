@@ -1,3 +1,34 @@
+## [1.19.8] - 2026-12-17 — 安全基线收紧与性能补强：权限判定统一、未签名包默认拒收、PII 漂移 fail-fast、外键索引补齐
+
+> 本版无新增表；新增索引迁移 `perf_fk_indexes_001`（幂等、可回退），可直接覆盖安装。
+
+### Security
+
+- **动作权限守卫扩面**：funds / projects / policies / rural-works / households / work-calendar 六个核心业务模块共 53 条写路由接入 `require_action`（覆盖 3/865 → **56/865**，6.47%）；守卫默认模式保持不变（`GRANT_GUARD_MODE=off` / `ACTION_GUARD_MODE=shadow`），按 `PERM_ENFORCE_MODULES` 可逐模块灰度到 enforce。
+- **权限判定口径统一**（`core/permission_utils.check_permission`）：权限码经 `permission_catalog` 归一（单数前缀 `village:read`、legacy 粗粒度 `data:edit` 等别名可命中）；用户配置 `allowed_permissions` 白名单时请求权限必须在白名单内（只收窄不放宽），与 RBAC 有效权限解析口径一致。
+- **未签名包默认拒收**：`GRANT_ALLOW_UNSIGNED` / `SYNC_PACKAGE_ALLOW_UNSIGNED` 默认 `true` → **`false`**（v1.18.45 过渡期结束）；修复「已配置 `GRANT_PUBKEY` 但未签名授权包仍落入 allow_unsigned 分支被放行」的绕过；`apply_package` / `extract_encrypted_package` 默认参数同步收紧为 fail-closed。确需兼容无密钥基建的离线摆渡时显式设 `true`（日志 WARNING 留痕）。
+- **移除空壳配置** `ACCOUNT_PACKAGE_ALLOW_UNSIGNED`（无消费方，账号包始终要求签名；`check_account_package_readiness.py` 对应检查项同步移除）。
+- **PII 密钥漂移闭环**：新增 `PII_KEY_MISMATCH_POLICY`（`warn` 默认 / `fail`）——`fail` 时启动同步预检发现既有密文无法用当前密钥解密即抛 `RuntimeError` 拒绝启动；`EncryptedText` 写入侧拒绝「无法解密的密文」回写（防密文固化损坏），同密钥跨机导入的密文仍原样通过。
+
+### Performance
+
+- **44 个外键列补齐索引**：模型列声明 `index=True` + 新迁移 `perf_fk_indexes_001`（幂等、可回退）；外键索引门禁未覆盖数 **44 → 0**（基线上限同步收紧为空）。
+- **异常检测消除 N+1**：`fund_anomaly_detector.detect_anomalies` 的逐基金 `COUNT` 改为单次 `GROUP BY`。
+
+### Changed
+
+- **技术债基线**：`broad_except` 833 → 838（1 处为本次权限目录兜底；另 4 处为 v1.19.7 已合入代码但基线未同步的存量项，逐条复核均为显式降级/合理兜底）；`silent_swallow` 三处补 `nosec:swallow` 理由。
+
+### Docs
+
+- 部署 / 用户 / 安全文档与 `.env.example`：同步三个签名开关的新默认值与 `PII_KEY_MISMATCH_POLICY` 说明。
+- 口径同步：后端 **16,528** 用例 / **897** 文件、前端 **356** 文件 / **7,710** 用例、**122** 表 / **78** 迁移 / **865** 端点。
+
+### Verification
+
+- 定向回归：授权包 48 + 组织授权 40 + 账号包就绪 9 + 加密列 10 + 权限判定 40 + 预检 29 + 业务模块 190 + 迁移自证 4 等全部通过；flake8 app 0。
+- 静态门禁 **44/44**；迁移自证 0 缺口；外键索引未覆盖 0；动作守卫覆盖基线更新为 56/865。
+
 ## [1.19.7] - 2026-12-17 — 全仓审计修复：账号包原子性与回执隔离 + 启动补列 fail-loud + 同步截断可观测 + PII 降噪与前端权限别名对齐
 
 > 本版为 v1.19.6 的审计修复版：**无数据库结构变更**（head 仍为 `account_package_sync_version_002`），
