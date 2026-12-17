@@ -92,3 +92,64 @@ def test_adopt_secret_writes_runtime_secret_and_resets_cache(monkeypatch):
     monkeypatch.setattr(pii_crypto, "key_fingerprint", lambda: "new-fp")
     assert pii_crypto.adopt_secret(" backup-secret ") == "new-fp"
     assert written == [("PII_AESSIV_KEY", "backup-secret")]
+
+
+def test_export_secret_uses_runtime_store_when_env_empty(monkeypatch):
+    monkeypatch.setattr("app.core.config.settings", SimpleNamespace(ENCRYPTION_KEY=""))
+    seen = {}
+
+    def fake_get(name, generate=None, require_persisted=None):
+        seen["name"] = name
+        return "runtime-secret"
+
+    monkeypatch.setattr("app.utils.runtime_secrets.get_or_create_secret", fake_get)
+    assert pii_crypto.export_secret() == "runtime-secret"
+    assert seen["name"] == "PII_AESSIV_KEY"
+
+
+def test_export_secret_returns_none_on_error(monkeypatch):
+    monkeypatch.setattr("app.core.config.settings", SimpleNamespace(ENCRYPTION_KEY=""))
+
+    def boom(*_a, **_k):
+        raise RuntimeError("persist failed")
+
+    monkeypatch.setattr("app.utils.runtime_secrets.get_or_create_secret", boom)
+    assert pii_crypto.export_secret() is None
+
+
+def test_adopt_secret_rejects_blank():
+    with pytest.raises(RuntimeError, match="为空"):
+        pii_crypto.adopt_secret("   ")
+
+
+def test_read_backup_pii_secret_returns_none_on_bad_zip(tmp_path):
+    assert BackupService._read_backup_pii_secret(str(tmp_path / "absent.zip")) is None
+
+
+def test_read_backup_pii_secret_returns_none_on_unparsable_info(tmp_path):
+    path = tmp_path / "badinfo.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("backup_info.json", "not-json")
+    assert BackupService._read_backup_pii_secret(str(path)) is None
+
+
+def test_write_backup_zip_degrades_when_export_secret_fails(tmp_path, monkeypatch):
+    svc = _svc()
+    dbp = tmp_path / "src.db"
+    dbp.write_bytes(b"x")
+    up = tmp_path / "uploads"
+    up.mkdir()
+    svc.database_path = str(dbp)
+    svc.uploads_dir = str(up)
+    monkeypatch.setattr(bs, "_current_key_fingerprint", lambda: CURRENT_FP)
+
+    def boom():
+        raise RuntimeError("secret unavailable")
+
+    monkeypatch.setattr(pii_crypto, "export_secret", boom)
+    out = tmp_path / "out.zip"
+    svc._write_backup_zip(str(out), None, "2026-12-17T00:00:00", "d", False)
+    with zipfile.ZipFile(out) as zf:
+        info = json.loads(zf.read("backup_info.json"))
+    assert bs.PII_KEY_SECRET_FIELD not in info
+    assert info[bs.KEY_FINGERPRINT_FIELD] == CURRENT_FP

@@ -5187,11 +5187,15 @@ VERSION_HISTORY_DATA = [
             "44 个外键列补齐索引：模型列声明 index=True + 新迁移 perf_fk_indexes_001（幂等、可回退）；外键索引门禁未覆盖数 44 → 0（基线上限同步收紧为空）。",
             "异常检测消除 N+1：fund_anomaly_detector.detect_anomalies 的逐基金 COUNT 改为单次 GROUP BY。",
             (
+                "补测并发提交的备份 PII 密钥分支：test_backup_pii_key_adopt.py 补 6 例，覆盖 export_secret 运行时密钥/失败降级、adopt_secret"
+                " 空值拒绝、_read_backup_pii_secret 坏包/不可解析、备份写入时 export_secret 异常降级（CI 覆盖率 99.98% → 100%）。"
+            ),
+            (
                 "技术债基线：broad_except 833 → 838（1 处为本次权限目录兜底；另 4 处为 v1.19.7 已合入代码但基线未同步的存量项，逐条复核均为显式降级/合理兜底）；sile"
                 "nt_swallow 三处补 nosec:swallow 理由。"
             ),
             "部署 / 用户 / 安全文档与 .env.example：同步三个签名开关的新默认值与 PII_KEY_MISMATCH_POLICY 说明。",
-            "口径同步：后端 16,528 用例 / 897 文件、前端 356 文件 / 7,710 用例、122 表 / 78 迁移 / 865 端点。",
+            "口径同步：后端 16,534 用例 / 897 文件、前端 356 文件 / 7,710 用例、122 表 / 78 迁移 / 865 端点。",
         ],
     },
 ]
