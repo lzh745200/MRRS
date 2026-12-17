@@ -118,7 +118,7 @@ def test_startup_stamp_aligns_missing_sync_version_columns(tmp_path, monkeypatch
             assert "sync_version" in _columns(engine, table), table
         with engine.connect() as conn:
             assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == (
-                "account_package_sync_version_002"
+                "perf_fk_indexes_001"  # 当前 head（account_package_sync_version_002 之后新增了 perf_fk_indexes_001）
             )
 
         session = sessionmaker(bind=engine)()
