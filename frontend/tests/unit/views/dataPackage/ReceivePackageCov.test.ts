@@ -1205,3 +1205,153 @@ describe('ReceivePackage · P2 重复包确认', () => {
     expect(vm.showLocalImport).toBe(true)
   })
 })
+
+// ── 下发已恢复数据包（上级恢复下级数据包后拷贝副本并下发给下级用户）──
+/** 接收记录行样本：一行带来源单位/包号，一行全缺省（覆盖文案回退） */
+function distributedRowsStub() {
+  return {
+    'el-table-column': {
+      name: 'ElTableColumn',
+      template:
+        '<div class="el-table-column-stub"><slot :row="rImported" /><slot :row="rNoName" /></div>',
+      data() {
+        return {
+          rImported: {
+            id: 21,
+            source_org_id: 1,
+            source_org_name: '下级甲',
+            package_code: 'PKG-I1',
+            data_types: ['villages'],
+            record_count: 2,
+            status: 'imported',
+            submitted_at: '2024-01-01T02:00:00',
+            created_at: '2024-01-01T01:00:00',
+            org_name: '下级甲',
+            org_code: null,
+            exported_by_name: '张三',
+            file_name: 'i1.zip',
+            file_size: 1024,
+            imported_at: '2024-01-01T03:00:00',
+            _vs: null,
+          },
+          rNoName: {
+            id: 22,
+            source_org_id: 2,
+            source_org_name: null,
+            package_code: null,
+            data_types: [],
+            record_count: 0,
+            status: 'imported',
+            submitted_at: null,
+            created_at: '2024-02-01T02:00:00',
+            org_name: null,
+            org_code: 'ORG-22',
+            exported_by_name: null,
+            file_name: null,
+            file_size: 512,
+            imported_at: null,
+            _vs: null,
+          },
+        }
+      },
+    },
+  }
+}
+
+describe('ReceivePackage · 下发已恢复数据包', () => {
+  function distButtons(wrapper: any) {
+    return wrapper.findAll('el-button-stub').filter((b: any) => b.text().trim() === '下发')
+  }
+
+  it('仅 imported 行显示「下发」；确认后生成副本并自动下载（含默认文件名）', async () => {
+    mockPost.mockImplementation((url: string) => {
+      if (url === '/data-packages/21/distribute') {
+        return Promise.resolve({ package_id: 555, file_name: 'DIST-21.zip', org_name: '下级甲' })
+      }
+      if (url === '/data-packages/22/distribute') {
+        return Promise.resolve({ package_id: 556 })
+      }
+      return defaultPostRouter(url)
+    })
+    mockApiRequest.mockImplementation((config: any) => {
+      if (config?.url?.endsWith('/download')) return Promise.resolve(new Blob(['x']))
+      return defaultApiRouter(config)
+    })
+    const wrapper = mountComp(distributedRowsStub())
+    await flushPromises()
+
+    // 仅「接收记录」操作列渲染下发按钮：2 行 imported → 2 个下发按钮
+    const btns = distButtons(wrapper)
+    expect(btns.length).toBe(2)
+
+    await btns[0].trigger('click')
+    await flushPromises()
+    expect(confirmMock).toHaveBeenCalledWith(expect.stringContaining('PKG-I1'), '确认下发', {
+      type: 'warning',
+    })
+    expect(mockPost).toHaveBeenCalledWith('/data-packages/21/distribute', {})
+    expect(ElMessage.success).toHaveBeenCalledWith('已下发至「下级甲」')
+    expect(mockApiRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ url: '/data-packages/555/download', responseType: 'blob' })
+    )
+    expect(ElMessage.success).toHaveBeenCalledWith('下载已开始')
+
+    // 第二行缺省字段：提示用行号/来源单位兜底；返回无文件名 → 默认 task-<id>.zip
+    await btns[1].trigger('click')
+    await flushPromises()
+    expect(mockPost).toHaveBeenCalledWith('/data-packages/22/distribute', {})
+    expect(ElMessage.success).toHaveBeenCalledWith('已下发至「来源单位」')
+    expect(mockApiRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ url: '/data-packages/556/download' })
+    )
+    wrapper.unmount()
+  })
+
+  it('取消确认不发请求；下发失败展示后端 detail，无 detail 时回退默认文案', async () => {
+    const wrapper = mountComp(distributedRowsStub())
+    await flushPromises()
+    const btns = distButtons(wrapper)
+
+    // 取消：不请求下发接口
+    confirmMock.mockRejectedValue('cancel')
+    await btns[0].trigger('click')
+    await flushPromises()
+    expect(mockPost).not.toHaveBeenCalled()
+
+    // 失败：透传后端 detail（如状态未恢复）
+    confirmMock.mockResolvedValue('confirm')
+    mockPost.mockImplementation((url: string) => {
+      if (url === '/data-packages/21/distribute') {
+        return Promise.reject({
+          response: { status: 409, data: { detail: '仅已恢复（导入完成）的数据包可下发' } },
+        })
+      }
+      return defaultPostRouter(url)
+    })
+    await btns[0].trigger('click')
+    await flushPromises()
+    expect(ElMessage.error).toHaveBeenCalledWith('仅已恢复（导入完成）的数据包可下发')
+
+    // 失败：无 detail 且错误对象无 message → 回退「下发失败」
+    mockPost.mockImplementation((url: string) => {
+      if (url === '/data-packages/21/distribute') return Promise.reject({})
+      return defaultPostRouter(url)
+    })
+    await btns[0].trigger('click')
+    await flushPromises()
+    expect(ElMessage.error).toHaveBeenCalledWith('下发失败')
+
+    // 成功但响应体为空：不崩、不触发下载，提示回退到来源单位
+    mockPost.mockImplementation((url: string) => {
+      if (url === '/data-packages/21/distribute') return Promise.resolve(undefined)
+      return defaultPostRouter(url)
+    })
+    await btns[0].trigger('click')
+    await flushPromises()
+    expect(ElMessage.success).toHaveBeenCalledWith('已下发至「下级甲」')
+    expect(mockApiRequest).not.toHaveBeenCalledWith(
+      expect.objectContaining({ url: expect.stringContaining('/download') })
+    )
+    wrapper.unmount()
+  })
+})

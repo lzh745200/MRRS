@@ -14,9 +14,10 @@ from typing import Any, Dict, List, Optional, cast
 from fastapi import (APIRouter, Depends, File, Form, HTTPException, Query,
                      Request, UploadFile, status)
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.api.v1.deps import require_action
 from app.core.database import get_db
 from app.core.async_utils import run_in_thread
 from app.core.exceptions import BusinessError, NotFoundException
@@ -1285,6 +1286,77 @@ async def dry_run_data_package(
     except zipfile.BadZipFile:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="数据包文件损坏（zip 解析失败）")
     return report
+
+
+class DataPackageDistributeRequest(BaseModel):
+    """下发已恢复数据包的请求体（字段均可选）。"""
+
+    target_org_id: Optional[int] = Field(
+        default=None,
+        description="目标单位ID；缺省取包内来源单位编码（manifest.org_code）对应的本机组织",
+    )
+    note: Optional[str] = Field(
+        default=None, max_length=500, description="给下级用户的下发备注说明"
+    )
+
+
+@router.post(
+    "/{package_id}/distribute",
+    summary="下发已恢复数据包给对应的下级单位",
+    dependencies=[Depends(require_action("data:import", module="data-package"))],
+)
+async def distribute_data_package(
+    package_id: int,
+    data: Optional[DataPackageDistributeRequest] = None,
+    current_user=Depends(get_current_user),
+    service: DataPackageService = Depends(get_package_service),
+    permission_service: OrganizationPermissionService = Depends(get_permission_service),
+):
+    """把已恢复（导入完成）的数据包拷贝为下发副本，交付给对应的下级单位用户。
+
+    上级恢复下级上报的数据包后，原包归属上级组织，下级用户看不到也拿不到。
+    本端点生成一条归属**来源下级单位**的副本（`type=task`）：上级可下载副本
+    交付介质，下级用户在本单位数据包列表中可见并下载/导入。
+
+    - 仅管理员；源包与目标单位都必须在调用者可访问组织范围内；
+    - 只有 `status=imported`（已恢复）的包可下发；副本与原包字节一致（校验和比对）；
+    - 重复下发同一来源包给同一单位时复用已有有效副本（幂等）。
+    """
+    require_admin(current_user, error_message="仅管理员可下发数据包")
+
+    package = service.get_package(package_id)
+    if not package:
+        raise NotFoundException("数据包不存在")
+    # 与下载/确认导入同口径：不可达组织一律 404（不泄露包存在性）
+    if not permission_service.can_access_organization(current_user.id, cast(int, package.org_id)):
+        raise NotFoundException("数据包不存在")
+
+    body = data or DataPackageDistributeRequest()
+    try:
+        result = await run_in_thread(
+            service.distribute_package,
+            package_id=package_id,
+            operator_id=getattr(current_user, "id", None),
+            operator_name=getattr(current_user, "username", ""),
+            target_org_id=body.target_org_id,
+            note=body.note,
+            allowed_org_ids=set(permission_service.get_accessible_organizations(current_user.id)),
+        )
+    except BusinessError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message) from e
+
+    _safe_write_work_log(
+        service.db, "distribute", result["package_id"],
+        result["package_code"], current_user,
+        detail="下发已恢复数据包 %s → 单位 %s" % (
+            result["source_package_code"] or package_id,
+            result["org_code"] or result["org_id"],
+        ),
+    )
+    return success_response(
+        data=result,
+        message="下发副本已生成，对应下级单位可在数据包列表查看并下载",
+    )
 
 
 @router.get("/{package_id}/download")

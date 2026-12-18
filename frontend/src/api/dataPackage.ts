@@ -157,6 +157,38 @@ export async function downloadDataPackage(id: number): Promise<Blob> {
   })
 }
 
+/** 下发结果：副本归属目标下级单位，含下载副本所需 package_id / file_name */
+export interface DataPackageDistributeResult {
+  package_id: number
+  package_code: string
+  org_id: number
+  org_code: string | null
+  org_name: string | null
+  file_name: string | null
+  file_size: number | null
+  checksum: string | null
+  record_count: number | null
+  data_types: string[]
+  source_package_id: number
+  source_package_code: string | null
+  reused: boolean
+  download_url: string
+}
+
+/**
+ * 下发已恢复（导入完成）的数据包给对应的下级单位
+ *
+ * 上级恢复下级数据包后调用：生成归属来源下级单位的副本（type=task），
+ * 下级单位用户可在本单位数据包列表查看并下载/导入；返回副本信息供上级下载拷贝。
+ */
+export async function distributeDataPackage(
+  id: number,
+  data?: { target_org_id?: number; note?: string }
+): Promise<DataPackageDistributeResult> {
+  const response = await post(`${BASE_URL}/${id}/distribute`, data || {})
+  return response
+}
+
 /**
  * 删除数据包
  */

@@ -26,6 +26,7 @@ import {
   confirmImport,
   dryRunDataPackage,
   downloadDataPackage,
+  distributeDataPackage,
   deleteDataPackage,
   getPackageHistory,
   getDownloadUrl,
@@ -106,6 +107,21 @@ describe('api/dataPackage', () => {
       responseType: 'blob',
     })
     expect(result).toBeInstanceOf(Blob)
+  })
+
+  it('distributeDataPackage POST /data-packages/{id}/distribute（带参数）', async () => {
+    mockPost.mockResolvedValueOnce({ package_id: 555, reused: false })
+    await distributeDataPackage(3, { target_org_id: 20, note: '请查收' })
+    expect(mockPost).toHaveBeenCalledWith('/data-packages/3/distribute', {
+      target_org_id: 20,
+      note: '请查收',
+    })
+  })
+
+  it('distributeDataPackage 无参数时用 {}', async () => {
+    mockPost.mockResolvedValueOnce({ package_id: 556, reused: true })
+    await distributeDataPackage(3)
+    expect(mockPost).toHaveBeenCalledWith('/data-packages/3/distribute', {})
   })
 
   it('deleteDataPackage DELETE (no reason)', async () => {

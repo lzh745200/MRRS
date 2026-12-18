@@ -972,6 +972,203 @@ class DataPackageService:
                 errors=[DataPackageValidationError(field="import", message=str(e))],
             )
 
+    # ========================================================================
+    # 4. 下发：已恢复数据包 → 拷贝副本 → 交付对应下级单位
+    # ========================================================================
+
+    def distribute_package(
+        self,
+        package_id: int,
+        operator_id: int,
+        operator_name: str = "",
+        target_org_id: Optional[int] = None,
+        note: Optional[str] = None,
+        allowed_org_ids: Optional[set] = None,
+    ) -> Dict[str, Any]:
+        """把**已恢复**（导入完成）的数据包拷贝为下发副本，交付给对应的下级单位。
+
+        背景：上级接收并恢复下级上报的数据包后，该包归属上级组织（`org_id`）——
+        下级单位用户既看不到、也拿不到这份"恢复后的数据"。本方法将文件**原样拷贝**
+        为一条 `type=task`、归属目标下级组织的 `DataPackage` 记录：下级用户在本单位
+        数据包列表即可看到并下载/导入（上级也可直接下载该副本交付介质）。
+
+        关键不变量：
+        - 只有 `status == imported`（数据恢复完成）的包才可下发；
+        - 副本与原包**字节一致**（校验和比对，不一致即中止，绝不交付损坏包）；
+        - 目标单位 = 包内 `manifest.org_code` 对应的本机组织（也可显式指定），且必须
+          在调用者可达组织集合 `allowed_org_ids` 内（防越权下发）；
+        - 幂等：同一来源包向同一目标单位已有有效副本（文件仍在）时直接复用；
+        - 只做增量：`distribution` 溯源块只写在新副本的 manifest 列，不改原包，
+          不改任何既有表结构。
+
+        Returns:
+            下发结果字典（含副本 package_id / 目标单位 / download_url / reused）。
+
+        Raises:
+            BusinessError: 404 包不存在或目标单位不存在；409 状态非已恢复 / 源文件缺失 /
+                副本校验不一致；400 无法确定目标单位；403 无权向该单位下发；500 拷贝失败。
+        """
+        package = self.db.query(DataPackage).filter(DataPackage.id == package_id).first()
+        if not package:
+            raise BusinessError(f"数据包不存在: {package_id}", status_code=404)
+
+        status_value = getattr(package.status, "value", package.status)
+        if status_value != PackageStatus.imported.value:
+            raise BusinessError(
+                "仅已恢复（导入完成）的数据包可下发；当前状态: %s" % status_value,
+                status_code=409,
+            )
+
+        manifest = package.manifest if isinstance(package.manifest, dict) else {}
+        org = self._resolve_distribute_target(manifest, target_org_id)
+        if allowed_org_ids is not None and org.id not in allowed_org_ids:
+            raise BusinessError("无权向该单位下发数据包", status_code=403)
+
+        if not package.file_path or not os.path.exists(package.file_path):
+            raise BusinessError("数据包原始文件不存在，无法拷贝下发", status_code=409)
+
+        reused = self._find_distributed_copy(package, org)
+        if reused is not None:
+            return self._distribute_result(reused, package, org, reused=True)
+
+        return self._create_distributed_copy(
+            package, org, operator_id, operator_name, note, manifest
+        )
+
+    def _resolve_distribute_target(
+        self, manifest: Dict[str, Any], target_org_id: Optional[int]
+    ) -> Any:
+        """解析下发目标单位：显式 ID 优先，否则按包内来源单位编码取本机组织。"""
+        if target_org_id is not None:
+            org = self.org_service.get_organization(target_org_id)
+            if org is None:
+                raise BusinessError("目标单位不存在: %s" % target_org_id, status_code=404)
+            return org
+
+        org_code = str(manifest.get("org_code") or "").strip()
+        if not org_code:
+            raise BusinessError(
+                "数据包缺少来源单位编号（manifest.org_code），无法确定下发对象",
+                status_code=400,
+            )
+        org = self.org_service.get_organization_by_code(org_code)
+        if org is None:
+            raise BusinessError(
+                "本机不存在来源单位（编号 %s），请先在组织机构登记该下级单位后再下发" % org_code,
+                status_code=400,
+            )
+        return org
+
+    def _find_distributed_copy(self, package: DataPackage, org: Any) -> Optional[DataPackage]:
+        """同一来源包已向同一目标单位下发过且副本文件仍在 → 返回既有副本（幂等）。"""
+        candidates = (
+            self.db.query(DataPackage)
+            .filter(
+                DataPackage.org_id == org.id,
+                DataPackage.type == PackageType.task.value,
+            )
+            .all()
+        )
+        for cand in candidates:
+            info = (cand.manifest if isinstance(cand.manifest, dict) else {}).get("distribution")
+            if isinstance(info, dict) and info.get("from_package_id") == package.id:
+                if cand.file_path and os.path.exists(cand.file_path):
+                    return cand
+        return None
+
+    def _create_distributed_copy(
+        self,
+        package: DataPackage,
+        org: Any,
+        operator_id: int,
+        operator_name: str,
+        note: Optional[str],
+        manifest: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """拷贝文件、校验完整性并落库为下发副本。"""
+        package_code = self._generate_package_code(org.code or ("ORG%06d" % org.id), "DIST")
+        file_name = "%s.zip" % package_code
+        dest_path = os.path.join(self.upload_dir, file_name)
+        try:
+            shutil.copy2(package.file_path, dest_path)
+            copied_checksum = self._calculate_checksum(dest_path)
+        except OSError as exc:
+            # 拷贝/校验失败不留半成品，也不交付损坏包
+            self._discard_file(dest_path)
+            raise BusinessError(
+                "拷贝数据包文件失败，请检查磁盘空间与目录权限", status_code=500
+            ) from exc
+
+        if package.checksum and copied_checksum != package.checksum:
+            self._discard_file(dest_path)
+            raise BusinessError(
+                "数据包副本校验和不一致（源文件可能已损坏），已中止下发", status_code=409
+            )
+
+        data_types = package.data_types if isinstance(package.data_types, (list, tuple)) else []
+        manifest_copy = json.loads(json.dumps(manifest, ensure_ascii=False))
+        manifest_copy["distribution"] = {
+            "from_package_id": package.id,
+            "from_package_code": package.package_code,
+            "from_org_id": package.org_id,
+            "target_org_id": org.id,
+            "target_org_code": org.code,
+            "note": note,
+            "distributed_by": operator_id,
+            "distributed_by_name": operator_name,
+            "distributed_at": datetime.now(timezone.utc).isoformat(),
+        }
+        copy = DataPackage(
+            package_code=package_code,
+            org_id=org.id,
+            file_path=dest_path,
+            file_name=file_name,
+            file_size=os.path.getsize(dest_path),
+            status=_package_status(PackageStatus.validated.value),
+            type=PackageType.task.value,
+            version=package.version or CURRENT_VERSION,
+            data_types=list(data_types),
+            record_count=package.record_count or 0,
+            manifest=manifest_copy,
+            checksum=copied_checksum,
+            description="下发副本：来源数据包 %s" % (package.package_code or package.id),
+            created_by=operator_id,
+        )
+        self.db.add(copy)
+        safe_commit(self.db)
+        self.db.refresh(copy)
+        return self._distribute_result(copy, package, org, reused=False)
+
+    @staticmethod
+    def _discard_file(path: str) -> None:
+        """删除半成品副本；删除失败只留痕，不掩盖原始错误。"""
+        try:
+            os.remove(path)
+        except OSError:
+            logger.warning("清理下发副本失败（半成品文件可能残留）: %s", path, exc_info=True)
+
+    @staticmethod
+    def _distribute_result(
+        copy: DataPackage, source: DataPackage, org: Any, reused: bool
+    ) -> Dict[str, Any]:
+        """下发结果载荷（前端据此下载副本/提示目标单位）。"""
+        return {
+            "package_id": copy.id,
+            "package_code": copy.package_code,
+            "org_id": org.id,
+            "org_code": org.code,
+            "org_name": org.name,
+            "file_name": copy.file_name,
+            "file_size": copy.file_size,
+            "checksum": copy.checksum,
+            "record_count": copy.record_count,
+            "data_types": copy.data_types or [],
+            "source_package_id": source.id,
+            "source_package_code": source.package_code,
+            "reused": reused,
+            "download_url": "/api/v1/data-packages/%s/download" % copy.id,
+        }
+
     def _clean_import_record(
         self, record: Dict, valid_columns: set, org_id: int, i: int, model: Any
     ) -> Optional[Dict]:

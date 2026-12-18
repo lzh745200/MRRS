@@ -252,7 +252,7 @@
                 formatDate(row.imported_at || row.created_at)
               }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="140" fixed="right">
+            <el-table-column label="操作" width="200" fixed="right">
               <template #default="{ row }">
                 <el-button
                   v-if="row.status === 'validated'"
@@ -261,6 +261,15 @@
                   @click="previewReceived(row)"
                 >
                   预览
+                </el-button>
+                <el-button
+                  v-if="row.status === 'imported'"
+                  link
+                  type="warning"
+                  data-testid="received-distribute"
+                  @click="handleDistribute(row)"
+                >
+                  下发
                 </el-button>
                 <el-button link type="primary" @click="handleReceivedDownload(row)">
                   下载
@@ -396,7 +405,7 @@ import { useOrganizationStore } from '@/stores/organization'
 import { useAuthStore } from '@/stores/auth'
 import type { DataReport, DataPackagePreviewData } from '@/types/organization'
 import { get, post } from '@/api/request'
-import { downloadDataPackage, previewDataPackage } from '@/api/dataPackage'
+import { downloadDataPackage, distributeDataPackage, previewDataPackage } from '@/api/dataPackage'
 
 import { format } from '@/utils'
 import PageHeader from '@/components/common/PageHeader.vue'
@@ -645,6 +654,39 @@ async function handleReceivedDownload(row: any) {
     ElMessage.success('下载已开始')
   } catch {
     ElMessage.error('下载失败')
+  }
+}
+
+/**
+ * 下发已恢复（导入完成）的数据包给来源下级单位。
+ *
+ * 确认后调用下发接口生成归属下级单位的副本，并自动下载该副本（"拷贝出来"，
+ * 便于上级经介质交付下级用户；下级用户也能在本单位数据包列表中看到并下载）。
+ */
+async function handleDistribute(row: any) {
+  const target = row.org_name || '来源单位'
+  try {
+    await ElMessageBox.confirm(
+      `确定将数据包 ${row.package_code || row.id} 拷贝下发至「${target}」吗？下发后该单位用户可在数据包列表查看并下载。`,
+      '确认下发',
+      { type: 'warning' }
+    )
+  } catch {
+    // 取消下发：不做任何请求
+    return
+  }
+  try {
+    const res: any = await distributeDataPackage(row.id)
+    const payload = res || {}
+    ElMessage.success(`已下发至「${payload.org_name || target}」`)
+    if (payload.package_id) {
+      await handleReceivedDownload({
+        id: payload.package_id,
+        file_name: payload.file_name || `task-${payload.package_id}.zip`,
+      })
+    }
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '下发失败'))
   }
 }
 
