@@ -88,6 +88,8 @@ def test_adopt_secret_rejects_conflicting_env(monkeypatch):
 def test_adopt_secret_writes_runtime_secret_and_resets_cache(monkeypatch):
     monkeypatch.setattr("app.core.config.settings", SimpleNamespace(ENCRYPTION_KEY=""))
     written = []
+    # 本机无既有密钥 → 无需留档（同时避免测试读到开发机真实密钥文件）
+    monkeypatch.setattr("app.utils.runtime_secrets.get_secret", lambda _k: "")
     monkeypatch.setattr("app.utils.runtime_secrets.set_secret", lambda k, v: written.append((k, v)))
     monkeypatch.setattr(pii_crypto, "key_fingerprint", lambda: "new-fp")
     assert pii_crypto.adopt_secret(" backup-secret ") == "new-fp"

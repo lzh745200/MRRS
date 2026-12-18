@@ -17,19 +17,25 @@ const {
   mockTree,
   ElMessage,
   flatEntries,
-} = vi.hoisted(() => ({
-  mockPushSafe: vi.fn(),
-  mockGet: vi.fn(),
-  mockSet: vi.fn(),
-  mockExport: vi.fn(),
-  mockExportBranch: vi.fn(),
-  mockTree: vi.fn(),
-  ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
-  flatEntries: [
+  menuState,
+} = vi.hoisted(() => {
+  const flatEntries = [
     { key: 'dashboard', label: '工作台' },
     { key: 'projects', label: '项目管理' },
-  ],
-}))
+  ]
+  return {
+    mockPushSafe: vi.fn(),
+    mockGet: vi.fn(),
+    mockSet: vi.fn(),
+    mockExport: vi.fn(),
+    mockExportBranch: vi.fn(),
+    mockTree: vi.fn(),
+    ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+    flatEntries,
+    // 菜单 store 替身：loaded/loading/loadFailed 决定「菜单是否就绪」
+    menuState: { flatEntries, loaded: true, loading: false, loadFailed: false },
+  }
+})
 
 vi.mock('element-plus', () => ({ ElMessage }))
 vi.mock('@/composables/useRouterSafe', () => ({
@@ -43,7 +49,7 @@ vi.mock('@/api/orgGrants', () => ({
   getOrgGrantTree: mockTree,
 }))
 vi.mock('@/stores/menu', () => ({
-  useMenuStore: () => ({ flatEntries }),
+  useMenuStore: () => menuState,
 }))
 
 import OrgGrant from '@/views/system/OrgGrant.vue'
@@ -56,7 +62,10 @@ const STUBS = {
     template:
       '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
   },
-  'el-button': { template: '<button @click="$emit(\'click\')"><slot /></button>' },
+  'el-button': {
+    props: ['disabled'],
+    template: '<button :disabled="disabled" @click="$emit(\'click\')"><slot /></button>',
+  },
   'el-alert': {
     props: ['title'],
     template: '<div class="alert">{{ title }}<slot /></div>',
@@ -133,6 +142,10 @@ describe('views/system/OrgGrant', () => {
     vi.clearAllMocks()
     mockTree.mockResolvedValue(TREE)
     mockGet.mockResolvedValue(MATRIX)
+    // 默认菜单已就绪；「未就绪」用例在挂载前显式改写
+    menuState.loaded = true
+    menuState.loading = false
+    menuState.loadFailed = false
   })
 
   it('初始态：只有说明，无矩阵与错误', () => {
@@ -389,6 +402,57 @@ describe('views/system/OrgGrant', () => {
     await wrapper.vm.save()
     expect(mockSet).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('请先填写有效的单位 ID')
+  })
+
+  it('菜单已就绪：menusReady 为真、无暂停提示、保存按钮可用', async () => {
+    const wrapper = factory()
+    wrapper.vm.onOrgIdInput('7')
+    await wrapper.vm.load()
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.vm.menusReady).toBe(true)
+    expect(wrapper.find('[data-testid="org-grant-menus-not-ready"]').exists()).toBe(false)
+    const saveBtn = wrapper.findAll('button').find((b) => b.text().includes('保存矩阵'))
+    expect(saveBtn?.attributes('disabled')).toBeUndefined()
+  })
+
+  it('菜单未加载完成：保存被阻止（按钮禁用 + 警告条 + save 兜底拦截）', async () => {
+    menuState.loaded = false
+    const wrapper = factory()
+    wrapper.vm.onOrgIdInput('7')
+    await wrapper.vm.load()
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.vm.menusReady).toBe(false)
+    expect(wrapper.find('[data-testid="org-grant-menus-not-ready"]').exists()).toBe(true)
+    const saveBtn = wrapper.findAll('button').find((b) => b.text().includes('保存矩阵'))
+    expect(saveBtn?.attributes('disabled')).toBeDefined()
+
+    await wrapper.vm.save()
+    expect(mockSet).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('已阻止保存')
+  })
+
+  it('菜单加载中 / 加载失败：同样判定为未就绪并阻止保存', async () => {
+    menuState.loading = true
+    const loadingWrapper = factory()
+    expect(loadingWrapper.vm.menusReady).toBe(false)
+
+    menuState.loading = false
+    menuState.loadFailed = true
+    const failedWrapper = factory()
+    expect(failedWrapper.vm.menusReady).toBe(false)
+
+    failedWrapper.vm.onOrgIdInput('7')
+    await failedWrapper.vm.save()
+    expect(mockSet).not.toHaveBeenCalled()
+  })
+
+  it('菜单未就绪但尚未加载矩阵：不显示暂停提示（无 meta）', async () => {
+    menuState.loaded = false
+    const wrapper = factory()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="org-grant-menus-not-ready"]').exists()).toBe(false)
   })
 
   it('导出单包：成功提示文件名，失败展示错误，未填 ID 不请求', async () => {

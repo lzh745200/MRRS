@@ -10,6 +10,7 @@ import logging
 import os
 import secrets
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 from app.utils.paths import get_data_path
@@ -18,6 +19,10 @@ _logger = logging.getLogger(__name__)
 
 # 密钥最小长度（env 与文件两条来源共用同一强度口径）
 _MIN_KEY_LENGTH = 32
+
+#: 留档指纹允许的字符（十六进制小写）。留档文件名由 key + 指纹拼成，
+#: 限制字符集可杜绝未来调用方传入含路径分隔符的值把文件写到目录外。
+_HEX_CHARS = frozenset("0123456789abcdef")
 
 
 def _validated_file_key(loaded: dict, key: str) -> str:
@@ -257,6 +262,55 @@ def set_secret(key: str, value: str) -> None:
     except Exception as exc:
         raise RuntimeError(f"无法持久化密钥 {key} 到 {secrets_file}: {exc}") from exc
     _logger.info("已覆盖写入密钥 '%s' 到 %s", key, secrets_file)
+
+
+def archive_secret(key: str, value: str, *, fingerprint: str) -> Path:
+    """把即将被覆盖的密钥留档到 ``pii-key-history/``（原子写 + 0600）。
+
+    为什么需要：``set_secret`` 是**不可逆覆盖** —— 旧密钥一旦被顶掉，本机既有密文
+    就再也解不开，且没有任何线索能把它找回来。留档让"覆盖"变成可追溯、可人工回退
+    的动作（文件名带指纹，可与界面/备份里显示的指纹直接对应）。
+
+    幂等：同一 ``(key, fingerprint)`` 已留档则直接返回既有路径，不重复堆积
+    （指纹由密钥派生，同指纹即同内容）。
+
+    Args:
+        key: 密钥名称（如 "PII_AESSIV_KEY"）。
+        value: 旧密钥值（写入留档文件）。
+        fingerprint: 旧密钥指纹（进文件名；必须是非空十六进制串）。
+
+    Returns:
+        留档文件路径。
+
+    Raises:
+        ValueError: 指纹为空或含非十六进制字符（拒绝拼出越界路径）。
+        RuntimeError: 留档写入失败（底层 OSError）—— 调用方**必须中止覆盖**，
+            不得让旧密钥无声消失。
+    """
+    if not fingerprint or any(ch not in _HEX_CHARS for ch in fingerprint):
+        raise ValueError("留档指纹必须是非空十六进制串")
+
+    secrets_file = _resolve_secrets_file()
+    target = secrets_file.parent / "pii-key-history" / ("%s-%s.json" % (key, fingerprint))
+    if target.exists():
+        _logger.info("密钥留档已存在，跳过重复留档: %s", target)
+        return target
+
+    payload = {
+        "key": key,
+        "fingerprint": fingerprint,
+        "archived_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "value": value,
+    }
+    try:
+        _atomic_write_json(target, payload)
+    except OSError as exc:
+        # 只收窄到 OSError：留档失败的现实来源就是建目录/建临时文件/写盘/原子替换
+        # （权限、磁盘满、只读文件系统），都是 OSError 子类；其余异常类型照常向上抛，
+        # 调用方同样会中止接管，语义不变。
+        raise RuntimeError("无法留档密钥 %s 到 %s: %s" % (key, target, exc)) from exc
+    _logger.info("已留档密钥 '%s'（指纹 %s）到 %s", key, fingerprint, target)
+    return target
 
 
 def _resolve_secrets_file() -> Path:

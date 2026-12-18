@@ -50,7 +50,9 @@
           {{ manualMode ? '改用组织树' : '手工输入 ID' }}
         </el-button>
         <el-button type="primary" :loading="loading" @click="load">加载</el-button>
-        <el-button :disabled="!meta" :loading="saving" @click="save">保存矩阵</el-button>
+        <el-button :disabled="!meta || !menusReady" :loading="saving" @click="save"
+          >保存矩阵</el-button
+        >
         <el-button :disabled="!meta" @click="exportPkg">导出授权包</el-button>
         <el-button :disabled="!meta" @click="exportBranch">导出本子树</el-button>
       </div>
@@ -87,6 +89,17 @@
         :closable="false"
         show-icon
         :title="errorMsg"
+      />
+
+      <el-alert
+        v-if="meta && !menusReady"
+        class="feedback"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="菜单尚未加载完成，已暂停保存"
+        description="矩阵行来自菜单列表；保存是整体替换，菜单未就绪时保存会漏掉未列出的模块并把它们一并清掉。请刷新页面待菜单加载完成后再保存。"
+        data-testid="org-grant-menus-not-ready"
       />
 
       <el-descriptions v-if="meta" class="feedback" :column="2" border>
@@ -167,6 +180,22 @@ interface TreeItem {
 
 const menuStore = useMenuStore()
 const { pushSafe } = useRouterSafe()
+
+/**
+ * 菜单是否已就绪。
+ *
+ * 为什么必须卡住保存：矩阵行来自菜单列表，而 `PUT /org-grants/{id}` 是**替换语义**
+ * （服务端先删后加）。菜单未加载完成（或加载失败）时行集合不完整，此时保存会把
+ * 页面没列出来的模块一并清掉，且无法从界面察觉。因此未就绪时按钮禁用 + save() 兜底拦截。
+ */
+const menusReady = computed(() => {
+  const store = menuStore as unknown as {
+    loaded?: boolean
+    loading?: boolean
+    loadFailed?: boolean
+  }
+  return store.loaded === true && store.loading !== true && store.loadFailed !== true
+})
 
 const treeProps = { label: 'label', children: 'children' }
 const searchText = ref('')
@@ -342,6 +371,12 @@ async function save(): Promise<void> {
     errorMsg.value = '请先填写有效的单位 ID'
     return
   }
+  // 兜底拦截（按钮已禁用，此处防止脚本/键盘绕过）：行集合不完整时保存会误清模块
+  if (!menusReady.value) {
+    errorMsg.value =
+      '菜单尚未加载完成，已阻止保存（保存为整体替换，漏行会清掉未列出的模块）；请刷新页面待菜单加载完成后再试'
+    return
+  }
   saving.value = true
   try {
     // 显式覆盖（含 none）才能真正压住继承；inherit 不提交，交给服务端裁决
@@ -405,6 +440,7 @@ defineExpose({
   toggleManual,
   buildRows,
   levelLabel,
+  menusReady,
   orgIdText,
   manualMode,
   meta,

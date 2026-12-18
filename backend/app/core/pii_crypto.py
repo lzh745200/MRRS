@@ -78,11 +78,26 @@ def export_secret() -> Optional[str]:
         return None
 
 
+def _fingerprint_of(secret: str) -> str:
+    """按 :func:`key_fingerprint` 同一口径计算**任意** secret 的指纹。
+
+    与 ``key_fingerprint`` 的区别：后者读当前生效密钥（走 ``_load_key`` 缓存），
+    本函数对给定 secret 现算，不触碰缓存 —— 留档旧密钥时旧密钥已经不在缓存里，
+    必须能在不改变运行时状态的前提下算出它的指纹。
+    """
+    return hashlib.sha256(hashlib.sha512(secret.encode("utf-8")).digest()).hexdigest()[:16]
+
+
 def adopt_secret(secret: str) -> str:
-    """接管备份包携带的 PII 密钥：写入运行时密钥存储并清缓存，返回接管后的指纹。
+    """接管备份包携带的 PII 密钥：先留档本机旧密钥，再写入运行时密钥存储并清缓存。
 
     仅当本机没有用 ENCRYPTION_KEY 环境变量固定为另一把密钥时允许；
     否则抛 RuntimeError（环境变量优先级高于运行时密钥文件，写入也不会生效）。
+
+    覆盖不可逆：``set_secret`` 会直接顶掉本机旧密钥，旧密钥一旦丢失，本机既有密文
+    （备份之后新录入的 PII、本机其它备份/数据包）就永久不可解。因此**生效密钥确实
+    要变**时必须先留档；留档失败宁可抛错中止（调用方按 409 处理，此时生产库尚未被
+    覆盖），也不让旧密钥无声消失。
     """
     value = (secret or "").strip()
     if not value:
@@ -95,7 +110,12 @@ def adopt_secret(secret: str) -> str:
             "本机通过 ENCRYPTION_KEY 环境变量指定了不同的 PII 密钥，无法自动接管备份密钥；"
             "请将 ENCRYPTION_KEY 改为与备份一致的密钥，或移除该环境变量后重试"
         )
-    from app.utils.runtime_secrets import set_secret
+    from app.utils.runtime_secrets import archive_secret, get_secret, set_secret
+
+    # 只读当前密钥（get_secret 绝不创建新密钥）；env 生效时以 env 为准。
+    current = env_secret or get_secret("PII_AESSIV_KEY")
+    if current and current != value:
+        archive_secret("PII_AESSIV_KEY", current, fingerprint=_fingerprint_of(current))
 
     set_secret("PII_AESSIV_KEY", value)
     reset_key_cache()
