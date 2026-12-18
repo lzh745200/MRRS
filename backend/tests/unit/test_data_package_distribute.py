@@ -169,6 +169,8 @@ def test_distribute_success_copies_and_creates_task_package(tmp_path):
     assert copy.package_code.startswith("DIST-C001-")
     dist = copy.manifest["distribution"]
     assert dist["from_package_id"] == 7
+    # F9：副本库内 manifest 类型与记录 type=task 对齐（zip 包体保持原样）
+    assert copy.manifest["package_type"] == "task"
     assert dist["from_package_code"] == "IMP-7"
     assert dist["from_org_id"] == 10
     assert dist["target_org_id"] == 20

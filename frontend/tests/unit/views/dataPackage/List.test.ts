@@ -425,6 +425,31 @@ describe('列表操作', () => {
     wrapper.unmount()
   })
 
+  it('handleConfirmImport：HTTP 200 但 success=false → 报后端原因，不提示成功、不回第 1 页（F1）', async () => {
+    pkg1.status = 'validated'
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const originalImpl = mockPost.getMockImplementation()
+    vm.pagination.page = 2
+    mockPost.mockImplementation((url: string, ...rest: unknown[]) => {
+      if (typeof url === 'string' && url.endsWith('/confirm')) {
+        return Promise.resolve({
+          success: false,
+          errors: [{ message: '数据包部分记录写入失败，已整体回滚' }],
+        })
+      }
+      return originalImpl!(url, ...rest)
+    })
+    ElMessage.success.mockClear()
+    await vm.handleConfirmImport(pkg1 as any)
+    expect(ElMessage.error).toHaveBeenCalledWith('数据包部分记录写入失败，已整体回滚')
+    expect(ElMessage.success).not.toHaveBeenCalledWith('导入成功')
+    expect(vm.pagination.page).toBe(2)
+    mockPost.mockImplementation(originalImpl!)
+    wrapper.unmount()
+  })
+
   it('handleDownload 成功与失败', async () => {
     const wrapper = mountComp()
     await flushPromises()

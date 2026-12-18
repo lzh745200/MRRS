@@ -27,6 +27,7 @@ import {
   dryRunDataPackage,
   downloadDataPackage,
   distributeDataPackage,
+  confirmResultError,
   deleteDataPackage,
   getPackageHistory,
   getDownloadUrl,
@@ -178,5 +179,13 @@ describe('api/dataPackage', () => {
     mockPost.mockResolvedValueOnce({ data: { preview: [] } })
     await previewExport({ data_types: ['village'] })
     expect(mockPost).toHaveBeenCalledWith('/data-packages/preview', { data_types: ['village'] })
+  })
+
+  it('confirmResultError：errors[0] 对象 / 字符串 / 顶层 message / 兜底', () => {
+    expect(confirmResultError({ errors: [{ message: '事务回滚' }] })).toBe('事务回滚')
+    expect(confirmResultError({ errors: ['字符串原因'] })).toBe('字符串原因')
+    expect(confirmResultError({ errors: [{ message: '' }], message: '顶层原因' })).toBe('顶层原因')
+    expect(confirmResultError({})).toBe('导入失败')
+    expect(confirmResultError(null, '确认失败')).toBe('确认失败')
   })
 })

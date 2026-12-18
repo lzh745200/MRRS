@@ -172,6 +172,7 @@ import ExportEncryptedDialog from '@/components/dataPackage/ExportEncryptedDialo
 import ImportEncryptedDialog from '@/components/dataPackage/ImportEncryptedDialog.vue'
 import { useDataPackageStore } from '@/stores/dataPackage'
 import { useOrganizationStore } from '@/stores/organization'
+import { confirmResultError } from '@/api/dataPackage'
 import type { DataPackage, DataPackagePreviewData } from '@/types/organization'
 
 import { format } from '@/utils'
@@ -292,7 +293,12 @@ async function handleConfirmImport(pkg: DataPackage) {
     await ElMessageBox.confirm(summary, '确认导入', {
       type: 'warning',
     })
-    await packageStore.confirmImport(pkg.id)
+    const result: any = await packageStore.confirmImport(pkg.id)
+    // F1：后端失败时仍回 HTTP 200（success:false），必须按 success 判定，不能一律报成功
+    if (result?.success === false) {
+      ElMessage.error(confirmResultError(result))
+      return
+    }
     ElMessage.success('导入成功')
     pagination.page = 1 // 重置到第1页，确保新建/编辑后的数据可见
     loadPackages()

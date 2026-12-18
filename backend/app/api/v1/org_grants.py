@@ -39,6 +39,7 @@ from app.services.effective_grant_service import (
 )
 from app.services.org_grant_tree_service import (
     matrix_of,
+    matrices_by_org,
     parent_codes,
     subtree_orgs,
     tree_node,
@@ -213,8 +214,10 @@ def get_org_grant_tree(
     for org in orgs:
         children_by_parent.setdefault(org.parent_id, []).append(org)
 
+    # F4：整棵子树的显式矩阵一次查出后传入（原 per-node matrix_of → N+1 次查询）
+    grants_by_org = matrices_by_org(db, [org.id for org in orgs])
     return success_response(
-        data={"root_id": root_id, "node": tree_node(db, root, children_by_parent)}
+        data={"root_id": root_id, "node": tree_node(root, children_by_parent, grants_by_org)}
     )
 
 

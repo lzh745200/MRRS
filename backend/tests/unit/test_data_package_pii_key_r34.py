@@ -93,6 +93,7 @@ class TestKeyFingerprintValidation:
         assert "不同 PII 密钥" in err.message
         assert "remote-fp" in err.message and "local-fp" in err.message
         assert "PII 密钥" in err.message  # 指向修复入口
+        assert "运行环境" in err.message  # F7：真实菜单路径（原「运维与监控→PII 密钥」不存在）
 
     async def test_local_fingerprint_unavailable_does_not_block(self, tmp_path, monkeypatch):
         """本机指纹读不到时（密钥初始化异常）宁可放行，不误拦合法包。"""

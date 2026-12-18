@@ -72,6 +72,19 @@ KEY_MISMATCH_MESSAGE = (
 )
 
 
+def _mismatch_message(backup_fp: Optional[str], current_fp: Optional[str]) -> str:
+    """指纹不一致的 409 文案（F7）：在固定提示后附上两个指纹，便于核对该导入哪把密钥。
+
+    此前 409 只回固定文案、两个指纹仅写进日志/审计，用户无从判断"需要哪把密钥"。
+    指纹是 SHA-256 前 16 位（不可逆），可安全展示。
+    """
+    return "%s（备份指纹 %s，本机指纹 %s）" % (
+        KEY_MISMATCH_MESSAGE,
+        backup_fp or "未知",
+        current_fp or "未知",
+    )
+
+
 class BackupKeyMismatchError(BackupRestoreError):
     """备份包的 PII 密钥指纹与本机不一致（跨机/重装后恢复）。
 
@@ -1160,7 +1173,7 @@ class BackupService:
             except Exception as exc:  # noqa: BLE001 - 接管失败按原拒绝语义处理
                 logger.error("接管备份 PII 密钥失败: %s", exc)
                 raise BackupKeyMismatchError(
-                    KEY_MISMATCH_MESSAGE,
+                    _mismatch_message(backup_fp, current_fp),
                     backup_fingerprint=backup_fp,
                     current_fingerprint=current_fp,
                 ) from exc
@@ -1189,7 +1202,7 @@ class BackupService:
             backup_fp, current_fp, filename,
         )
         raise BackupKeyMismatchError(
-            KEY_MISMATCH_MESSAGE,
+            _mismatch_message(backup_fp, current_fp),
             backup_fingerprint=backup_fp,
             current_fingerprint=current_fp,
         )

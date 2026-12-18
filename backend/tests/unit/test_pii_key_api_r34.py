@@ -119,6 +119,8 @@ class TestImport:
         from app.core import pii_crypto
 
         written = {}
+        # 本机无既有运行时密钥 → 无需留档（避免读到开发机真实密钥文件）
+        monkeypatch.setattr(runtime_secrets, "get_secret", lambda _k: "")
         monkeypatch.setattr(runtime_secrets, "set_secret",
                             lambda k, v: written.update({k: v}))
         reset_calls = []
@@ -132,6 +134,67 @@ class TestImport:
         assert written == {"PII_AESSIV_KEY": "k" * 40}
         assert reset_calls == ["cache", "stats"]
         assert resp["data"]["fingerprint"] == "fp-runtime"
+
+    def test_import_archives_old_secret_before_overwrite(self, runtime_mode, monkeypatch):
+        """F6：手工导入与自动接管同口径 —— 覆盖前先留档旧密钥（带旧指纹）。"""
+        from app.utils import runtime_secrets
+        from app.core import pii_crypto
+
+        new_key = "n" * 40
+        old_key = "old-secret-value-for-archive"
+        calls = []
+        monkeypatch.setattr(runtime_secrets, "get_secret", lambda _k: old_key)
+        monkeypatch.setattr(
+            runtime_secrets, "archive_secret",
+            lambda key, value, *, fingerprint: calls.append(("archive", key, value, fingerprint)),
+        )
+        monkeypatch.setattr(
+            runtime_secrets, "set_secret", lambda k, v: calls.append(("set", k, v))
+        )
+        monkeypatch.setattr(pii_crypto, "reset_key_cache", lambda: None)
+        monkeypatch.setattr(pii_crypto, "reset_decrypt_failure_stats", lambda: None)
+
+        api.import_pii_key(api.PiiKeyImportRequest(key=new_key), db=None, current_user=ADMIN)
+        assert [c[0] for c in calls] == ["archive", "set"]
+        assert calls[0][1:] == (
+            "PII_AESSIV_KEY", old_key, pii_crypto._fingerprint_of(old_key),
+        )
+        assert calls[1][1:] == ("PII_AESSIV_KEY", new_key)
+
+    def test_import_skips_archive_when_same_secret(self, runtime_mode, monkeypatch):
+        """覆盖的就是同一把密钥 → 不留档（无可追溯风险）。"""
+        from app.utils import runtime_secrets
+        from app.core import pii_crypto
+
+        archived = []
+        same = "s" * 40
+        monkeypatch.setattr(runtime_secrets, "get_secret", lambda _k: same)
+        monkeypatch.setattr(
+            runtime_secrets, "archive_secret", lambda *a, **kw: archived.append((a, kw))
+        )
+        monkeypatch.setattr(runtime_secrets, "set_secret", lambda *_a, **_kw: None)
+        monkeypatch.setattr(pii_crypto, "reset_key_cache", lambda: None)
+        monkeypatch.setattr(pii_crypto, "reset_decrypt_failure_stats", lambda: None)
+
+        api.import_pii_key(api.PiiKeyImportRequest(key=same), db=None, current_user=ADMIN)
+        assert archived == []
+
+    def test_import_archive_failure_returns_500_and_does_not_set(self, runtime_mode, monkeypatch):
+        """留档失败必须中止：返回 500 且不写入新密钥（旧密钥仍可用）。"""
+        from app.utils import runtime_secrets
+
+        written = []
+
+        def _archive_boom(*_a, **_kw):
+            raise RuntimeError("disk full")
+
+        monkeypatch.setattr(runtime_secrets, "get_secret", lambda _k: "old-secret-value")
+        monkeypatch.setattr(runtime_secrets, "archive_secret", _archive_boom)
+        monkeypatch.setattr(runtime_secrets, "set_secret", lambda k, v: written.append((k, v)))
+        with pytest.raises(HTTPException) as exc:
+            api.import_pii_key(api.PiiKeyImportRequest(key="k" * 40), db=None, current_user=ADMIN)
+        assert exc.value.status_code == 500
+        assert written == []
 
     def test_short_key_rejected(self, runtime_mode):
         with pytest.raises(HTTPException) as exc:

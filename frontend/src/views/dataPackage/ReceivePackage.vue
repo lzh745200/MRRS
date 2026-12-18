@@ -405,7 +405,12 @@ import { useOrganizationStore } from '@/stores/organization'
 import { useAuthStore } from '@/stores/auth'
 import type { DataReport, DataPackagePreviewData } from '@/types/organization'
 import { get, post } from '@/api/request'
-import { downloadDataPackage, distributeDataPackage, previewDataPackage } from '@/api/dataPackage'
+import {
+  downloadDataPackage,
+  distributeDataPackage,
+  previewDataPackage,
+  confirmResultError,
+} from '@/api/dataPackage'
 
 import { format } from '@/utils'
 import PageHeader from '@/components/common/PageHeader.vue'
@@ -667,7 +672,8 @@ async function handleDistribute(row: any) {
   const target = row.org_name || '来源单位'
   try {
     await ElMessageBox.confirm(
-      `确定将数据包 ${row.package_code || row.id} 拷贝下发至「${target}」吗？下发后该单位用户可在数据包列表查看并下载。`,
+      `确定将数据包 ${row.package_code || row.id} 拷贝下发至「${target}」吗？` +
+        '同库多组织部署下该单位用户可在数据包列表查看并下载；独立离线单位请下载副本后交付，由其在本机导入。',
       '确认下发',
       { type: 'warning' }
     )
@@ -828,10 +834,15 @@ async function confirmLocalImport() {
   if (!localImportInfo.packageId) return
   localImporting.value = true
   try {
-    await post(`/data-packages/${localImportInfo.packageId}/confirm`, {
+    const result: any = await post(`/data-packages/${localImportInfo.packageId}/confirm`, {
       package_id: Number(localImportInfo.packageId),
       confirm: true,
     })
+    // F1：失败时后端仍回 HTTP 200（success:false），按 success 判定，避免"回滚了却提示成功"
+    if (result?.success === false) {
+      ElMessage.error(confirmResultError(result))
+      return
+    }
     localImportStep.value = 2
     ElMessage.success('数据包导入成功')
     pagination.page = 1 // 重置到第1页，确保新建/编辑后的数据可见

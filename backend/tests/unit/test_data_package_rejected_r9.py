@@ -96,6 +96,8 @@ class TestRejectedPackageService:
         assert mock_create.call_args[1]["status"] == PackageStatus.failed
         assert "缺少 manifest.json" in mock_create.call_args[1]["error_message"]
         assert isinstance(result, DataPackageImportResult)
+        # F8：校验失败原因同时进顶层 errors（前端按 errors 判定失败并展示首条原因）
+        assert result.errors == ["缺少 manifest.json"]
 
     @pytest.mark.asyncio
     async def test_import_package_valid_keeps_path(self):

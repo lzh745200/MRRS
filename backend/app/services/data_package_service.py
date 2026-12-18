@@ -482,7 +482,11 @@ class DataPackageService:
                 # 分支被端点兜底成 500「导入失败」，用户看不到真实校验原因
                 # （既有单测用 patch 掩盖了该缺陷）。
                 status=PackageStatusEnum.FAILED, manifest=validation.manifest,
+                # F8：校验失败原因必须同时进顶层 errors —— 前端上传后按 `errors` 判失败
+                # 并直接展示首条原因；此前只放 validation.errors，顶层恒空导致前端
+                # 把失败包当成成功进入"确认导入"步骤，点了才失败。
                 preview=[], validation=validation,
+                errors=[e.message for e in validation.errors],
             )
 
         # ORM/manifest 字段声明为 Optional，但校验通过的包必带 manifest；取一次局部引用供下方使用。
@@ -537,7 +541,7 @@ class DataPackageService:
                 message=(
                     "数据包由不同 PII 密钥的机器导出（包 %s / 本机 %s），"
                     "导入后身份证、手机号等加密字段将无法解密。"
-                    "请先在「系统管理→运维与监控→PII 密钥」导入源机密钥，"
+                    "请先在「系统管理→运维与监控→运行环境→PII 加密密钥」导入源机密钥，"
                     "或改用不含 PII 的数据包。" % (package_fp, local_fp)
                 ),
             ))
@@ -1089,8 +1093,10 @@ class DataPackageService:
         package_code = self._generate_package_code(org.code or ("ORG%06d" % org.id), "DIST")
         file_name = "%s.zip" % package_code
         dest_path = os.path.join(self.upload_dir, file_name)
+        # 调用方「distribute_package」已在落副本前校验 file_path 非空且存在
+        source_path = cast(str, package.file_path)
         try:
-            shutil.copy2(package.file_path, dest_path)
+            shutil.copy2(source_path, dest_path)
             copied_checksum = self._calculate_checksum(dest_path)
         except OSError as exc:
             # 拷贝/校验失败不留半成品，也不交付损坏包
@@ -1107,6 +1113,9 @@ class DataPackageService:
 
         data_types = package.data_types if isinstance(package.data_types, (list, tuple)) else []
         manifest_copy = json.loads(json.dumps(manifest, ensure_ascii=False))
+        # F9：副本在库内的 manifest 与记录类型保持一致（task）；zip 包体保持原样
+        # （字节一致才能沿用校验和与导入校验，导入侧不读 manifest.package_type）。
+        manifest_copy["package_type"] = PackageType.task.value
         manifest_copy["distribution"] = {
             "from_package_id": package.id,
             "from_package_code": package.package_code,

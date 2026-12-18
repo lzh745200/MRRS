@@ -15,7 +15,7 @@ from fastapi import (APIRouter, Depends, File, Form, HTTPException, Query,
                      Request, UploadFile, status)
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.api.v1.deps import require_action
 from app.core.database import get_db
@@ -362,25 +362,47 @@ def _received_package_to_dict(package) -> dict:
     }
 
 
+def _received_visible_org_ids(current_user, permission_service):
+    """接收记录可见组织范围（与 ``can_access_organization`` 同口径，按当前用户对象判定）。
+
+    - 绑定组织的管理员：本组织 + 下级子树（部门管理员不得跨组织查看）；
+    - 未绑定组织的管理员：``None`` 表示不过滤（全部组织）。
+    调用方已先过 ``require_admin``，非管理员不会走到这里。
+    """
+    org_id = getattr(current_user, "organization_id", None)
+    if org_id is None:
+        return None
+    return set(permission_service.org_service.get_subordinate_ids(org_id, include_self=True))
+
+
 @router.get("/received")
 async def list_received_packages(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
+    permission_service: OrganizationPermissionService = Depends(get_permission_service),
 ):
     """获取已接收的上报数据包列表（仅管理员，按创建时间倒序分页）"""
     require_admin(current_user, error_message="仅管理员可查看接收记录")
 
     from app.models.data_package import DataPackage
 
-    query = (
-        db.query(DataPackage)
-        .filter(DataPackage.type == "report")
+    base = db.query(DataPackage).filter(DataPackage.type == "report")
+    # F3：数据域 —— 部门管理员只可见本组织及下级子树的接收记录（原实现跨组织全量可见）
+    visible_org_ids = _received_visible_org_ids(current_user, permission_service)
+    if visible_org_ids is not None:
+        base = base.filter(DataPackage.org_id.in_(visible_org_ids))
+
+    total = base.count()
+    # F5：importer 预加载（原实现每行懒加载 → 分页 N 行即 N 次 user 查询）
+    packages = (
+        base.options(joinedload(DataPackage.importer))
         .order_by(DataPackage.created_at.desc(), DataPackage.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
     )
-    total = query.count()
-    packages = query.offset((page - 1) * page_size).limit(page_size).all()
 
     return success_response(
         data={

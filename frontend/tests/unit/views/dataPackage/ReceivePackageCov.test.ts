@@ -691,6 +691,41 @@ describe('本地文件导入', () => {
     wrapper.unmount()
   })
 
+  it('确认导入：HTTP 200 但 success=false → 展示后端原因、停在步骤 1（F1 假成功防护）', async () => {
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.handleLocalFileChange(new File(['x'], 'pkg.zip'))
+    expect(vm.localImportStep).toBe(1)
+    mockPost.mockImplementation((url: string) => {
+      if (url.includes('/confirm')) {
+        return Promise.resolve({
+          success: false,
+          errors: [{ message: '数据包部分记录写入失败（2 条），本次导入已整体回滚' }],
+        })
+      }
+      return defaultPostRouter(url)
+    })
+    ElMessage.success.mockClear()
+    await vm.confirmLocalImport()
+    expect(ElMessage.error).toHaveBeenCalledWith(
+      '数据包部分记录写入失败（2 条），本次导入已整体回滚'
+    )
+    expect(ElMessage.success).not.toHaveBeenCalledWith('数据包导入成功')
+    expect(vm.localImportStep).toBe(1)
+    expect(vm.localImporting).toBe(false)
+
+    // success=false 但无 errors/message → 走 confirmResultError 兜底文案
+    mockPost.mockImplementation((url: string) => {
+      if (url.includes('/confirm')) return Promise.resolve({ success: false })
+      return defaultPostRouter(url)
+    })
+    await vm.confirmLocalImport()
+    expect(ElMessage.error).toHaveBeenCalledWith('导入失败')
+    expect(vm.localImportStep).toBe(1)
+    wrapper.unmount()
+  })
+
   it('clearLocalImport：clearFiles 调用 / localUploadRef 为 null / 无 clearFiles 三侧', async () => {
     const wrapper = mountComp()
     await flushPromises()

@@ -161,11 +161,18 @@ def import_pii_key(
             ),
         )
 
-    from app.utils.runtime_secrets import set_secret
+    from app.utils.runtime_secrets import archive_secret, get_secret, set_secret
 
     try:
+        # F6：与自动接管（adopt_secret）同口径 —— set_secret 不可逆，覆盖前先留档本机旧密钥；
+        # 留档失败会抛错进入下方 500 分支，不落新密钥（避免旧密钥无声丢失）。
+        current = get_secret(_RUNTIME_KEY_NAME)
+        if current and current != new_secret:
+            from app.core.pii_crypto import _fingerprint_of
+
+            archive_secret(_RUNTIME_KEY_NAME, current, fingerprint=_fingerprint_of(current))
         set_secret(_RUNTIME_KEY_NAME, new_secret)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - 底层为文件/磁盘错误，统一转 500 文案
         raise HTTPException(status_code=500, detail="写入运行时密钥失败，请检查磁盘空间与文件权限") from exc
 
     # 清派生密钥缓存 → 新密钥立即生效（_load_key 下次调用会重新派生）

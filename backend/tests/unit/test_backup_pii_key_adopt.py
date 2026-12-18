@@ -56,8 +56,12 @@ def test_backup_with_pii_key_adopts_on_mismatch(tmp_path, monkeypatch):
 def test_old_backup_without_secret_still_rejects(tmp_path, monkeypatch):
     zip_path = _zip_with_info(tmp_path, {bs.KEY_FINGERPRINT_FIELD: OTHER_FP})
     monkeypatch.setattr(bs, "_current_key_fingerprint", lambda: CURRENT_FP)
-    with pytest.raises(BackupKeyMismatchError):
+    with pytest.raises(BackupKeyMismatchError) as exc:
         _svc()._enforce_key_fingerprint(zip_path, zip_path, allow_key_mismatch=False)
+    # F7：409 文案必须带两个指纹（原实现只回固定文案，用户不知该导入哪把密钥）
+    message = str(exc.value)
+    assert OTHER_FP in message and CURRENT_FP in message
+    assert "备份指纹" in message and "本机指纹" in message
 
 
 def test_adopt_failure_still_rejects(tmp_path, monkeypatch):
@@ -126,6 +130,15 @@ def test_adopt_secret_rejects_blank():
 
 def test_read_backup_pii_secret_returns_none_on_bad_zip(tmp_path):
     assert BackupService._read_backup_pii_secret(str(tmp_path / "absent.zip")) is None
+
+
+def test_mismatch_message_handles_missing_fingerprints():
+    """F7：指纹缺失时文案仍完整（占位「未知」），不出现 None。"""
+    from app.services.backup_service import _mismatch_message
+
+    msg = _mismatch_message(None, None)
+    assert "备份指纹 未知" in msg and "本机指纹 未知" in msg
+    assert "None" not in msg
 
 
 def test_read_backup_pii_secret_returns_none_on_unparsable_info(tmp_path):

@@ -187,15 +187,62 @@ const { pushSafe } = useRouterSafe()
  * 为什么必须卡住保存：矩阵行来自菜单列表，而 `PUT /org-grants/{id}` 是**替换语义**
  * （服务端先删后加）。菜单未加载完成（或加载失败）时行集合不完整，此时保存会把
  * 页面没列出来的模块一并清掉，且无法从界面察觉。因此未就绪时按钮禁用 + save() 兜底拦截。
+ *
+ * F2：行来源优先「全量菜单」（allSections，/menus/all）；可见菜单仅作兜底与补充，
+ * 因此全量菜单就绪（allSectionsLoaded 且未失败）也纳入就绪条件。
  */
 const menusReady = computed(() => {
   const store = menuStore as unknown as {
     loaded?: boolean
     loading?: boolean
     loadFailed?: boolean
+    allSectionsLoaded?: boolean
+    allMenusLoadFailed?: boolean
   }
-  return store.loaded === true && store.loading !== true && store.loadFailed !== true
+  return (
+    store.loaded === true &&
+    store.loading !== true &&
+    store.loadFailed !== true &&
+    store.allSectionsLoaded === true &&
+    store.allMenusLoadFailed !== true
+  )
 })
+
+interface FlatKeyLabel {
+  key: string
+  label: string
+}
+
+/**
+ * 递归展平后端下发的菜单板块 → [{key,label}]（覆盖 page / group.children / console.tabs）。
+ *
+ * 为什么不用 `menuStore.flatEntries`：那是**当前用户可见**的菜单（已被权限包/矩阵裁剪），
+ * 用它配矩阵会导致非超管管理员看不到「未配置且自己不可见」的模块、无法为其授权（F2）。
+ * 全量菜单来自 `/menus/all`（menuStore.allSections），与权限面板同源。
+ */
+function flattenSections(sections: unknown): FlatKeyLabel[] {
+  const out: FlatKeyLabel[] = []
+  const seen = new Set<string>()
+  const walk = (items: unknown): void => {
+    if (!Array.isArray(items)) return
+    for (const item of items as Array<Record<string, unknown>>) {
+      const key = item.key
+      const label = item.label
+      if (typeof key === 'string' && key) {
+        if (!seen.has(key)) {
+          seen.add(key)
+          out.push({ key, label: typeof label === 'string' && label ? label : key })
+        }
+      }
+      walk(item.children)
+      walk(item.tabs)
+    }
+  }
+  if (Array.isArray(sections)) {
+    for (const section of sections as Array<Record<string, unknown>>) walk(section.items)
+  }
+  return out
+}
 
 const treeProps = { label: 'label', children: 'children' }
 const searchText = ref('')
@@ -266,6 +313,8 @@ function goCreateOrg(): void {
 
 onMounted(() => {
   void loadTree()
+  // F2：拉取全量菜单（/menus/all）作为矩阵行来源 —— 非超管管理员也能看到并配置全部模块
+  void menuStore.fetchAllMenus()
 })
 
 /** 选择树节点：写入 ID 并清空上一个单位的矩阵，避免把 A 的矩阵存到 B 名下 */
@@ -338,7 +387,14 @@ function buildRows(data: Pick<OrgGrantMatrix, 'grants' | 'effective' | 'sources'
           : '',
     })
   }
-  for (const entry of menuStore.flatEntries) push(entry.key, entry.label)
+  // F2：行来源优先全量菜单（allSections）—— 未配置且当前用户不可见的模块也能被授权；
+  // 全量未就绪/为空时退回可见菜单（旧行为），再追加 grants/effective 里出现过的键。
+  const allEntries = flattenSections(menuStore.allSections)
+  if (allEntries.length > 0) {
+    for (const entry of allEntries) push(entry.key, entry.label)
+  } else {
+    for (const entry of menuStore.flatEntries) push(entry.key, entry.label)
+  }
   for (const key of Object.keys(grants)) push(key, key)
   for (const key of Object.keys(effective)) push(key, key)
   return out

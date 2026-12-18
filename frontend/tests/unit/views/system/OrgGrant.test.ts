@@ -32,8 +32,18 @@ const {
     mockTree: vi.fn(),
     ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
     flatEntries,
-    // 菜单 store 替身：loaded/loading/loadFailed 决定「菜单是否就绪」
-    menuState: { flatEntries, loaded: true, loading: false, loadFailed: false },
+    // 菜单 store 替身：loaded/loading/loadFailed 决定「可见菜单是否就绪」；
+    // allSectionsLoaded/allMenusLoadFailed 决定「全量菜单（矩阵行来源）是否就绪」
+    menuState: {
+      flatEntries,
+      allSections: [] as any[],
+      allSectionsLoaded: true,
+      allMenusLoadFailed: false,
+      loaded: true,
+      loading: false,
+      loadFailed: false,
+      fetchAllMenus: vi.fn(() => Promise.resolve([])),
+    },
   }
 })
 
@@ -142,10 +152,14 @@ describe('views/system/OrgGrant', () => {
     vi.clearAllMocks()
     mockTree.mockResolvedValue(TREE)
     mockGet.mockResolvedValue(MATRIX)
-    // 默认菜单已就绪；「未就绪」用例在挂载前显式改写
+    // 默认菜单（可见 + 全量）已就绪；「未就绪」用例在挂载前显式改写
     menuState.loaded = true
     menuState.loading = false
     menuState.loadFailed = false
+    menuState.allSections = []
+    menuState.allSectionsLoaded = true
+    menuState.allMenusLoadFailed = false
+    menuState.fetchAllMenus = vi.fn(() => Promise.resolve([]))
   })
 
   it('初始态：只有说明，无矩阵与错误', () => {
@@ -342,7 +356,11 @@ describe('views/system/OrgGrant', () => {
       const wrapper = factory()
       const rows = wrapper.vm.buildRows({ grants: {}, effective: {}, sources: {} })
       expect(rows).toHaveLength(2)
-      expect(rows[0]).toMatchObject({ key: 'dashboard', state: 'inherit', effectiveLabel: '继承：不开放' })
+      expect(rows[0]).toMatchObject({
+        key: 'dashboard',
+        state: 'inherit',
+        effectiveLabel: '继承：不开放',
+      })
     } finally {
       flatEntries.pop()
     }
@@ -453,6 +471,87 @@ describe('views/system/OrgGrant', () => {
     const wrapper = factory()
     await flushPromises()
     expect(wrapper.find('[data-testid="org-grant-menus-not-ready"]').exists()).toBe(false)
+  })
+
+  it('全量菜单未就绪/加载失败：同样判定未就绪并阻止保存（F2）', async () => {
+    menuState.allSectionsLoaded = false
+    const notLoadedWrapper = factory()
+    expect(notLoadedWrapper.vm.menusReady).toBe(false)
+
+    menuState.allSectionsLoaded = true
+    menuState.allMenusLoadFailed = true
+    const failedWrapper = factory()
+    expect(failedWrapper.vm.menusReady).toBe(false)
+
+    failedWrapper.vm.onOrgIdInput('7')
+    await failedWrapper.vm.save()
+    expect(mockSet).not.toHaveBeenCalled()
+  })
+
+  it('挂载即拉取全量菜单（F2 行来源）', async () => {
+    factory()
+    await flushPromises()
+    expect(menuState.fetchAllMenus).toHaveBeenCalled()
+  })
+
+  it('buildRows：优先全量菜单 —— 含不可见模块/子项/tabs，去重并回退裸 key 名称（F2）', () => {
+    menuState.allSections = [
+      {
+        key: 's1',
+        label: '数据',
+        items: [
+          { kind: 'page', key: 'dashboard', label: '工作台' },
+          { kind: 'page', key: 'dashboard', label: '重复工作台' },
+          {
+            kind: 'group',
+            key: 'data-upload',
+            label: '数据上报',
+            children: [
+              { kind: 'page', key: 'data-package-report', label: '数据上报' },
+              { kind: 'page', key: '', label: '空 key' },
+              { label: '无 key 项' },
+              { kind: 'page', key: 'no-label', label: '' },
+              { kind: 'page', key: 'bad-label', label: 123 },
+            ],
+          },
+          {
+            kind: 'console',
+            key: 'system-console-org',
+            label: '组织与权限',
+            tabs: [{ key: 'users-orgs', label: '用户与系统角色' }],
+          },
+          // 不在当前用户可见菜单平铺里的模块（F2 要解决的核心场景）
+          { kind: 'page', key: 'not-in-visible', label: '不可见模块' },
+        ],
+      },
+      { key: 'no-items-section' },
+    ]
+    const wrapper = factory()
+    const rows = wrapper.vm.buildRows({} as never)
+    const byKey = Object.fromEntries(rows.map((r: any) => [r.key, r.label]))
+    expect(rows.filter((r: any) => r.key === 'dashboard')).toHaveLength(1)
+    expect(byKey['data-package-report']).toBe('数据上报')
+    expect(byKey['users-orgs']).toBe('用户与系统角色')
+    expect(byKey['not-in-visible']).toBe('不可见模块')
+    expect(byKey['no-label']).toBe('no-label')
+    expect(byKey['bad-label']).toBe('bad-label')
+    expect(byKey['']).toBeUndefined()
+    expect(byKey['data-upload']).toBe('数据上报')
+  })
+
+  it('buildRows：全量菜单缺失（null/undefined）时退回可见菜单（旧行为兜底）', () => {
+    menuState.allSections = null as any
+    const wrapper = factory()
+    const rows = wrapper.vm.buildRows({
+      grants: { legacy: 'edit' },
+      effective: {},
+      sources: {},
+    } as never)
+    const keys = rows.map((r: any) => r.key)
+    expect(keys).toContain('dashboard')
+    expect(keys).toContain('projects')
+    expect(keys).toContain('legacy')
+    expect(menuState.fetchAllMenus).toBeTypeOf('function')
   })
 
   it('导出单包：成功提示文件名，失败展示错误，未填 ID 不请求', async () => {

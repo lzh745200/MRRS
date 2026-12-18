@@ -107,6 +107,19 @@ export async function confirmImport(
   return response
 }
 
+/**
+ * 确认导入失败时的可读文案（F1）。
+ *
+ * 后端 `confirm_import` 在事务回滚等内部失败时返回 HTTP 200 + `success:false`
+ * （错误明细在 `errors[0].message` 或字符串），调用方必须检查 `success` 并展示本函数结果，
+ * 不能只看 HTTP 状态就当成功。
+ */
+export function confirmResultError(result: any, fallback = '导入失败'): string {
+  const first = result?.errors?.[0]
+  const firstText = typeof first === 'string' ? first : first?.message
+  return firstText || result?.message || fallback
+}
+
 /** 导入演练：单个数据类型的差异清单（长期项「两阶段导入」第一阶段） */
 export interface DataPackageDryRunTypeReport {
   data_type: string

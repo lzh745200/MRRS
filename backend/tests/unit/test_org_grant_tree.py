@@ -272,3 +272,44 @@ class TestExportBranch:
         with pytest.raises(HTTPException) as exc:
             api.export_grant_branch(tree.root.id, db=db, current_user=VIEWER)
         assert exc.value.status_code == 403
+
+
+class TestMatricesByOrgBatch:
+    """F4：整棵子树显式矩阵一次查询（修复 tree_node 逐节点查询的 N+1）。"""
+
+    def test_batches_grants_for_all_orgs(self, db, tree):
+        from app.services.org_grant_tree_service import matrices_by_org
+
+        result = matrices_by_org(db, [tree.root.id, tree.city.id, tree.county.id])
+        assert result[tree.root.id] == {"projects": "edit"}
+        assert result[tree.city.id] == {"projects": "view"}
+        assert result[tree.county.id] == {"funds": "view"}
+
+    def test_empty_org_ids_returns_empty(self, db):
+        from app.services.org_grant_tree_service import matrices_by_org
+
+        assert matrices_by_org(db, []) == {}
+
+    def test_tree_node_missing_grants_and_children_default_empty(self, tree):
+        from app.services.org_grant_tree_service import tree_node
+
+        node = tree_node(tree.root, {}, {})
+        assert node["grants"] == {}
+        assert node["children"] == []
+
+    def test_tree_endpoint_queries_org_grants_once(self, db, tree):
+        from sqlalchemy import event
+
+        statements = []
+        engine = db.get_bind()
+
+        def _before(conn, cursor, statement, parameters, context, executemany):
+            if "org_grants" in statement:
+                statements.append(statement)
+
+        event.listen(engine, "before_cursor_execute", _before)
+        try:
+            api.get_org_grant_tree(root_id=tree.root.id, db=db, current_user=ADMIN)
+        finally:
+            event.remove(engine, "before_cursor_execute", _before)
+        assert len(statements) == 1

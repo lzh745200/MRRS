@@ -22,6 +22,23 @@ def matrix_of(db, org_id: int) -> dict:
     return {row.module_key: row.level for row in rows}
 
 
+def matrices_by_org(db, org_ids) -> dict:
+    """一次查询取回一组组织的显式授权矩阵：``{org_id: {module_key: level}}``。
+
+    F4：``tree_node`` 原实现每节点单独 ``matrix_of`` —— 子树 N 个组织即 N 次 SELECT
+    （打开「单位授权」页必触发）。整棵树改为一次 ``IN`` 查询后按单位分组。
+    """
+    rows = (
+        db.query(OrgGrant)
+        .filter(OrgGrant.organization_id.in_(list(org_ids)))
+        .all()
+    )
+    result: dict = {}
+    for row in rows:
+        result.setdefault(row.organization_id, {})[row.module_key] = row.level
+    return result
+
+
 def subtree_orgs(db, root_id: int) -> list:
     """按组织树顺序返回 root 及其全部下级（深度/环保护由 `_get_org_subtree` 提供）。"""
     org_ids, _names = _get_org_subtree(db, root_id)
@@ -48,8 +65,12 @@ def parent_codes(orgs_by_id: dict, org: Organization) -> list:
     return list(reversed(codes))
 
 
-def tree_node(db, org: Organization, children_by_parent: dict) -> dict:
-    """组织策略树的单个节点（显式矩阵 + 元信息 + 子节点）。"""
+def tree_node(org: Organization, children_by_parent: dict, grants_by_org: dict) -> dict:
+    """组织策略树的单个节点（显式矩阵 + 元信息 + 子节点）。
+
+    ``grants_by_org`` 由调用方用 :func:`matrices_by_org` 一次查出后传入（F4 防 N+1）；
+    节点不在映射里时该单位的显式矩阵记为空（无任何显式授权）。
+    """
     org_id = org.id
     assert org_id is not None  # 已落库组织必有主键；显式收窄供 mypy 使用
     return {
@@ -62,9 +83,9 @@ def tree_node(db, org: Organization, children_by_parent: dict) -> dict:
         "grant_source": org.grant_source,
         "signed": bool(org.grant_signature),
         "inherit_from_parent": bool(org.inherit_from_parent),
-        "grants": matrix_of(db, org_id),
+        "grants": grants_by_org.get(org_id, {}),
         "children": [
-            tree_node(db, child, children_by_parent)
+            tree_node(child, children_by_parent, grants_by_org)
             for child in children_by_parent.get(org_id, [])
         ],
     }
