@@ -316,7 +316,10 @@
           >
             <el-button>选择备份包（.zip）</el-button>
             <template #tip>
-              <div class="el-upload__tip">支持本机或其他机器导出的备份包（含加密备份）</div>
+              <div class="el-upload__tip">
+                支持本机或其他机器导出的备份包（含加密备份）；明文备份会携带 PII
+                密钥，建议使用加密备份并妥善保管
+              </div>
             </template>
           </el-upload>
         </el-form-item>
