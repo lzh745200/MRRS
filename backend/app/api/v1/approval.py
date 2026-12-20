@@ -399,7 +399,10 @@ def _assert_entity_submittable(db, current_user, entity_type: str, entity_id: in
     跨组织实体状态，形成「伪造申请 → 审批 → 跨组织改数据」的完整越权链。
 
     校验口径与列表页一致（``apply_scope_filter``）：看得见的实体才允许发起审批。
-    未知实体类型放行（保持向后兼容，由服务层与回写注册表决定支持范围）。
+
+    R2 fail-closed：**未知实体类型直接 400**。原实现 ``return`` 放行（注释称
+    "保持向后兼容"），任何未登记类型都跳过归属校验，且无回写处理器时审批成为
+    纯通知/空转，攻击面大于兼容收益。
     """
     from importlib import import_module
 
@@ -407,7 +410,7 @@ def _assert_entity_submittable(db, current_user, entity_type: str, entity_id: in
 
     spec = _APPROVAL_ENTITY_MODELS.get((entity_type or "").strip().lower())
     if spec is None:
-        return
+        raise HTTPException(status_code=400, detail="不支持的审批实体类型")
     module_path, class_name = spec
     try:
         model = getattr(import_module(module_path), class_name)

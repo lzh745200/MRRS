@@ -203,13 +203,21 @@ class TestVisitHouseholdLink:
         assert resp.status_code == 404
 
     def test_cross_org_household_forbidden_for_non_admin(self, api_client):
+        """非管理员把走访关联到其它组织的户 → `_resolve_household` 拒绝（403）。
+
+        R1 数据域统一后，普通用户只可访问本人创建的配对；此处把配对归属该用户，
+        确保 403 来自 `_resolve_household` 的跨组织户校验（而非前置的配对权限）。
+        """
         client, db, state = api_client
         village = _mk_village(db, name="别的村", org_id=2)
         household = _mk_household(db, village.id, org_id=2)
         pairing = _mk_pairing(db)
+        pairing.created_by = 8
+        db.commit()
         state["user"] = _user(id=8, username="user8", role="user", data_scope="own")
         resp = _create_visit(client, pairing.id, date(2026, 3, 1), household.id)
         assert resp.status_code == 403
+        assert "无权关联该户" in resp.json()["message"]
 
     def test_absent_household_id_does_not_touch_any_household(self, api_client):
         client, db, _state = api_client
@@ -222,15 +230,32 @@ class TestVisitHouseholdLink:
         assert _household_last_visit(db, household.id) is None
 
     def test_non_admin_same_org_household_allowed(self, api_client):
-        """非管理员 + 同组织户：_resolve_household 的放行分支（W22 覆盖率缺口补齐）。"""
+        """非管理员 + 同组织户：_resolve_household 的放行分支（W22 覆盖率缺口补齐）。
+
+        R1 数据域统一后，普通用户默认 OWN（只能访问本人创建的记录）；故配对记录
+        归属该用户本人（created_by=8）才能通过 `_get_pairing_or_404`，进而覆盖
+        「非管理员 + 同组织户」的 household 放行分支。
+        """
         client, db, state = api_client
         village = _mk_village(db, name="本村", org_id=1)
         household = _mk_household(db, village.id, org_id=1)
         pairing = _mk_pairing(db)
+        pairing.created_by = 8  # 归属该普通用户，使其具备访问权（OWN 范围）
+        db.commit()
         state["user"] = _user(id=8, username="user8", role="user", data_scope="own")
         resp = _create_visit(client, pairing.id, date(2026, 3, 2), household.id)
         assert resp.status_code == 200
         assert _household_last_visit(db, household.id) == date(2026, 3, 2)
+
+    def test_non_admin_cannot_visit_other_users_pairing(self, api_client):
+        """R1：普通用户不能给他人创建的配对登记走访（此前同组织放行导致越权写）。"""
+        client, db, state = api_client
+        village = _mk_village(db, name="本村", org_id=1)
+        household = _mk_household(db, village.id, org_id=1)
+        pairing = _mk_pairing(db)  # created_by=7（既有记录，非当前用户）
+        state["user"] = _user(id=8, username="user8", role="user", data_scope="own")
+        resp = _create_visit(client, pairing.id, date(2026, 3, 2), household.id)
+        assert resp.status_code == 403
 
     def test_sync_last_visit_ignores_missing_household(self, api_client):
         """_sync_household_last_visit 的 household 不存在分支（删除后残留引用防御）。"""

@@ -128,9 +128,15 @@ ApprovalWorkflowService.register_entity_apply_handler(
 )
 
 
-def _fmt_row_error(row_idx: int, exc: Exception, hint: str, record_ident: str = "?") -> str:
-    """统一格式化 Excel 导入行错误信息。"""
-    return f"第{row_idx}行({record_ident}): {hint} — {exc}"
+def _fmt_row_error(row_idx: int, hint: str, record_ident: str = "?") -> str:
+    """统一格式化 Excel 导入行错误信息。
+
+    R2（2026-12-20）：**不再拼接异常原文**。导入返回体的 ``errors`` 会直接回给前端，
+    而 ``str(exc)`` 可能含数据库绝对路径 / SQL 片段 / 文件路径（W1 不变量 #7
+    「错误细节不出站」）。异常原文只进服务端日志（调用点 ``logger.warning(..., exc_info=True)``），
+    出站只保留行号、记录标识与面向用户的提示。
+    """
+    return f"第{row_idx}行({record_ident}): {hint}"
 
 
 router = APIRouter(prefix="/schools", tags=["帮扶学校管理"])
@@ -292,11 +298,12 @@ async def import_schools_excel(
                 db.add(school)
                 imported += 1
             except (ValueError, TypeError) as e:
-                errors.append(_fmt_row_error(row_idx, e, "数据格式错误（请检查数字/日期字段格式）",
+                logger.info("import_schools_excel 行数据格式错误: %s", e, exc_info=True)
+                errors.append(_fmt_row_error(row_idx, "数据格式错误（请检查数字/日期字段格式）",
                                              row[1] if row and len(row) > 1 else "?"))
             except Exception as e:
                 logger.warning('import_schools_excel 兜底失败（已降级）: %s', e, exc_info=True)
-                errors.append(_fmt_row_error(row_idx, e, str(e),
+                errors.append(_fmt_row_error(row_idx, "数据格式错误（请检查字段内容）",
                                              row[1] if row and len(row) > 1 else "?"))
         safe_commit(db)
         # 批量导入会新增学校, 必须失效列表缓存(与 create/update/delete 同一模式),
@@ -397,11 +404,12 @@ async def import_scholarship_students(
                 db.add(stu)
                 imported += 1
             except (ValueError, TypeError) as e:
-                errors.append(_fmt_row_error(row_idx, e, "数据格式错误（请检查年份/金额字段是否为数字）",
+                logger.info("import_scholarship_students 行数据格式错误: %s", e, exc_info=True)
+                errors.append(_fmt_row_error(row_idx, "数据格式错误（请检查年份/金额字段是否为数字）",
                                              row[0] if row and len(row) > 0 else "?"))
             except Exception as e:
                 logger.warning('import_scholarship_students 兜底失败（已降级）: %s', e, exc_info=True)
-                errors.append(_fmt_row_error(row_idx, e, str(e),
+                errors.append(_fmt_row_error(row_idx, "数据格式错误（请检查字段内容）",
                                              row[0] if row and len(row) > 0 else "?"))
         safe_commit(db)
         # W27：批量导入已逐行落库生效，不再创建 entity_id=0 的伪审批任务
@@ -1304,6 +1312,20 @@ async def list_scholarship_students(
     return ok_list(items=[s.to_dict() for s in items], total=len(items))
 
 
+# R2（2026-12-20）：资助状态由服务端/审批流程控制，客户端只能推进「审批后」的
+# 发放/完成两步。历史缺陷：create/update 直接接受请求体里的 ``status``，普通用户
+# 一次 PUT 即可把 pending 改成 approved/disbursed，审批门禁被完全绕过（审计中危）。
+# 允许的客户端迁移（仅审批通过之后）：
+#   approved → disbursed / completed
+#   disbursed → completed
+_CLIENT_STATUS_TRANSITIONS = {
+    ScholarshipStatus.APPROVED: frozenset(
+        {ScholarshipStatus.DISBURSED, ScholarshipStatus.COMPLETED}
+    ),
+    ScholarshipStatus.DISBURSED: frozenset({ScholarshipStatus.COMPLETED}),
+}
+
+
 @router.post("/{school_id}/scholarship-students")
 async def create_scholarship_student(
     school_id: int,
@@ -1311,11 +1333,11 @@ async def create_scholarship_student(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """新增资助学生"""
+    """新增资助学生（状态恒为待审批，客户端传入的 status 一律忽略）"""
     _get_school_and_check_permission(school_id, current_user, db, "添加资助学生")
     stu_data = data.model_dump()
-    if stu_data.get("status"):
-        stu_data["status"] = ScholarshipStatus(stu_data["status"])
+    # 服务端固定 pending：审批通过后由 _apply_scholarship_approval_result 回写 approved。
+    stu_data["status"] = ScholarshipStatus.PENDING
     student = ScholarshipStudent(school_id=school_id, **stu_data)
     db.add(student)
     safe_commit(db)
@@ -1350,7 +1372,7 @@ async def update_scholarship_student(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """更新资助学生"""
+    """更新资助学生（status 仅允许审批后的发放/完成迁移）"""
     _get_school_and_check_permission(school_id, current_user, db, "更新资助学生")
     stu = (
         db.query(ScholarshipStudent)
@@ -1366,8 +1388,25 @@ async def update_scholarship_student(
     old_status = (
         stu.status.value if isinstance(stu.status, ScholarshipStatus) else stu.status
     )
-    if "status" in update_data and update_data["status"]:
-        update_data["status"] = ScholarshipStatus(update_data["status"])
+    # R2：status 不再直接落库 —— 只有「审批通过后的发放/完成」允许客户端推进，
+    # 其余（尤其 pending→approved）一律拒绝，避免绕过审批门禁。
+    requested_status = update_data.pop("status", None)
+    if requested_status:
+        try:
+            target_status = ScholarshipStatus(requested_status)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="无效的资助状态")
+        if target_status != stu.status:
+            # stu.status 列可空（NULL 历史数据）：非枚举值查表回落空集（cast 仅为
+            # 满足类型检查，运行时 dict.get 对任意键均安全、不新增分支）
+            allowed = _CLIENT_STATUS_TRANSITIONS.get(
+                cast(ScholarshipStatus, stu.status), frozenset()
+            )
+            if target_status not in allowed:
+                raise HTTPException(
+                    status_code=403, detail="资助状态须经审批流程变更，不能直接修改"
+                )
+            update_data["status"] = target_status
     for key, val in update_data.items():
         setattr(stu, key, val)
     safe_commit(db)
@@ -1493,11 +1532,12 @@ async def import_school_scholarship_students(
                 _seen_pairs.add((_sname, _sgrade))
                 imported += 1
             except (ValueError, TypeError) as e:
-                errors.append(_fmt_row_error(row_idx, e, "数据格式错误（请检查年份/金额字段是否为数字）",
+                logger.info("import_school_scholarship_students 行数据格式错误: %s", e, exc_info=True)
+                errors.append(_fmt_row_error(row_idx, "数据格式错误（请检查年份/金额字段是否为数字）",
                                              row[0] if row and len(row) > 0 else "?"))
             except Exception as e:
                 logger.warning('import_school_scholarship_students 兜底失败（已降级）: %s', e, exc_info=True)
-                errors.append(_fmt_row_error(row_idx, e, str(e),
+                errors.append(_fmt_row_error(row_idx, "数据格式错误（请检查字段内容）",
                                              row[0] if row and len(row) > 0 else "?"))
         safe_commit(db)
         # 数据变更自动创建审批任务：学校资助学生批量导入进入待审批板块（审计留痕）

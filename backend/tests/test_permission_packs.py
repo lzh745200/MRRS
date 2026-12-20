@@ -24,7 +24,7 @@ def _admin_mock():
     user.id = 1
     user.username = "admin"
     user.role = "admin"
-    user.is_superuser = False
+    user.is_superuser = True
     user.is_active = True
     user.permissions_list = ["*"]
     user.organization_id = 1
@@ -37,7 +37,10 @@ def _set_auth(client, user):
     client.app.dependency_overrides[get_current_user] = lambda: user
 
 
-def _create_user(db, username, role="user", allowed_menus=None, permission_pack_id=None):
+def _create_user(
+    db, username, role="user", allowed_menus=None, permission_pack_id=None,
+    organization_id=None,
+):
     """在测试库中创建真实用户行"""
     from app.models.user import User
 
@@ -50,6 +53,7 @@ def _create_user(db, username, role="user", allowed_menus=None, permission_pack_
         is_active=True,
         allowed_menus=allowed_menus,
         permission_pack_id=permission_pack_id,
+        organization_id=organization_id,
     )
     db.add(user)
     db.commit()
@@ -465,3 +469,117 @@ class TestAdminGuard:
             ).status_code
             == 403
         )
+
+
+class TestSuperuserAndOrgGuards:
+    """R1：权限包定义写操作仅超管；绑定/解绑非超管仅限本组织用户。"""
+
+    @staticmethod
+    def _org_admin(org_id=1):
+        user = Mock()
+        user.id = 2
+        user.username = "org-admin"
+        user.role = "admin"
+        user.is_superuser = False
+        user.is_active = True
+        user.organization_id = org_id
+        return user
+
+    def test_pack_definition_writes_require_superuser(self, client_with_db):
+        client, _ = client_with_db
+        _set_auth(client, self._org_admin())
+        assert client.post(
+            "/api/v1/permission-packs", json={"name": "x", "menu_keys": []}
+        ).status_code == 403
+        assert client.put(
+            "/api/v1/permission-packs/1", json={"name": "x"}
+        ).status_code == 403
+        assert client.delete("/api/v1/permission-packs/1").status_code == 403
+
+    def test_org_admin_binds_same_org_user(self, client_with_db):
+        client, db = client_with_db
+        _set_auth(client, _admin_mock())
+        pack = _create_pack(client)
+        u1 = _create_user(db, "same-org-user", organization_id=1)
+        _set_auth(client, self._org_admin(org_id=1))
+        resp = client.post(
+            f"/api/v1/permission-packs/{pack['id']}/bind-users",
+            json={"user_ids": [u1.id]},
+        )
+        assert resp.status_code == 200
+        db.expire_all()
+        assert db.get(type(u1), u1.id).permission_pack_id == pack["id"]
+
+    def test_org_admin_bind_cross_org_rejected(self, client_with_db):
+        client, db = client_with_db
+        _set_auth(client, _admin_mock())
+        pack = _create_pack(client)
+        u1 = _create_user(db, "other-org-user", organization_id=2)
+        _set_auth(client, self._org_admin(org_id=1))
+        resp = client.post(
+            f"/api/v1/permission-packs/{pack['id']}/bind-users",
+            json={"user_ids": [u1.id]},
+        )
+        assert resp.status_code == 403
+        db.expire_all()
+        assert db.get(type(u1), u1.id).permission_pack_id is None
+
+    def test_org_admin_bind_user_without_org_rejected(self, client_with_db):
+        client, db = client_with_db
+        _set_auth(client, _admin_mock())
+        pack = _create_pack(client)
+        u1 = _create_user(db, "no-org-user", organization_id=None)
+        _set_auth(client, self._org_admin(org_id=1))
+        resp = client.post(
+            f"/api/v1/permission-packs/{pack['id']}/bind-users",
+            json={"user_ids": [u1.id]},
+        )
+        assert resp.status_code == 403
+
+    def test_org_admin_without_org_rejected(self, client_with_db):
+        client, db = client_with_db
+        _set_auth(client, _admin_mock())
+        pack = _create_pack(client)
+        u1 = _create_user(db, "user-1", organization_id=1)
+        _set_auth(client, self._org_admin(org_id=None))
+        resp = client.post(
+            f"/api/v1/permission-packs/{pack['id']}/bind-users",
+            json={"user_ids": [u1.id]},
+        )
+        assert resp.status_code == 403
+
+    def test_org_admin_unbind_cross_org_rejected(self, client_with_db):
+        client, db = client_with_db
+        _set_auth(client, _admin_mock())
+        pack = _create_pack(client)
+        u1 = _create_user(db, "other-org-bound", organization_id=2)
+        bound = client.post(
+            f"/api/v1/permission-packs/{pack['id']}/bind-users",
+            json={"user_ids": [u1.id]},
+        )
+        assert bound.status_code == 200
+        _set_auth(client, self._org_admin(org_id=1))
+        resp = client.post(
+            f"/api/v1/permission-packs/{pack['id']}/unbind-users",
+            json={"user_ids": [u1.id]},
+        )
+        assert resp.status_code == 403
+        db.expire_all()
+        assert db.get(type(u1), u1.id).permission_pack_id == pack["id"]
+
+    def test_org_admin_unbind_same_org_allowed(self, client_with_db):
+        client, db = client_with_db
+        _set_auth(client, _admin_mock())
+        pack = _create_pack(client)
+        u1 = _create_user(db, "same-org-bound", organization_id=1)
+        client.post(
+            f"/api/v1/permission-packs/{pack['id']}/bind-users",
+            json={"user_ids": [u1.id]},
+        )
+        _set_auth(client, self._org_admin(org_id=1))
+        resp = client.post(
+            f"/api/v1/permission-packs/{pack['id']}/unbind-users",
+            json={"user_ids": [u1.id]},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["data"]["unbound_user_ids"] == [u1.id]

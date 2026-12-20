@@ -120,7 +120,9 @@ class TestImportSchoolsExcel:
                 UploadFile(file=BytesIO(content), filename="t.xlsx"), _user(), MagicMock())
         assert result["data"]["imported"] == 1
         assert result["data"]["failed"] == 1
-        assert "boom" in result["data"]["errors"][0]
+        # R2：异常原文（boom）只进日志，不出站
+        assert "数据格式错误" in result["data"]["errors"][0]
+        assert "boom" not in result["data"]["errors"][0]
 
     async def test_cache_invalidation_degrades(self):
         """覆盖 school.py:703-704（列表缓存清理失败降级）与 309-310（仪表盘缓存失效降级）"""
@@ -193,7 +195,8 @@ class TestImportScholarshipStudents:
         assert result["data"]["imported"] == 1
         assert result["data"]["failed"] == 2
         assert any("数据格式错误" in e for e in result["data"]["errors"])
-        assert any("boom" in e for e in result["data"]["errors"])
+        # R2：通用异常分支不再回显异常原文
+        assert not any("boom" in e for e in result["data"]["errors"])
 
 
 # ==================== import_school_scholarship_students ====================
@@ -214,7 +217,9 @@ class TestImportSchoolScholarshipStudents:
             result = await sch.import_school_scholarship_students(
                 1, UploadFile(file=BytesIO(content), filename="t.xlsx"), _user(), _db)
         assert result["data"]["imported"] == 0
-        assert any("boom" in e for e in result["data"]["errors"])
+        # R2：异常原文（boom）只进日志，不出站
+        assert any("数据格式错误" in e for e in result["data"]["errors"])
+        assert not any("boom" in e for e in result["data"]["errors"])
 
     async def test_duplicate_student_skipped(self):
         """覆盖 school.py:1380-1381 —— 同校同名同年级学生重复导入 → 记错误并跳过"""

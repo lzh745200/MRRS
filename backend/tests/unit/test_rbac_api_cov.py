@@ -26,8 +26,16 @@ from app.services.rbac_service import Permission
 # ==================== 公共设施 ====================
 
 
-def _user(uid=1, role="admin"):
-    return SimpleNamespace(id=uid, role=role, username="u", is_superuser=False)
+def _user(uid=1, role="admin", is_superuser=None, organization_id=1):
+    if is_superuser is None:
+        is_superuser = role == "admin"
+    return SimpleNamespace(
+        id=uid,
+        role=role,
+        username="u",
+        is_superuser=is_superuser,
+        organization_id=organization_id,
+    )
 
 
 def _q(**kw):
@@ -102,6 +110,31 @@ class TestCheckPermission:
             "user_id": "1",
         }
         svc.check_permission.assert_awaited_once()
+
+    def test_check_commits_access_log(self, rbac_client):
+        _as_user(rbac_client, _user())
+        db = MagicMock()
+        _use_db(rbac_client, db)
+        p, _ = _svc_patch(check_permission=True)
+        with p:
+            resp = rbac_client.post("/api/v1/rbac/check", json={"permission": "user:read"})
+        assert resp.status_code == 200
+        db.commit.assert_called_once()
+
+    def test_check_commit_failure_does_not_break_response(self, rbac_client):
+        from sqlalchemy.exc import SQLAlchemyError
+
+        _as_user(rbac_client, _user())
+        db = MagicMock()
+        # db.commit 的数据库类失败（safe_commit 原样重抛）不得影响权限判定响应
+        db.commit.side_effect = SQLAlchemyError("disk full")
+        _use_db(rbac_client, db)
+        p, _ = _svc_patch(check_permission=False)
+        with p:
+            resp = rbac_client.post("/api/v1/rbac/check", json={"permission": "user:read"})
+        assert resp.status_code == 200
+        assert resp.json()["has_permission"] is False
+        db.rollback.assert_called_once()
 
 
 # ==================== GET /rbac/user/{uid}/permissions|roles ====================
@@ -394,6 +427,125 @@ class TestAssignAndRevoke:
             resp = rbac_client.post("/api/v1/rbac/save-permissions", json={"user_id": 2, "permissions": ["a"]})
         msg = resp.json()["message"]
         assert "撤销" not in msg and "跳过" not in msg
+
+
+class TestRbacOrgAndSuperuserGuards:
+    """R1：角色定义仅超管可改；用户定向写路由非超管须同组织（fail-closed）。"""
+
+    @staticmethod
+    def _db_with_target(org_id):
+        db = MagicMock()
+        db.query.return_value.filter.return_value.first.return_value = SimpleNamespace(
+            organization_id=org_id
+        )
+        return db
+
+    @pytest.mark.parametrize(
+        "method,path,body",
+        [
+            ("post", "/api/v1/rbac/roles", {"name": "x", "description": "d", "permissions": []}),
+            ("put", "/api/v1/rbac/roles/r1", {"name": "x"}),
+            ("delete", "/api/v1/rbac/roles/r1", None),
+        ],
+    )
+    def test_role_definition_writes_require_superuser(self, rbac_client, method, path, body):
+        _as_user(rbac_client, _user(role="admin", is_superuser=False))
+        req = getattr(rbac_client, method)
+        resp = req(path, json=body) if body is not None else req(path)
+        assert resp.status_code == 403
+        assert "超级管理员" in resp.json()["detail"]
+
+    def test_assign_same_org_non_super_admin_allowed(self, rbac_client):
+        _as_user(rbac_client, _user(role="admin", is_superuser=False, organization_id=1))
+        db = self._db_with_target(1)
+        _use_db(rbac_client, db)
+        p, svc = _svc_patch(assign_role={"success": True, "newly_granted": True})
+        with p, _tx(MagicMock()):
+            resp = rbac_client.post(
+                "/api/v1/rbac/assign/role", json={"user_id": 2, "role_id": "r1"}
+            )
+        assert resp.status_code == 200
+        svc.assign_role.assert_awaited_once()
+        db.query.assert_called_once()
+
+    def test_assign_cross_org_denied_before_service(self, rbac_client):
+        _as_user(rbac_client, _user(role="admin", is_superuser=False, organization_id=1))
+        _use_db(rbac_client, self._db_with_target(2))
+        p, svc = _svc_patch(assign_role={"success": True, "newly_granted": True})
+        with p:
+            resp = rbac_client.post(
+                "/api/v1/rbac/assign/role", json={"user_id": 2, "role_id": "r1"}
+            )
+        assert resp.status_code == 403
+        svc.assign_role.assert_not_awaited()
+
+    def test_target_missing_denied(self, rbac_client):
+        _as_user(rbac_client, _user(role="admin", is_superuser=False, organization_id=1))
+        db = MagicMock()
+        db.query.return_value.filter.return_value.first.return_value = None
+        _use_db(rbac_client, db)
+        p, svc = _svc_patch(assign_role={"success": True, "newly_granted": True})
+        with p:
+            resp = rbac_client.post(
+                "/api/v1/rbac/assign/role", json={"user_id": 2, "role_id": "r1"}
+            )
+        assert resp.status_code == 403
+        svc.assign_role.assert_not_awaited()
+
+    def test_target_without_organization_denied(self, rbac_client):
+        _as_user(rbac_client, _user(role="admin", is_superuser=False, organization_id=1))
+        _use_db(rbac_client, self._db_with_target(None))
+        p, svc = _svc_patch(assign_role={"success": True, "newly_granted": True})
+        with p:
+            resp = rbac_client.post(
+                "/api/v1/rbac/assign/role", json={"user_id": 2, "role_id": "r1"}
+            )
+        assert resp.status_code == 403
+        svc.assign_role.assert_not_awaited()
+
+    def test_operator_without_organization_denied_without_query(self, rbac_client):
+        _as_user(rbac_client, _user(role="admin", is_superuser=False, organization_id=None))
+        db = MagicMock()
+        _use_db(rbac_client, db)
+        p, svc = _svc_patch(assign_role={"success": True, "newly_granted": True})
+        with p:
+            resp = rbac_client.post(
+                "/api/v1/rbac/assign/role", json={"user_id": 2, "role_id": "r1"}
+            )
+        assert resp.status_code == 403
+        db.query.assert_not_called()
+        svc.assign_role.assert_not_awaited()
+
+    @pytest.mark.parametrize(
+        "method,path,body",
+        [
+            ("post", "/api/v1/rbac/assign/role", {"user_id": 2, "role_id": "r1"}),
+            ("delete", "/api/v1/rbac/revoke/role", {"user_id": 2, "role_id": "r1"}),
+            ("post", "/api/v1/rbac/grant/permission", {"user_id": 2, "permissions": ["a"]}),
+            ("post", "/api/v1/rbac/revoke/permission", {"user_id": 2, "permissions": ["a"]}),
+            ("post", "/api/v1/rbac/save-permissions", {"user_id": 2, "permissions": ["a"]}),
+        ],
+    )
+    def test_all_user_targeted_writes_reject_cross_org(self, rbac_client, method, path, body):
+        _as_user(rbac_client, _user(role="admin", is_superuser=False, organization_id=1))
+        _use_db(rbac_client, self._db_with_target(2))
+        p, svc = _svc_patch(
+            revoke_role=True,
+            grant_permissions_batch={"granted": [], "skipped": [], "failed": []},
+            revoke_permissions_batch=([], []),
+            save_permissions={"granted": [], "revoked": [], "skipped": []},
+        )
+        with p:
+            resp = rbac_client.request(method.upper(), path, json=body)
+        assert resp.status_code == 403
+        for name in (
+            "assign_role",
+            "revoke_role",
+            "grant_permissions_batch",
+            "revoke_permissions_batch",
+            "save_permissions",
+        ):
+            getattr(svc, name).assert_not_called()
 
 
 # ==================== 权限列表 / 前端专用 ====================

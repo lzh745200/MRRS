@@ -37,20 +37,28 @@ def _svc():
 
 
 def test_backup_with_pii_key_adopts_on_mismatch(tmp_path, monkeypatch):
+    # 备份包内 secret 与声明的 key_fingerprint 必须自洽（真实备份写入时同源），
+    # 否则闸门会拒绝接管（见 test_backup_pii_key_rollback.py 的自相矛盾用例）。
+    secret = "backup-secret-" + "s" * 40
+    backup_fp = pii_crypto._fingerprint_of(secret)
     zip_path = _zip_with_info(
-        tmp_path, {bs.KEY_FINGERPRINT_FIELD: OTHER_FP, bs.PII_KEY_SECRET_FIELD: "backup-secret"}
+        tmp_path, {bs.KEY_FINGERPRINT_FIELD: backup_fp, bs.PII_KEY_SECRET_FIELD: secret}
     )
     monkeypatch.setattr(bs, "_current_key_fingerprint", lambda: CURRENT_FP)
+    # 显式替身：不读开发机真实密钥文件，保证断言与本机状态无关
+    monkeypatch.setattr(bs, "_read_runtime_pii_secret", lambda: "local-old-secret")
     calls = []
 
-    def fake_adopt(secret):
-        calls.append(secret)
-        return OTHER_FP
+    def fake_adopt(value):
+        calls.append(value)
+        return backup_fp
 
     monkeypatch.setattr(pii_crypto, "adopt_secret", fake_adopt)
     result = _svc()._enforce_key_fingerprint(zip_path, zip_path, allow_key_mismatch=False)
     assert result is not None and result.get("adopted") is True
-    assert calls == ["backup-secret"]
+    assert calls == [secret]
+    # 接管成功必须回传接管前的本机密钥，供恢复流程失败时回滚
+    assert result.get("_previous_secret") == "local-old-secret"
 
 
 def test_old_backup_without_secret_still_rejects(tmp_path, monkeypatch):
@@ -65,10 +73,18 @@ def test_old_backup_without_secret_still_rejects(tmp_path, monkeypatch):
 
 
 def test_adopt_failure_still_rejects(tmp_path, monkeypatch):
+    secret = "backup-secret-" + "f" * 40
     zip_path = _zip_with_info(
-        tmp_path, {bs.KEY_FINGERPRINT_FIELD: OTHER_FP, bs.PII_KEY_SECRET_FIELD: "backup-secret"}
+        tmp_path,
+        {
+            bs.KEY_FINGERPRINT_FIELD: pii_crypto._fingerprint_of(secret),
+            bs.PII_KEY_SECRET_FIELD: secret,
+        },
     )
     monkeypatch.setattr(bs, "_current_key_fingerprint", lambda: CURRENT_FP)
+    # 显式替身，避免读到开发机真实密钥而触发意外回滚写入
+    monkeypatch.setattr(bs, "_read_runtime_pii_secret", lambda: "local-old-secret")
+    monkeypatch.setattr(bs, "_restore_runtime_pii_secret", lambda _prev: True)
 
     def boom(_secret):
         raise RuntimeError("ENCRYPTION_KEY 冲突")

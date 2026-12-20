@@ -22,7 +22,7 @@ from app.api.v1.deps import get_current_active_user, get_db
 from app.api.v1.menus import MENU_DEFINITIONS, _flatten_menu_keys
 from app.core.response import success_response
 from app.core.transaction import safe_commit
-from app.core.permission_utils import is_admin
+from app.core.permission_utils import is_admin, is_superuser
 from app.models.permission_pack import PermissionPack
 from app.models.user import User
 from app.schemas.permission_pack import (
@@ -45,6 +45,24 @@ def _require_admin(user: User) -> None:
     """权限包全部端点仅管理员可用（统一管理员判定，含历史角色归一化）"""
     if not is_admin(user):
         raise HTTPException(status_code=403, detail="仅管理员可管理权限包")
+
+
+def _require_superuser(user: User) -> None:
+    """权限包定义属全局配置，仅超级管理员可增改删。"""
+    if not is_superuser(user):
+        raise HTTPException(status_code=403, detail="仅超级管理员可管理权限包定义")
+
+
+def _require_users_in_org(user: User, users: list[User]) -> None:
+    """非超管批量绑定/解绑前，目标用户必须全部属于操作者所在组织。"""
+    if is_superuser(user):
+        return
+    org_id = getattr(user, "organization_id", None)
+    if org_id is None:
+        raise HTTPException(status_code=403, detail="无权操作其他组织的用户")
+    for target in users:
+        if getattr(target, "organization_id", None) != org_id:
+            raise HTTPException(status_code=403, detail="无权操作其他组织的用户")
 
 
 def _get_pack_or_404(db: Session, pack_id: int) -> PermissionPack:
@@ -139,6 +157,7 @@ def create_pack(
 ):
     """创建权限包。menu_keys 必须全部是合法菜单 key。"""
     _require_admin(current_user)
+    _require_superuser(current_user)
     _validate_menu_keys(data.menu_keys)
     _check_name_unique(db, data.name)
 
@@ -166,6 +185,7 @@ def update_pack(
 ):
     """更新权限包（仅更新传入字段）。menu_keys 变更对绑定用户即时生效。"""
     _require_admin(current_user)
+    _require_superuser(current_user)
     pack = _get_pack_or_404(db, pack_id)
 
     if data.name is not None and data.name != pack.name:
@@ -196,6 +216,7 @@ def delete_pack(
 ):
     """删除权限包。仍有绑定用户时拒绝删除（需先解绑）。"""
     _require_admin(current_user)
+    _require_superuser(current_user)
     pack = _get_pack_or_404(db, pack_id)
 
     bound = _bound_user_count(db, pack.id)
@@ -240,6 +261,7 @@ def bind_users(
             status_code=400,
             detail=f"仅可绑定普通用户(user/viewer)，以下用户角色不允许: {invalid_role}",
         )
+    _require_users_in_org(current_user, users)
 
     for u in users:
         u.permission_pack_id = pack.id
@@ -276,6 +298,7 @@ def unbind_users(
     missing = [uid for uid in data.user_ids if uid not in found_ids]
     if missing:
         raise HTTPException(status_code=400, detail=f"用户不存在: {missing}")
+    _require_users_in_org(current_user, users)
 
     unbound_ids: list[int] = []
     for u in users:

@@ -401,13 +401,23 @@ class TestApprovalSubmitEntityOwnership:
             ap._assert_entity_submittable(db, _user(role="user"), entity_type, entity_id)
             return scope_mock
 
-    def test_unknown_entity_type_is_skipped(self):
-        """未登记的实体类型保持向后兼容（不查库、不抛错）。"""
+    def test_unknown_entity_type_is_rejected(self):
+        """R2 fail-closed：未登记的实体类型 400（不查库、不放行）。"""
         from app.api.v1 import approval as ap
 
         db = MagicMock()
-        ap._assert_entity_submittable(db, _user(role="user"), "unknown_thing", 1)
+        with pytest.raises(HTTPException) as ei:
+            ap._assert_entity_submittable(db, _user(role="user"), "unknown_thing", 1)
+        assert ei.value.status_code == 400
         db.query.assert_not_called()
+
+    def test_blank_entity_type_is_rejected(self):
+        """空/NULL entity_type 同样按未知类型 400。"""
+        from app.api.v1 import approval as ap
+
+        with pytest.raises(HTTPException) as ei:
+            ap._assert_entity_submittable(MagicMock(), _user(role="user"), "", 1)
+        assert ei.value.status_code == 400
 
     def test_visible_entity_passes(self):
         marker = object()

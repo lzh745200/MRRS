@@ -1,3 +1,40 @@
+## [1.19.10] - 2026-12-19 — 备份恢复 PII 密钥回滚闭环与自洽预检、审批/权限边界加固
+
+> 本版无数据库结构变更、无新增迁移（head 仍为 `perf_fk_indexes_001`）；可直接覆盖安装。
+
+### Security
+
+- **角色与权限包定义仅超管可改**（`auth/rbac.py`、`permission_packs.py`）：新增/更新/删除角色定义、权限包增改删由 `require_admin` 收紧为仅 `super_admin`/`is_superuser`（403「仅超级管理员可管理…」）；非超管对用户批量授权/撤销/绑定/解绑前校验目标用户全部属于操作者所在组织（`_ensure_target_user_in_org` / `_require_users_in_org`，fail-closed）。
+- **数据域口径统一（R1，`core/data_permission.py::require_data_permission`）**：不再因普通用户声明 `data_scope=org` 或仅拥有组织归属就升级为 `OWN_DEPT`（此前详情口径比列表/导出更宽，形成越权读）；按 `get_data_scope` 角色语义（超管 ALL / 管理员 OWN_DEPT = 本组织及子树 / 普通用户 OWN 仅本人创建）；显式 `self` 仍可收窄管理员。
+- **审批门禁不可绕过**：`approval.py` 未知审批实体类型由放行改为 400「不支持的审批实体类型」（fail-closed）；`school.py` 资助学生新建状态恒为 `pending`、更新仅允许审批通过后 `approved→disbursed/completed`、`disbursed→completed`，其余直改状态一律 403，前端 `Scholarship.vue` 新建时禁用状态下拉并提示；`funds.py` 待审批（pending）期间非管理员改写金额/归属等关键字段返回 409 冻结。
+- **乡村工作审批真闭环（W27，`rural_works.py`）**：`_apply_rural_work_approval_result` 原为空实现（审批通过/驳回零效果），现仅 `approved` 回写字段（含日期解析兜底）或按删除标记批量删除；更新接口对非管理员不再即时落库，只登记待审批任务，审批通过后回写。
+- **2FA 中间态令牌不可登出他人**（`auth/auth.py`）：`two_factor_pending` 令牌按未认证处理，不解析身份、不递增 `token_version`，杜绝仅凭密码拿到临时令牌即注销受害者全部会话。
+
+### Fixed
+
+- **备份恢复 PII 密钥失败回滚（数据可用性）**：`BackupService._restore_backup_impl` 在 `_enforce_key_fingerprint` 成功接管备份包内 PII 密钥后，若后续建快照 / 解包 / 版本校验 / 恢复数据库 / 迁移 / 恢复附件任一步失败，此前只回滚数据库与上传目录、**不回滚运行时 PII 密钥** —— 现场库退回旧密钥加密的旧数据，当前生效密钥却已是备份里的新密钥，全部敏感字段（身份证号/联系电话等）不可读。现于失败路径按接管前记录的值写回运行时密钥并清缓存（`_restore_runtime_pii_secret`），`BackupKeyMismatchError` 分支同口径兜底；接管前后的密钥均按既有规则留档 `pii-key-history/`。
+- **密钥元数据自相矛盾时先改密钥再拒绝的隐患**：`_enforce_key_fingerprint` 在调用 `adopt_secret` 前先校验包内 `pii_key_secret` 实算指纹与声明 `key_fingerprint` 是否一致（同一 SHA-512→SHA-256 口径）；不一致直接拒绝接管（不再先覆盖本机密钥再走拒绝/强制分支），接管后仍不一致同样回滚。
+- **密钥回滚失败不得顶替原始失败原因**：`_restore_runtime_pii_secret` 捕获 `(OSError, RuntimeError)` —— `runtime_secrets.set_secret` 契约把写盘失败包装为 `RuntimeError`（含 `PermissionError`/原子写失败），只捕 `OSError` 会在回滚时抛新异常、顶替真实错误并跳过 `_rollback_to_snapshots`（库已替换却不回滚）；现降级为返回 False + critical 日志，快照回滚照常执行。
+- **自动接管成功却提示“敏感字段可能不可读”**：恢复成功文案原按 `key_mismatch` 有无统一文案，自动接管分支也显示“已按强制方式跨密钥恢复，敏感字段可能不可读”；现区分 `adopted`（已自动接管，敏感字段可正常读取）与强制恢复。
+- **部署配置注释与实现不一致**：`.env.example` 仍称 `GRANT_ALLOW_UNSIGNED` 默认 `true`，实际自 v1.19.8 起默认 `false`（fail-closed）；已改为准确描述（显式设 `true` 才兼容无密钥基建的离线摆渡）。
+- **错误细节不出站**：学校/资助 Excel 导入行错误不再拼接异常原文（`_fmt_row_error` 仅保留行号/记录标识/用户提示，原文只进服务端日志）；批量审批失败 `failed[].reason` 改为泛化文案「审批执行失败，请稍后重试或联系管理员」并服务端 `exc_info` 留痕。
+- **事务原子性收口**：`work_log_service.write_work_log` 新增 `commit: bool = True`（`False` 时只 `flush`），`projects.py` 新建/删除项目、`supported_village.py` 转移支付清零、`handover_service.execute_handover` 的审计写日志改为与业务变更同一提交边界，避免审计先提交而业务后续失败；`supported_village.py` 回收站中的（已软删）帮扶村不可经 PUT 改写（409）。
+- **权限检查访问日志落库**：`rbac.py::check_permission` 补 `safe_commit(db)` 使 `AccessLog` 真正持久化；提交失败（`SQLAlchemyError`）仅记错误日志，不影响权限判定响应。
+- **无变化更新不再提交**：`update_fund` 仅在有实际字段变更时 `safe_commit` 并登记审批任务，请求体与现值一致时为幂等 no-op（不写库、不提交）。
+
+### Changed
+
+- **备份页提示**：备份包上传说明补充“明文备份会携带 PII 密钥，建议使用加密备份并妥善保管”。
+- **测试补齐**：新增 `tests/unit/test_backup_pii_key_rollback.py`（16 例）；同步更新 `test_rbac_api_cov.py` / `test_data_permission.py` / `test_permission_packs.py` / `test_cov_final_fund_policy_guards.py` / `test_rural_works_cov.py` / `test_school_api_large.py` / `test_w27_approval_gate.py` 等覆盖 R1/R2 新分支；修正 3 个未随权限收紧更新的旧用例（`test_update_role_with_all_none_fields` 传超管、`test_non_admin_same_org_household_allowed` 配对归属本人并新增越权 403 用例）；`test_backup_pii_key_adopt.py` 夹具与声明指纹自洽并隔离本机密钥状态。
+- **应用内更新日志与 `version.json` 同步**：`sync_update_log.py` 重生成 `version_history_data.py`（167 个版本，最新 1.19.10）并同步 `version.json` 的 `description` / `release_date` / `build`。
+- **口径同步**：后端测试用例 **16,683**（CLAUDE.md 随 `doc_numbers` 门禁同步；README 与「项目文件结构说明.md」手工同步）。
+
+### Verification
+
+- 后端 12 段全量（等价 CI）：**全部 PASS**，行+分支覆盖率 **100%**；备份/密钥/加密全族定向回归通过；弱断言自查（把失败路径密钥回滚置为恒等、把「无旧密钥」分支改为无条件回滚，对应用例均失败）确认用例真正守护修复。
+- 全量门禁 **44/44 PASS**（含 `update_log` / `doc_numbers` / `changelog` / `type_debt`）；`security_audit.py` 0 issues；`flake8 app/ --max-complexity=16` 0；技术债 `except Exception` 838 持平、`mypy` 69 持平；`vue-tsc --noEmit` 0；`npm audit --omit=dev --audit-level=high` 0 vulnerabilities；Electron 23 例通过；前端生产构建成功；BackupManagement 前端整组 109 例通过。
+- 后端依赖审计（`pip-audit`）：仅 `diskcache 5.6.3` 的 PYSEC-2026-2447（上游无修复版本），本仓 2 个使用点均已改用 `JSONDisk`、攻击面已在应用层闭环（既有登记项，非本次新增）。
+
 ## [1.19.9] - 2026-12-17 — 账号开通包登录页闭环：恢复 .apkg 入口、已初始化机器受信匿名导入、已有单位追加合并
 
 > 本版无数据库结构变更、无新增迁移（head 仍为 `perf_fk_indexes_001`）；可直接覆盖安装。

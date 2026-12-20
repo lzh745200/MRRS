@@ -5225,4 +5225,64 @@ VERSION_HISTORY_DATA = [
             "口径同步：后端 16,538 用例 / 897 文件（新增服务层受信签发机 / 别名归并 / 旧包确认用例 + API 级“导出→登录页导入→登录→强制改密”E2E）；前端 356 文件。",
         ],
     },
+    {
+        "version": "1.19.10",
+        "date": "2026-12-19",
+        "description": "备份恢复 PII 密钥回滚闭环与自洽预检、审批/权限边界加固",
+        "features": [
+            (
+                "角色与权限包定义仅超管可改（auth/rbac.py、permission_packs.py）：新增/更新/删除角色定义、权限包增改删由 require_admin 收紧为仅 super_"
+                "admin/is_superuser（403「仅超级管理员可管理…」）；"
+            ),
+            (
+                "数据域口径统一（R1，core/data_permission.py::require_data_permission）：不再因普通用户声明 data_scope=org 或仅拥有组织归属"
+                "就升级为 OWN_DEPT（此前详情口径比列表/导出更宽，形成越权读）；按 get_data_scope 角色语义（超管 ALL / 管理员 OWN_DEPT = 本组织及子树 / 普通用"
+                "户 OWN 仅本人创建）；显式 self 仍可收窄管理员。"
+            ),
+            (
+                "审批门禁不可绕过：approval.py 未知审批实体类型由放行改为 400「不支持的审批实体类型」（fail-closed）；school.py 资助学生新建状态恒为 pending、更"
+                "新仅允许审批通过后 approved→disbursed/completed、disbursed→completed，其余直改状态一律 403，前端 Scholarship.vue 新建时"
+                "禁用状态下拉并提示；"
+            ),
+            (
+                "乡村工作审批真闭环（W27，rural_works.py）：_apply_rural_work_approval_result 原为空实现（审批通过/驳回零效果），现仅 approved "
+                "回写字段（含日期解析兜底）或按删除标记批量删除；更新接口对非管理员不再即时落库，只登记待审批任务，审批通过后回写。"
+            ),
+            (
+                "2FA 中间态令牌不可登出他人（auth/auth.py）：two_factor_pending 令牌按未认证处理，不解析身份、不递增 token_version，杜绝仅凭密码拿到临时令牌"
+                "即注销受害者全部会话。"
+            ),
+            (
+                "备份恢复 PII 密钥失败回滚（数据可用性）：BackupService._restore_backup_impl 在 _enforce_key_fingerprint 成功接管备份包内 "
+                "PII 密钥后，若后续建快照 / 解包 / 版本校验 / 恢复数据库 / 迁移 / 恢复附件任一步失败，此前只回滚数据库与上传目录、不回滚运行时 PII 密钥 —— 现场库退回旧密钥加密的"
+                "旧数据，当前生效密钥却已是备份里的新密钥…"
+            ),
+            (
+                "密钥元数据自相矛盾时先改密钥再拒绝的隐患：_enforce_key_fingerprint 在调用 adopt_secret 前先校验包内 pii_key_secret 实算指纹与声明 k"
+                "ey_fingerprint 是否一致（同一 SHA-512→SHA-256 口径）；不一致直接拒绝接管（不再先覆盖本机密钥再走拒绝/强制分支），接管后仍不一致同样回滚。"
+            ),
+            (
+                "密钥回滚失败不得顶替原始失败原因：_restore_runtime_pii_secret 捕获 (OSError, RuntimeError) —— runtime_secrets.set"
+                "_secret 契约把写盘失败包装为 RuntimeError（含 PermissionError/原子写失败），只捕 OSError 会在回滚时抛新异常、顶替真实错误并跳过 _rollb"
+                "ack_to_snapshots（库已替换却不回滚）；"
+            ),
+            (
+                "自动接管成功却提示“敏感字段可能不可读”：恢复成功文案原按 key_mismatch 有无统一文案，自动接管分支也显示“已按强制方式跨密钥恢复，敏感字段可能不可读”；现区分 adopted"
+                "（已自动接管，敏感字段可正常读取）与强制恢复。"
+            ),
+            (
+                "部署配置注释与实现不一致：.env.example 仍称 GRANT_ALLOW_UNSIGNED 默认 true，实际自 v1.19.8 起默认 false（fail-closed）；已"
+                "改为准确描述（显式设 true 才兼容无密钥基建的离线摆渡）。"
+            ),
+            (
+                "错误细节不出站：学校/资助 Excel 导入行错误不再拼接异常原文（_fmt_row_error 仅保留行号/记录标识/用户提示，原文只进服务端日志）；批量审批失败 failed[].re"
+                "ason 改为泛化文案「审批执行失败，请稍后重试或联系管理员」并服务端 exc_info 留痕。"
+            ),
+            (
+                "事务原子性收口：work_log_service.write_work_log 新增 commit: bool = True（False 时只 flush），projects.py 新建/"
+                "删除项目、supported_village.py 转移支付清零、handover_service.execute_handover 的审计写日志改为与业务变更同一提交边界，避免审计先提交"
+                "而业务后续失败；"
+            ),
+        ],
+    },
 ]

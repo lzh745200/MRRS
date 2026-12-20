@@ -48,6 +48,7 @@ from app.core.transaction import safe_commit
 from app.utils.pagination import keyset_paginate
 from app.core.data_permission import apply_scope_filter
 from app.services import ocr_service
+from app.services.approval_gate import requires_approval
 from app.services.work_log_service import write_work_log
 from app.utils.upload_helper import (
     delete_attachment_file,
@@ -88,6 +89,36 @@ def _fund_summary(fund: Fund, extra: Optional[Dict[str, Any]] = None) -> Dict[st
     if extra:
         summary.update({k: _safe_val(v) for k, v in extra.items() if v is not None})
     return summary
+
+
+# ── R2：审批中的经费关键字段冻结 ──
+# 待审批任务的 change_data 是提交瞬间的快照。若允许在审批期间经通用 PUT
+# 直接改写金额/资金归属，审批人批准的是 A 而落库的是 B（申请人可先提交 1 万
+# 再改成 100 万绕过审批）。存在 pending 审批任务时以下字段冻结；管理员与
+# W27 真门禁一致直通（单机运维闭环）。
+_FUND_FROZEN_WHILE_PENDING = frozenset({
+    "amount", "planned_amount", "approved_amount", "allocated_amount",
+    "used_amount", "remaining_amount",
+    "fund_type", "fund_source", "type", "project_id", "project_name",
+    "village_id", "school_id", "applicant",
+})
+
+
+def _has_pending_fund_approval(db: Session, fund_id: int) -> bool:
+    """该经费是否存在待审批（pending）任务。"""
+    from app.models.approval import ApprovalStatus as _AS
+    from app.models.approval import ApprovalTask as _AT
+
+    return (
+        db.query(_AT)
+        .filter(
+            _AT.entity_type == "fund",
+            _AT.entity_id == fund_id,
+            _AT.status == _AS.PENDING.value,
+        )
+        .first()
+        is not None
+    )
 
 
 def _submit_fund_approval_task(
@@ -662,6 +693,25 @@ def update_fund(
                 detail="经费状态不能直接修改，请使用审批/拨付等专用端点",
             )
 
+    # R2：审批中的经费关键字段冻结 —— 非管理员不得绕过待审批任务改写
+    if requires_approval(current_user) and any(
+        key in _FUND_FROZEN_WHILE_PENDING for key in payload
+    ):
+        frozen_changes = []
+        for key in payload:
+            if key not in _FUND_FROZEN_WHILE_PENDING or not hasattr(fund, key):
+                continue
+            new_value = _parse_date_value(key, payload[key])
+            if key in FUND_MONEY_FIELDS and new_value is not None:
+                new_value = quantize_money(new_value)
+            if _safe_val(getattr(fund, key)) != _safe_val(new_value):
+                frozen_changes.append(key)
+        if frozen_changes and _has_pending_fund_approval(db, fund_id):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="经费正在审批中，金额、归属等关键字段已冻结，请等待审批完成或先撤回申请",
+            )
+
     for key, value in payload.items():
         if hasattr(fund, key):
             new_value = _parse_date_value(key, value)
@@ -683,10 +733,10 @@ def update_fund(
         else:  # pragma: no cover —— FundUpdate schema 字段在 Fund 模型上全部存在，防御分支不可达
             logger.warning("update_fund: skipping unknown field '%s' on Fund(id=%d)", key, fund_id)
 
-    safe_commit(db)
-
     # 数据变更自动创建审批任务（Requirement 3.2）：经费修改进入待审批板块（含变更对比）
     if changed_fields:
+        # 无实际变更时既不落库也不提交（请求体与现值完全一致属幂等 no-op）
+        safe_commit(db)
         approval_task_id = _submit_fund_approval_task(
             db, fund, current_user,
             change_data=_fund_summary(fund, changed_fields),

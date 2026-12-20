@@ -239,12 +239,14 @@ class TestDataPermissionGaps:
     def test_is_admin_none_user_returns_false(self):
         assert is_admin(None) is False
 
-    def test_require_data_permission_org_match_returns_true(self):
+    def test_require_data_permission_user_without_role_degrades_to_own(self):
         user = MagicMock()
         user.is_superuser = False
         user.id = 1
         user.organization_id = 5
-        assert require_data_permission(user, organization_id=5, created_by=None) is True
+        with pytest.raises(Exception) as exc:
+            require_data_permission(user, organization_id=5, created_by=None)
+        assert getattr(exc.value, "status_code", None) == 403
 
 
 # ===========================================================================

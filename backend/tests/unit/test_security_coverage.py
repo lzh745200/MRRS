@@ -519,8 +519,8 @@ class TestDataScopeWithNormalization:
 class TestRequireDataPermissionOrgPath:
     """require_data_permission 组织归属匹配分支"""
 
-    def test_org_match_passes_without_created_by(self):
-        """显式 data_scope=org 时，同组织记录即使非本人创建也放行"""
+    def test_regular_user_org_scope_does_not_escalate_to_own_dept(self):
+        """R1：普通用户声明 data_scope=org 不能绕过角色 OWN 口径读同组织他人记录"""
         from app.core.data_permission import require_data_permission
         user = Mock()
         user.id = 5
@@ -528,7 +528,9 @@ class TestRequireDataPermissionOrgPath:
         user.role = "user"
         user.data_scope = "org"
         user.is_superuser = False
-        assert require_data_permission(user, organization_id=7, created_by=None, db=Mock()) is True
+        with pytest.raises(HTTPException) as exc:
+            require_data_permission(user, organization_id=7, created_by=None, db=Mock())
+        assert exc.value.status_code == 403
 
     def test_default_user_same_org_without_creator_denied(self):
         """未显式配置 org 的普通用户按 OWN 判定，同组织他人记录 403（审计 P1 修复）"""

@@ -785,7 +785,9 @@ class TestBatchApprove:
             assert result["success"] == [1, 3]
             assert len(result["failed"]) == 1
             assert result["failed"][0]["id"] == 2
-            assert "DB error" in result["failed"][0]["reason"]
+            # R2：异常原文不出站，只返回泛化文案
+            assert "DB error" not in result["failed"][0]["reason"]
+            assert result["failed"][0]["reason"] == "审批执行失败，请稍后重试或联系管理员"
 
 
 class TestAutoApproveAllPending:

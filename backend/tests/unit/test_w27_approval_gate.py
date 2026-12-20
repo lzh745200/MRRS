@@ -299,7 +299,7 @@ class TestVillageEndpointGate:
     async def test_update_village_non_admin_does_not_write(self, monkeypatch):
         from app.api.v1 import supported_village as sv
 
-        village = SimpleNamespace(id=5, village_name="某村", transition_status=None)
+        village = SimpleNamespace(id=5, village_name="某村", transition_status=None, is_active=True)
         monkeypatch.setattr(sv, "_get_village_or_404", lambda *a, **k: village)
         monkeypatch.setattr(sv, "requires_approval", lambda u: True)
         monkeypatch.setattr(sv, "open_change_approval", lambda *a, **k: 42)
@@ -328,6 +328,27 @@ class TestVillageEndpointGate:
 
         assert resp["data"]["pending_approval"] is True
         assert village.is_active is True   # 未软删
+
+    @pytest.mark.asyncio
+    async def test_update_soft_deleted_village_rejected_409(self, monkeypatch):
+        """R2：回收站中的帮扶村不可经 PUT 修改（软删态保持不透写）。"""
+        from app.api.v1 import supported_village as sv
+
+        village = SimpleNamespace(
+            id=5, village_name="某村", transition_status=None, is_active=False
+        )
+        monkeypatch.setattr(sv, "_get_village_or_404", lambda *a, **k: village)
+        data = MagicMock()
+        data.model_dump.return_value = {"village_name": "试图复活"}
+
+        with pytest.raises(HTTPException) as ei:
+            await sv.update_village(5, data, current_user=_user(), db=MagicMock())
+
+        assert ei.value.status_code == 409
+        assert "回收站" in ei.value.detail
+        # 拒绝发生在任何变更之前：实体保持软删且原值不被改写
+        assert village.is_active is False
+        assert village.village_name == "某村"
 
 
 class TestSchoolEndpointGate:

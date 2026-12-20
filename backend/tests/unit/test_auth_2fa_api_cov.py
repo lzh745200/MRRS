@@ -366,3 +366,43 @@ class TestLogoutDirectCall:
         assert result == {"code": 200, "message": "登出成功"}
         mock_tm.revoke_token.assert_any_call("badtoken")
         mock_tm.revoke_token.assert_any_call("rt2")
+
+    async def test_two_factor_pending_token_does_not_touch_identity_or_version(self):
+        """R19：2FA 中间态令牌不能触发登出身份解析/版本递增/审计（仅吊销携带的令牌）"""
+        credentials = SimpleNamespace(credentials="pending-token")
+        with patch.object(auth_mod, "token_manager") as mock_tm, patch(
+            "app.api.v1.auth.auth.UserService"
+        ) as mock_usr_svc, patch(
+            "app.api.v1.auth.auth.AuditLogger"
+        ) as mock_audit, patch(
+            "app.api.v1.auth.auth.get_client_ip", return_value="127.0.0.1"
+        ):
+            mock_tm.decode_token.return_value = {
+                "sub": "victim",
+                "two_factor_pending": True,
+            }
+            result = await auth_mod.logout(
+                self._request({"refresh_token": "pending-refresh"}),
+                credentials,
+                Mock(),
+            )
+
+        assert result == {"code": 200, "message": "登出成功"}
+        mock_usr_svc.assert_not_called()
+        mock_audit.log.assert_not_called()
+        mock_tm.revoke_token.assert_any_call("pending-token")
+        mock_tm.revoke_token.assert_any_call("pending-refresh")
+
+    def test_resolve_identity_token_without_sub_returns_none(self):
+        """payload 缺少 sub 声明 → 身份解析 (None, None)，按未认证处理不抛错。"""
+        credentials = SimpleNamespace(credentials="token-no-sub")
+        with patch.object(auth_mod, "token_manager") as mock_tm:
+            mock_tm.decode_token.return_value = {"foo": "bar"}
+            assert auth_mod._resolve_identity_from_token(Mock(), credentials) == (None, None)
+
+    def test_resolve_identity_falsy_payload_returns_none(self):
+        """decode_token 返回空 payload（过期/解析失败）→ 直接 (None, None)。"""
+        credentials = SimpleNamespace(credentials="expired-token")
+        with patch.object(auth_mod, "token_manager") as mock_tm:
+            mock_tm.decode_token.return_value = {}
+            assert auth_mod._resolve_identity_from_token(Mock(), credentials) == (None, None)

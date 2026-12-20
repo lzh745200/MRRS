@@ -604,12 +604,23 @@ def _audit_logout(request: Request, user_id, username):
 
 
 def _resolve_identity_from_token(db: Session, credentials):
-    """从 Bearer token 解析 (user_id, username)，失败静默（登出尽力而为）。"""
+    """从 Bearer token 解析 (user_id, username)，失败静默（登出尽力而为）。
+
+    R19（安全）：2FA 中间态令牌（``two_factor_pending=True``）只允许喂给
+    ``/auth/two-factor/verify-login`` —— 绝不能凭它触发 ``token_version`` 递增，
+    否则仅凭密码拿到 temp_token 的攻击者可反复登出受害者，使其全部合法会话失效。
+    此类令牌按"未认证"处理：不解析身份、不递增版本、不写登出审计。
+    """
     if not (credentials and credentials.credentials):
         return None, None
     try:
         payload = token_manager.decode_token(credentials.credentials)
-        username = payload.get("sub") if payload else None
+        if not payload:
+            return None, None
+        if payload.get("two_factor_pending"):
+            logger.warning("拒绝使用 2FA 中间态令牌登出（不递增 token_version）")
+            return None, None
+        username = payload.get("sub")
         if not username:
             return None, None
         user = UserService(db).get_user_by_username(username)

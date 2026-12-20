@@ -642,6 +642,10 @@ class TestVisits:
         v = _mk_visit(db, pairing_id=p.id)
         assert client.delete(f"/api/v1/pairings/{p.id}/visits/{v.id}").status_code == 200
         assert client.get(f"/api/v1/pairings/{p.id}/visits").json()["data"]["total"] == 0
+        # R1 数据域统一：普通用户仅本人创建记录可访问 → 将配对归属该普通用户，
+        # 才能走到「非管理员 include_deleted=true 被静默降级为 False」这一断言
+        p.created_by = 8
+        db.commit()
         _as(state, id=8, role="user", organization_id=1, data_scope="org")
         data = client.get(
             f"/api/v1/pairings/{p.id}/visits", params={"include_deleted": "true"}

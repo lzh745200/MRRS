@@ -974,6 +974,10 @@ async def update_village(
     ``_apply_village_approval_result`` 写入；管理员直通（单机运维闭环）。
     """
     village = _get_village_or_404(db, village_id, current_user)
+    # R2：回收站中的（已软删）帮扶村不可经 PUT 修改 —— 否则删除态记录可被
+    # 静默改写甚至"复活"（is_active 可被回传为 True），与回收站/审计语义冲突。
+    if not village.is_active:
+        raise HTTPException(status_code=409, detail="该帮扶村已在回收站中，不能修改")
     update_dict = data.model_dump(exclude_unset=True)
     old_snapshot = _village_to_diff_dict(village)
 
@@ -1966,6 +1970,7 @@ async def save_transition_funding(
                 "转移支付资金清空：原专项投入 %.4f 万元、原地方投入 %.4f 万元 → 0"
                 % (prev_military, prev_local)
             ),
+            commit=False,  # 与下方经费清零写入同事务提交（R2：避免审计先提交、业务后失败）
         )
 
     village.transition_fund_military_total = cast(Any, military)

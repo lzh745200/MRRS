@@ -274,6 +274,86 @@ class TestRequireDataPermission:
             require_data_permission(user, db=None, error_message="自定义错误")
         assert "自定义错误" in exc.value.detail
 
+    def test_admin_same_org_passes_for_other_creator(self):
+        user = MagicMock()
+        user.is_superuser = False
+        user.role = "admin"
+        user.organization_id = 7
+        user.id = 1
+        assert require_data_permission(user, organization_id=7, created_by=99) is True
+
+    def test_admin_subtree_with_db_passes(self):
+        user = MagicMock()
+        user.is_superuser = False
+        user.role = "admin"
+        user.organization_id = 7
+        user.id = 1
+        from unittest.mock import patch
+        with patch(
+            "app.core.data_permission._resolve_subtree_org_ids", return_value=[7, 8]
+        ) as resolver:
+            assert require_data_permission(
+                user, organization_id=8, created_by=99, db=object()
+            ) is True
+        resolver.assert_called_once()
+
+    def test_admin_outside_subtree_denied(self):
+        user = MagicMock()
+        user.is_superuser = False
+        user.role = "admin"
+        user.organization_id = 7
+        user.id = 1
+        from unittest.mock import patch
+        with patch(
+            "app.core.data_permission._resolve_subtree_org_ids", return_value=[7, 8]
+        ):
+            with pytest.raises(HTTPException) as exc:
+                require_data_permission(user, organization_id=9, created_by=99, db=object())
+        assert exc.value.status_code == 403
+
+    def test_admin_cross_org_without_db_denied(self):
+        user = MagicMock()
+        user.is_superuser = False
+        user.role = "admin"
+        user.organization_id = 7
+        user.id = 1
+        with pytest.raises(HTTPException) as exc:
+            require_data_permission(user, organization_id=8, created_by=99, db=None)
+        assert exc.value.status_code == 403
+
+    def test_admin_explicit_self_denied_for_other_creator(self):
+        user = MagicMock()
+        user.is_superuser = False
+        user.role = "admin"
+        user.organization_id = 7
+        user.id = 1
+        user.data_scope = "self"
+        with pytest.raises(HTTPException) as exc:
+            require_data_permission(user, organization_id=7, created_by=99, db=None)
+        assert exc.value.status_code == 403
+
+    def test_admin_record_without_org_denied(self):
+        """管理员访问无组织归属（organization_id=None）的记录 → fail-closed 403。"""
+        user = MagicMock()
+        user.is_superuser = False
+        user.role = "admin"
+        user.organization_id = 7
+        user.id = 1
+        with pytest.raises(HTTPException) as exc:
+            require_data_permission(user, organization_id=None, created_by=99, db=None)
+        assert exc.value.status_code == 403
+
+    def test_admin_user_without_org_denied(self):
+        """操作者自身无组织归属的管理员 → 不能凭 OWN_DEPT 放行，403。"""
+        user = MagicMock()
+        user.is_superuser = False
+        user.role = "admin"
+        user.organization_id = None
+        user.id = 1
+        with pytest.raises(HTTPException) as exc:
+            require_data_permission(user, organization_id=7, created_by=99, db=None)
+        assert exc.value.status_code == 403
+
 
 class TestDataScopeEnum:
     def test_values(self):

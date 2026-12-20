@@ -55,7 +55,7 @@ class WorkLogService:
         return log
 
 
-def write_work_log(db, log_type, action, entity_id, entity_name, **kwargs):
+def write_work_log(db, log_type, action, entity_id, entity_name, *, commit: bool = True, **kwargs):
     """Write a work log entry -- used by other services for audit trail.
 
     Args:
@@ -64,6 +64,10 @@ def write_work_log(db, log_type, action, entity_id, entity_name, **kwargs):
         action: 'create' | 'update' | 'delete'
         entity_id: ID of the entity being logged
         entity_name: Name of the entity being logged
+        commit: 默认 ``True`` —— 独立提交审计记录（适用于主变更已 commit 之后）；
+            ``False`` 时只 ``flush``，由调用方在事务边界统一 ``safe_commit`` ——
+            多步写操作中途调用必须传 ``False``，否则内置提交会把未完成的业务写入
+            提前落库，后续失败无法回滚（R2 事务原子性）。
         **kwargs: user_id, username, detail, etc.
     """
     from datetime import date
@@ -95,5 +99,9 @@ def write_work_log(db, log_type, action, entity_id, entity_name, **kwargs):
         **{k: v for k, v in kwargs.items() if k in _WORKLOG_COLS},
     )
     db.add(log)
-    safe_commit(db)
+    if commit:
+        safe_commit(db)
+    else:
+        # 事务内调用：不中途提交，由调用方在事务边界统一 safe_commit
+        db.flush()
     return log

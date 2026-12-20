@@ -183,7 +183,7 @@ class TestUpdateVillageTransition:
         return db
 
     async def test_transition_change_requires_manager_and_audits(self):
-        village = SimpleNamespace(id=1, transition_status="none", village_name="村A")
+        village = SimpleNamespace(id=1, transition_status="none", village_name="村A", is_active=True)
         data = sv.SupportedVillageUpdate(transition_status="entering")
         with (
             patch.object(sv, "check_record_access", return_value=True),
@@ -196,7 +196,7 @@ class TestUpdateVillageTransition:
         assert result["message"] == "更新成功"
 
     async def test_transition_change_forbidden_for_non_manager(self):
-        village = SimpleNamespace(id=1, transition_status="none", village_name="村A")
+        village = SimpleNamespace(id=1, transition_status="none", village_name="村A", is_active=True)
         data = sv.SupportedVillageUpdate(transition_status="entering")
         user = SimpleNamespace(id=2, role="viewer", username="v", organization_id=10,
                                is_superuser=False)

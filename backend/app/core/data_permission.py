@@ -346,38 +346,37 @@ apply_data_scope = apply_scope_to_query
 
 
 def require_data_permission(current_user, organization_id=None, created_by=None, db=None, error_message="无权执行此操作"):
-    """检查数据权限。超级管理员自动通过；其他用户按数据范围判定。
+    """检查数据权限（与 :func:`get_data_scope` / :func:`check_record_access` 同口径）。
 
     审计 P1（2026-11-08）：此前只做"同组织放行"，导致 ``data_scope="self"``
-    的普通用户仍可读取/删除同组织他人记录（详情接口会解密 PII）。现按
-    :func:`get_data_scope` 的角色语义分支，并显式尊重用户列的 ``self`` 配置：
+    的普通用户仍可读取/删除同组织他人记录（详情接口会解密 PII）。
+    R1 统一口径：不再因普通用户声明 ``data_scope=org`` 或仅因拥有组织归属
+    就升级为 OWN_DEPT（否则详情口径比列表/导出更宽，形成越权读）；只有
+    :func:`get_data_scope` 判定的角色语义生效，显式 ``self`` 仍可收窄管理员。
 
     * ALL（超管/超管标识）→ 放行；
-    * OWN_DEPT → 记录组织必须与用户组织一致（NULL 一律拒绝）；
+    * OWN_DEPT（管理员）→ 记录组织必须是本组织或（有会话时）其子树；
     * OWN → 记录 ``created_by`` 必须是用户本人（NULL 一律拒绝，fail-closed）。
     """
     scope = get_data_scope(current_user)
-    # 用户表上的 data_scope 是显式配置，语义上优先于角色默认值：
-    # self/own → 仅本人；org/dept/own_dept → 同组织；all 只对管理员生效（不放大普通用户）。
-    # 未显式配置时保持既有“有组织的用户可访问本组织记录”的契约（OWN_DEPT），
-    # 只有显式 self 的账号才被收紧为仅本人（审计 P1 的真实修复目标）。
     explicit_scope = str(getattr(current_user, "data_scope", "") or "").strip().lower()
     if explicit_scope == "self":
         scope = DataScope.OWN
-    elif explicit_scope in ("org", "org_children", "dept", "own_dept"):
-        scope = DataScope.OWN_DEPT
-    elif scope != DataScope.ALL and _get_user_org_id(current_user) is not None:
-        scope = DataScope.OWN_DEPT
     if scope == DataScope.ALL:
         return True
-    # 创建人本人始终可访问（与既有契约一致）；显式 self 用户也只有这一条通路。
+    # 创建人本人始终可访问（与既有契约一致）；其它范围由角色/显式 self 决定。
     user_id = getattr(current_user, "id", None)
     if created_by is not None and user_id is not None and created_by == user_id:
         return True
     if scope == DataScope.OWN_DEPT:
         user_org = _get_user_org_id(current_user)
-        if organization_id is not None and user_org is not None and organization_id == user_org:
-            return True
+        if organization_id is not None and user_org is not None:
+            if organization_id == user_org:
+                return True
+            if db is not None:
+                org_ids = _resolve_subtree_org_ids(current_user, db)
+                if org_ids and organization_id in org_ids:
+                    return True
     raise HTTPException(status_code=403, detail=error_message)
 
 

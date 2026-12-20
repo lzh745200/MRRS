@@ -17,6 +17,7 @@ from app.core.errors import AppError
 from app.core.security import get_current_user
 from app.models import Base
 from app.models.school import (
+    ScholarshipStatus,
     ScholarshipStudent,
     School,
     SchoolAttachment,
@@ -872,11 +873,20 @@ class TestScholarshipStudents:
         assert resp.json()["message"] == "创建成功"
 
     def test_create_student_with_status(self, auth_setup, school, db_session):
+        """R2：客户端传 approved 也恒落 pending（审批门禁不可绕过）"""
         resp = auth_setup.post(
             P(f"/schools/{school.id}/scholarship-students"),
             json={"student_name": "李四", "status": "approved"},
         )
         assert resp.status_code == 200
+        assert resp.json()["data"]["status"] == "pending"
+        db_session.expire_all()
+        stu = (
+            db_session.query(ScholarshipStudent)
+            .filter(ScholarshipStudent.student_name == "李四")
+            .one()
+        )
+        assert stu.status == ScholarshipStatus.PENDING
 
     def test_create_student_status_none(self, auth_setup, school, db_session):
         resp = auth_setup.post(
@@ -884,9 +894,15 @@ class TestScholarshipStudents:
             json={"student_name": "王五", "status": None},
         )
         assert resp.status_code == 200
+        assert resp.json()["data"]["status"] == "pending"
 
     def test_update_student(self, auth_setup, school, db_session):
-        stu = ScholarshipStudent(school_id=school.id, student_name="旧名", amount=500)
+        stu = ScholarshipStudent(
+            school_id=school.id,
+            student_name="旧名",
+            amount=500,
+            status=ScholarshipStatus.APPROVED,
+        )
         db_session.add(stu)
         db_session.commit()
         resp = auth_setup.put(
@@ -894,6 +910,99 @@ class TestScholarshipStudents:
             json={"student_name": "新名", "status": "disbursed"},
         )
         assert resp.status_code == 200
+        assert resp.json()["data"]["status"] == "disbursed"
+
+    def test_update_student_pending_to_approved_denied(self, auth_setup, school, db_session):
+        """R2：pending→approved 只能由审批回写，客户端 PUT 恒 403"""
+        stu = ScholarshipStudent(
+            school_id=school.id,
+            student_name="越权审批",
+            status=ScholarshipStatus.PENDING,
+        )
+        db_session.add(stu)
+        db_session.commit()
+        resp = auth_setup.put(
+            P(f"/schools/{school.id}/scholarship-students/{stu.id}"),
+            json={"status": "approved"},
+        )
+        assert resp.status_code == 403
+        db_session.expire_all()
+        assert db_session.get(ScholarshipStudent, stu.id).status == ScholarshipStatus.PENDING
+
+    def test_update_student_pending_to_disbursed_denied(self, auth_setup, school, db_session):
+        """pending 无任何允许迁移（覆盖空 frozenset 分支）"""
+        stu = ScholarshipStudent(
+            school_id=school.id,
+            student_name="跳步发放",
+            status=ScholarshipStatus.PENDING,
+        )
+        db_session.add(stu)
+        db_session.commit()
+        resp = auth_setup.put(
+            P(f"/schools/{school.id}/scholarship-students/{stu.id}"),
+            json={"status": "disbursed"},
+        )
+        assert resp.status_code == 403
+
+    def test_update_student_invalid_status_400(self, auth_setup, school, db_session):
+        stu = ScholarshipStudent(
+            school_id=school.id,
+            student_name="非法状态",
+            status=ScholarshipStatus.PENDING,
+        )
+        db_session.add(stu)
+        db_session.commit()
+        resp = auth_setup.put(
+            P(f"/schools/{school.id}/scholarship-students/{stu.id}"),
+            json={"status": "not-a-status"},
+        )
+        assert resp.status_code == 400
+
+    def test_update_student_same_status_noop(self, auth_setup, school, db_session):
+        """同值 status 视为无变更，放行（覆盖 target==current 分支）"""
+        stu = ScholarshipStudent(
+            school_id=school.id,
+            student_name="同值状态",
+            status=ScholarshipStatus.APPROVED,
+        )
+        db_session.add(stu)
+        db_session.commit()
+        resp = auth_setup.put(
+            P(f"/schools/{school.id}/scholarship-students/{stu.id}"),
+            json={"status": "approved"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["data"]["status"] == "approved"
+
+    def test_update_student_disbursed_to_completed(self, auth_setup, school, db_session):
+        stu = ScholarshipStudent(
+            school_id=school.id,
+            student_name="发放完成",
+            status=ScholarshipStatus.DISBURSED,
+        )
+        db_session.add(stu)
+        db_session.commit()
+        resp = auth_setup.put(
+            P(f"/schools/{school.id}/scholarship-students/{stu.id}"),
+            json={"status": "completed"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["data"]["status"] == "completed"
+
+    def test_update_student_disbursed_to_approved_denied(self, auth_setup, school, db_session):
+        """已发放不能回退为已批准（覆盖迁移白名单未命中的分支）"""
+        stu = ScholarshipStudent(
+            school_id=school.id,
+            student_name="状态回退",
+            status=ScholarshipStatus.DISBURSED,
+        )
+        db_session.add(stu)
+        db_session.commit()
+        resp = auth_setup.put(
+            P(f"/schools/{school.id}/scholarship-students/{stu.id}"),
+            json={"status": "approved"},
+        )
+        assert resp.status_code == 403
 
     def test_update_student_no_status(self, auth_setup, school, db_session):
         stu = ScholarshipStudent(school_id=school.id, student_name="NoStatus")
@@ -970,6 +1079,10 @@ class TestImportScholarshipStudents:
         data = resp.json()
         assert data["data"]["imported"] == 0
         assert len(data["data"]["errors"]) >= 1
+        # R2：异常原文不出站（只保留行号/提示，不含 int() 的原始报错）
+        joined = " ".join(data["data"]["errors"])
+        assert "invalid literal" not in joined
+        assert "Traceback" not in joined
 
     @patch("app.api.v1.school.os.unlink")
     def test_import_unlink_error(self, mock_unlink_inner, auth_setup, school):
@@ -988,6 +1101,20 @@ class TestImportScholarshipStudents:
             files={"file": ("ok.xlsx", io.BytesIO(xlsx_bytes), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
         )
         assert resp.status_code == 200
+
+
+# ══════════════════════════════════════════════════════════════
+#  _fmt_row_error helper (R2: 异常原文不出站)
+# ══════════════════════════════════════════════════════════════
+
+
+class TestFmtRowError:
+    def test_message_has_no_exception_detail(self):
+        from app.api.v1.school import _fmt_row_error
+
+        assert _fmt_row_error(7, "数据格式错误", "学校A") == "第7行(学校A): 数据格式错误"
+        # record_ident 缺省值分支
+        assert _fmt_row_error(3, "提示") == "第3行(?): 提示"
 
 
 # ══════════════════════════════════════════════════════════════

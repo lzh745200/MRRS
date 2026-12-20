@@ -1,6 +1,7 @@
 """覆盖补全：fund_budgets 备注列附件兼容读取 / funds 状态机红线 / policy 附件下载守卫。"""
 
 import json
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -117,6 +118,154 @@ class TestUpdateFundStatusGuard:
 
         assert resp["code"] == 200
         assert fund.status == "planned"
+
+
+# ===========================================================================
+# R2：审批中的经费关键字段冻结（funds.py update_fund / _has_pending_fund_approval）
+# ===========================================================================
+
+
+def _regular_user():
+    return SimpleNamespace(
+        id=2, username="villager", full_name="村民", role="user",
+        is_superuser=False, is_active=True, organization_id=2,
+    )
+
+
+def _pending_fund(**kw):
+    defaults = dict(
+        id=1, status="pending", name="旧经费", code="F-1",
+        amount=Decimal("100"), planned_amount=Decimal("100"),
+        approved_amount=None, allocated_amount=None, used_amount=None,
+        remaining_amount=None, fund_type="education", fund_source="military",
+        type="education", project_id=1, project_name="旧项目",
+        village_id=1, school_id=None, applicant="申请人", remarks="旧备注",
+    )
+    defaults.update(kw)
+    return SimpleNamespace(**defaults)
+
+
+class TestUpdateFundApprovalFreeze:
+    """审批中经费：非管理员改写金额/归属等关键字段 → 409，不落库。"""
+
+    @pytest.mark.parametrize("payload", [
+        {"amount": 1000},
+        {"amount": None},
+        {"planned_amount": 999},
+        {"approved_amount": 50},
+        {"allocated_amount": 50},
+        {"used_amount": 10},
+        {"remaining_amount": 5},
+        {"project_id": 2},
+        {"project_name": "新项目"},
+        {"village_id": 2},
+        {"school_id": 3},
+        {"fund_type": "industry"},
+        {"fund_source": "local"},
+        {"type": "industry"},
+        {"applicant": "别人"},
+    ])
+    def test_frozen_field_rejected_when_pending(self, payload):
+        db = _chained_db()
+        db.first.return_value = SimpleNamespace(id=9)
+        fund = _pending_fund()
+        with patch("app.api.v1.funds._get_fund_or_404", return_value=fund):
+            with pytest.raises(HTTPException) as ei:
+                update_fund(1, FundUpdate(**payload), _regular_user(), db)
+
+        assert ei.value.status_code == 409
+        assert "冻结" in ei.value.detail
+        db.add.assert_not_called()
+        db.commit.assert_not_called()
+
+    def test_rejection_leaves_values_untouched(self):
+        db = _chained_db()
+        db.first.return_value = SimpleNamespace(id=9)
+        fund = _pending_fund()
+        with patch("app.api.v1.funds._get_fund_or_404", return_value=fund):
+            with pytest.raises(HTTPException):
+                update_fund(1, FundUpdate(amount=99999), _regular_user(), db)
+        assert fund.amount == Decimal("100")
+
+    def test_pending_check_no_task_allows_update(self):
+        db = _chained_db()
+        db.first.return_value = None
+        fund = _pending_fund()
+        with (
+            patch("app.api.v1.funds._get_fund_or_404", return_value=fund),
+            patch("app.api.v1.funds._submit_fund_approval_task", return_value=7) as submit,
+        ):
+            resp = update_fund(
+                1, FundUpdate(amount=200, remarks="新备注"), _regular_user(), db
+            )
+        assert resp["code"] == 200
+        assert resp["data"] == {"id": 1, "approval_task_id": 7}
+        assert fund.amount == Decimal("200")
+        assert fund.remarks == "新备注"
+        submit.assert_called_once()
+        db.commit.assert_called()
+
+    def test_same_frozen_value_is_not_a_change(self):
+        db = _chained_db()
+        db.first.return_value = SimpleNamespace(id=9)
+        fund = _pending_fund()
+        with (
+            patch("app.api.v1.funds._get_fund_or_404", return_value=fund),
+            patch("app.api.v1.funds._has_pending_fund_approval") as has_pending,
+        ):
+            resp = update_fund(1, FundUpdate(amount=Decimal("100")), _regular_user(), db)
+        assert resp["code"] == 200
+        assert resp["message"] == "更新成功"
+        assert "data" not in resp
+        has_pending.assert_not_called()
+        db.commit.assert_not_called()
+
+    def test_non_frozen_field_allowed_during_pending(self):
+        db = _chained_db()
+        fund = _pending_fund()
+        with (
+            patch("app.api.v1.funds._get_fund_or_404", return_value=fund),
+            patch("app.api.v1.funds._has_pending_fund_approval") as has_pending,
+            patch("app.api.v1.funds._submit_fund_approval_task", return_value=8),
+        ):
+            resp = update_fund(1, FundUpdate(remarks="修订备注"), _regular_user(), db)
+        assert resp["code"] == 200
+        assert fund.remarks == "修订备注"
+        has_pending.assert_not_called()
+
+    def test_admin_bypasses_freeze(self):
+        db = _chained_db()
+        db.first.return_value = SimpleNamespace(id=9)
+        fund = _pending_fund()
+        with (
+            patch("app.api.v1.funds._get_fund_or_404", return_value=fund),
+            patch("app.api.v1.funds._has_pending_fund_approval") as has_pending,
+            patch("app.api.v1.funds._submit_fund_approval_task", return_value=9),
+        ):
+            resp = update_fund(1, FundUpdate(amount=500), _operator_user(), db)
+        assert resp["code"] == 200
+        assert float(fund.amount) == 500.0
+        has_pending.assert_not_called()
+
+    def test_missing_attribute_skipped(self):
+        db = _chained_db()
+        fund = SimpleNamespace(id=1, status="pending", name="最小对象")
+        with (
+            patch("app.api.v1.funds._get_fund_or_404", return_value=fund),
+            patch("app.api.v1.funds._has_pending_fund_approval") as has_pending,
+        ):
+            resp = update_fund(1, FundUpdate(amount=10), _regular_user(), db)
+        assert resp["code"] == 200
+        has_pending.assert_not_called()
+
+    def test_has_pending_fund_approval_true_and_false(self):
+        from app.api.v1.funds import _has_pending_fund_approval
+
+        db = _chained_db()
+        db.first.return_value = SimpleNamespace(id=1)
+        assert _has_pending_fund_approval(db, 1) is True
+        db.first.return_value = None
+        assert _has_pending_fund_approval(db, 1) is False
 
 
 # ===========================================================================

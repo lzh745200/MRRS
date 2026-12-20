@@ -926,6 +926,7 @@ async def create_project(
         user_id=current_user.id,
         username=getattr(current_user, "username", "系统"),
         detail="，".join(detail_parts),
+        commit=False,  # 与上方 Project/AuditLog 同事务统一提交（R2）
     )
 
     safe_commit(db)
@@ -1199,6 +1200,7 @@ async def delete_project(
         project.name,
         user_id=current_user.id,
         username=getattr(current_user, "username", "系统"),
+        commit=False,  # 与软删除变更同事务统一提交（R2）
     )
 
     safe_commit(db)

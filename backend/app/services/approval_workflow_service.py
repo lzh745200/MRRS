@@ -836,8 +836,9 @@ class ApprovalWorkflowService:
                 else:
                     failed.append({"id": tid, "reason": "任务状态不允许审批"})
             except Exception as e:
-                logger.warning(f"批量审批失败 task_id={tid}: {e}")
-                failed.append({"id": tid, "reason": str(e)})
+                logger.warning("批量审批失败 task_id=%s: %s", tid, e, exc_info=True)
+                # R2：异常原文不出站（failed[].reason 随响应返回前端），泛化文案 + 服务端日志留痕
+                failed.append({"id": tid, "reason": "审批执行失败，请稍后重试或联系管理员"})
         return {"success": success, "failed": failed}
 
     def auto_approve_all_pending(self, approver_id: int) -> Dict[str, Any]:

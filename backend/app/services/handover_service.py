@@ -650,9 +650,10 @@ def execute_handover(
         username=getattr(actor, "username", "系统"),
         detail=_audit_detail(snapshot, counts, total),
         attachments=json.dumps(snapshot, ensure_ascii=False),
+        commit=False,  # R2：归属变更/通知/审计日志同一事务边界提交
     )
-    if log is None:  # 防御：write_work_log 在 user_id 缺失时不提交 → 由本层兜底提交
-        safe_commit(db)
+    # write_work_log 在 commit=False（或 user_id 缺失返回 None）时都不提交，本层统一提交
+    safe_commit(db)
 
     return {
         "record_id": getattr(log, "id", None),

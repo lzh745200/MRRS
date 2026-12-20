@@ -93,9 +93,12 @@
           </el-col>
         </el-row>
         <el-form-item label="资助状态" prop="status">
-          <el-select v-model="form.status" style="width: 100%">
+          <!-- R2：状态由服务端/审批流程控制 —— 新建恒为待审批，故新增时禁选；
+               编辑时仅允许审批后的发放/完成推进（后端强校验，越权返回 403）。 -->
+          <el-select v-model="form.status" style="width: 100%" :disabled="!editingStudent">
             <el-option v-for="(label, val) in statusMap" :key="val" :label="label" :value="val" />
           </el-select>
+          <div class="status-hint">新建记录恒为「待审批」，审批通过后由审批中心回写状态</div>
         </el-form-item>
         <el-form-item label="资助原因">
           <el-input v-model="form.reason" type="textarea" :rows="2" placeholder="请输入资助原因" />
@@ -327,6 +330,14 @@ onMounted(() => {
 <style lang="scss" scoped>
 .school-scholarship-page {
   padding: 20px;
+}
+
+.status-hint {
+  width: 100%;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--color-text-secondary);
 }
 
 .page-header {

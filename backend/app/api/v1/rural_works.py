@@ -16,10 +16,18 @@ from app.core.exceptions import NotFoundException
 from app.core.response import ok_list
 from app.core.security import get_current_user
 from app.interfaces.schemas.responses import ResponseModel
+from app.models.rural_work import RuralWork
 from app.models.user import User
 from app.schemas.rural_work import (
     RuralWorkCreate,
     RuralWorkUpdate,
+)
+from app.services.approval_gate import (
+    DELETED_KEY,
+    apply_field_changes,
+    is_delete_marker,
+    open_change_approval,
+    requires_approval,
 )
 from app.services.approval_workflow_service import (
     ApprovalWorkflowService,
@@ -32,11 +40,84 @@ router = APIRouter(prefix="/rural-works", tags=["乡村工作"])
 
 
 def _apply_rural_work_approval_result(db, task) -> None:
-    """审批终态回写乡村工作（注册到 ApprovalWorkflowService）
+    """审批终态**真正回写**乡村工作（W27 真门禁，注册到 ApprovalWorkflowService）。
 
-    乡村工作无 pending 状态门，审批通过后无字段需回写；保留处理器接口便于后续扩展。
+    历史缺陷：本处理器是空实现 ``_ = (db, task)``，而变更在提交时已即时落库 ——
+    审批「通过/驳回」对乡村工作零效果（W26 检测 C2「审批伪闭环」）。现语义：
+
+    * 仅 ``approved`` 终态回写；驳回不做任何事（实体保持原值）；
+    * ``change_data`` 带删除标记（``__deleted__``）→ 按 ``ids``（批量）或
+      ``entity_id``（单条）物理删除（模型无软删列）；
+    * 否则把 ``change_data`` 中的可写字段写入实体（日期字符串转回 datetime）。
+
+    实体不存在（并发删除）→ 记 WARNING 放弃，不抛错。
     """
-    _ = (db, task)
+    if getattr(task, "status", None) != "approved":
+        return
+    data = getattr(task, "change_data", None) or {}
+    entity_id = getattr(task, "entity_id", None)
+
+    if is_delete_marker(data):
+        raw_ids = data.get("ids") or ([entity_id] if entity_id else [])
+        ids = []
+        for raw in raw_ids:
+            try:
+                ids.append(int(raw))
+            except (TypeError, ValueError):
+                continue
+        if not ids:
+            logger.warning(
+                "乡村工作审批回写：删除任务缺少有效 id（task=%s）",
+                getattr(task, "id", None),
+            )
+            return
+        db.query(RuralWork).filter(RuralWork.id.in_(ids)).delete(synchronize_session=False)
+        db.flush()
+        return
+
+    if not entity_id:
+        logger.warning(
+            "乡村工作审批回写：任务缺少 entity_id（task=%s）", getattr(task, "id", None)
+        )
+        return
+    work = db.query(RuralWork).filter(RuralWork.id == entity_id).first()
+    if work is None:
+        logger.warning(
+            "乡村工作审批回写：记录不存在，放弃（work_id=%s task=%s）",
+            entity_id,
+            getattr(task, "id", None),
+        )
+        return
+    changes = dict(data)
+    for field in ("start_date", "end_date"):
+        value = changes.get(field)
+        if isinstance(value, str):
+            try:
+                changes[field] = datetime.fromisoformat(value)
+            except ValueError:
+                # 非法日期不写入（保留原值），避免审批回写把库内日期清空
+                changes.pop(field, None)
+    applied = apply_field_changes(work, changes)
+    if applied == 0:
+        logger.info(
+            "乡村工作审批回写：无字段需要应用（work_id=%s task=%s）",
+            entity_id,
+            getattr(task, "id", None),
+        )
+    db.flush()
+
+
+def _approval_change_data(data) -> dict:
+    """把更新入参转为审批 ``change_data``（JSON 列可序列化）。"""
+    if hasattr(data, "model_dump"):
+        payload = data.model_dump(exclude_unset=True)
+    else:
+        payload = dict(data or {})
+    for key in ("start_date", "end_date"):
+        value = payload.get(key)
+        if isinstance(value, datetime):
+            payload[key] = value.isoformat()
+    return payload
 
 
 ApprovalWorkflowService.register_entity_apply_handler("rural_work", _apply_rural_work_approval_result)
@@ -196,26 +277,45 @@ async def update_rural_work(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """更新乡村工作"""
+    """更新乡村工作
+
+    W27 真门禁：非管理员的变更**不落库**，只登记待审批任务，审批通过后由
+    ``_apply_rural_work_approval_result`` 写入；管理员直通（单机运维闭环）。
+    """
     service = RuralWorkService(db)
     old = service.get_rural_work_by_id(work_id, current_user=current_user)
+    if not old:
+        raise NotFoundException("工作不存在")
+
+    # ── W27 真门禁：非管理员不落库，只登记待审批变更 ──
+    if requires_approval(current_user):
+        pending_task_id = open_change_approval(
+            db,
+            current_user=current_user,
+            entity_type="rural_work",
+            entity_id=work_id,
+            title=f"乡村工作变更：{old.get('name') or f'#{work_id}'}",
+            change_data=_approval_change_data(data),
+            original_data=old,
+        )
+        return ResponseModel(
+            code=200,
+            data={
+                "id": work_id,
+                "approval_task_id": pending_task_id,
+                "pending_approval": True,
+            },
+            message="变更已提交审批，审批通过后生效",
+        )
+
     try:
         work = service.update_rural_work(work_id, data, current_user.id, current_user=current_user)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     if not work:
         raise NotFoundException("工作不存在")
-    # 数据变更自动创建审批任务：乡村工作修改进入待审批板块（含变更对比）
-    approval_task_id = submit_entity_change_approval(
-        db,
-        entity_type="rural_work",
-        entity_id=work_id,
-        submitter_id=current_user.id,
-        title=f"乡村工作变更：{work.get('name') or f'#{work_id}'}",
-        change_data=work,
-        original_data=old,
-    )
-    work["approval_task_id"] = approval_task_id
+    # W27：管理员直通路径不再创建审批任务 —— 变更已生效，再建任务只会产生
+    # 「已通过但无事可做」的伪任务（W26 检测 C2）。
     return ResponseModel(code=200, data=work, message="更新成功")
 
 
@@ -229,22 +329,40 @@ async def delete_rural_work(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """删除乡村工作"""
+    """删除乡村工作
+
+    W27 真门禁：非管理员的删除**不落库**，只登记待审批任务，审批通过后由
+    ``_apply_rural_work_approval_result`` 物理删除；管理员直通。
+    """
     service = RuralWorkService(db)
     old = service.get_rural_work_by_id(work_id, current_user=current_user)
+    if not old:
+        raise NotFoundException("工作不存在")
+
+    if requires_approval(current_user):
+        pending_task_id = open_change_approval(
+            db,
+            current_user=current_user,
+            entity_type="rural_work",
+            entity_id=work_id,
+            title=f"乡村工作删除：{old.get('name') or f'#{work_id}'}",
+            change_data={DELETED_KEY: True, "name": old.get("name")},
+            original_data=old,
+        )
+        return ResponseModel(
+            code=200,
+            data={
+                "id": work_id,
+                "approval_task_id": pending_task_id,
+                "pending_approval": True,
+            },
+            message="删除已提交审批，审批通过后生效",
+        )
+
     result = service.delete_rural_work(work_id, current_user.id, current_user=current_user)
     if not result:
         raise NotFoundException("工作不存在")
-    # 数据变更自动创建审批任务：乡村工作删除进入待审批板块
-    submit_entity_change_approval(
-        db,
-        entity_type="rural_work",
-        entity_id=work_id,
-        submitter_id=current_user.id,
-        title=f"乡村工作删除：{(old or {}).get('name') or f'#{work_id}'}",
-        change_data={"deleted": True, "name": (old or {}).get("name")},
-        original_data=old,
-    )
+    # W27：管理员直通不建伪任务；审计由 service 内的 write_work_log 承担。
     return ResponseModel(code=200, message="删除成功")
 
 
@@ -265,6 +383,31 @@ async def batch_delete_rural_works(
     ids: List[int] = payload.get("ids", []) if isinstance(payload, dict) else []
     if not ids:
         return ResponseModel(code=200, data={"deleted": 0}, message="无待删除记录")
+
+    # W27 真门禁：非管理员不落库，只登记一条待审批批量删除任务
+    if requires_approval(current_user):
+        pending_task_id = open_change_approval(
+            db,
+            current_user=current_user,
+            entity_type="rural_work",
+            entity_id=0,
+            title=f"乡村工作批量删除：{len(ids)} 条",
+            change_data={
+                DELETED_KEY: True,
+                "ids": ids,
+                "deleted_count": len(ids),
+            },
+        )
+        return ResponseModel(
+            code=200,
+            data={
+                "deleted": 0,
+                "approval_task_id": pending_task_id,
+                "pending_approval": True,
+            },
+            message="批量删除已提交审批，审批通过后生效",
+        )
+
     service = RuralWorkService(db)
     deleted = service.batch_delete(ids, current_user=current_user)
 
@@ -280,17 +423,7 @@ async def batch_delete_rural_works(
     except Exception:
         logger.debug("记录工作日志失败")
 
-    # 数据变更自动创建审批任务：批量删除进入待审批板块（审计留痕）
-    approval_task_id = submit_entity_change_approval(
-        db,
-        entity_type="rural_work",
-        entity_id=0,
-        submitter_id=current_user.id,
-        title=f"乡村工作批量删除：{deleted} 条",
-        change_data={"deleted": True, "deleted_count": deleted, "ids": ids},
-    )
-
+    # W27：管理员直通不建伪任务；审计由上方 write_work_log 承担。
     return ResponseModel(
-        code=200, data={"deleted": deleted, "approval_task_id": approval_task_id},
-        message=f"成功删除{deleted}条记录",
+        code=200, data={"deleted": deleted}, message=f"成功删除{deleted}条记录"
     )

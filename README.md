@@ -1,11 +1,11 @@
 # 帮扶管理信息系统
 
-> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.9
+> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.10
 
-![Version](https://img.shields.io/badge/version-1.19.9-blue)
+![Version](https://img.shields.io/badge/version-1.19.10-blue)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20ARM64-orange)
-![Tests](https://img.shields.io/badge/tests-24%2C244-brightgreen)
+![Tests](https://img.shields.io/badge/tests-24%2C309-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
 
 ## 本版亮点（v1.19.8）
@@ -439,7 +439,7 @@
 
 | 指标 | 结果 |
 |------|------|
-| 后端测试 | **16,534 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
+| 后端测试 | **16,683 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
 | 前端测试 | **7,710 passed**（356 个 `.test.ts`），0 失败 |
 | 后端覆盖率 | **100%**（可覆盖集口径，门禁 `backend/.coveragerc` fail_under=100） |
 | 分支覆盖 | **100%**（`.coveragerc` `branch=True` 严格门禁 + 棘轮基线 100.0） |

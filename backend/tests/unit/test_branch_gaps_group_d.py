@@ -202,13 +202,15 @@ class TestRbacUpdateRoleBranches:
         role = SimpleNamespace(id="r1", name="RoleA", description="d", is_active=True)
         sess = MagicMock()
         sess.query.return_value.filter.return_value.first.return_value = role
+        # 角色定义属全局配置，R2 起仅超级管理员可改（rbac._require_superuser）
+        superuser = SimpleNamespace(id=1, role="super_admin", is_superuser=True)
         with patch("app.api.v1.auth.rbac.TransactionManager") as tm:
             tm.transaction.return_value.__enter__.return_value = sess
             resp = await update_role(
                 role_id="r1",
                 role_data=RoleUpdate(name=None, description=None, is_active=None, permissions=None),
                 db=None,
-                current_user=None,
+                current_user=superuser,
             )
         # 字段全 None → 角色原样保留
         assert role.name == "RoleA"

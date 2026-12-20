@@ -135,7 +135,9 @@ class TestScholarshipImportMapping:
         body = resp.json()
         data = body.get("data") or body
         assert data.get("imported") == 0 and data.get("failed") == 1
-        assert "学校不存在" in str(data.get("errors"))
+        # R2：异常原文不出站（原「学校不存在或已停用: xxx」是异常文本，已改为通用提示）
+        assert "数据格式错误" in str(data.get("errors"))
+        assert "学校不存在" not in str(data.get("errors"))
 
 
 class TestLegacyScholarshipImportDeprecation:

@@ -93,7 +93,7 @@ class TestListVillagesYearStart:
 class TestUpdateVillageDictGuards:
     async def test_id_key_skipped_and_unknown_field_warned(self):
         # 覆盖 supported_village.py:860（id 键 continue）与 865（未知字段 warning 跳过）
-        village = SimpleNamespace(id=1, village_name="村A")
+        village = SimpleNamespace(id=1, village_name="村A", is_active=True)
         fake_data = SimpleNamespace(
             model_dump=lambda exclude_unset=False: {
                 "id": 999,          # 860：id 键跳过

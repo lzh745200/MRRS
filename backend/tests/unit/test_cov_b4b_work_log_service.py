@@ -25,3 +25,24 @@ class TestWriteWorkLogNoneUser:
         assert result is None
         db.add.assert_not_called()
         db.commit.assert_not_called()
+
+
+class TestWriteWorkLogCommitControl:
+    """R2：commit=False 只 flush 不提交，由调用方事务边界统一提交。"""
+
+    def test_commit_false_flushes_without_commit(self):
+        db = MagicMock()
+        result = write_work_log(
+            db, "project", "create", 1, "产业项目", user_id=1, commit=False
+        )
+        assert result is not None
+        db.add.assert_called_once()
+        db.flush.assert_called_once()
+        db.commit.assert_not_called()
+
+    def test_default_commits(self):
+        db = MagicMock()
+        result = write_work_log(db, "project", "create", 1, "产业项目", user_id=1)
+        assert result is not None
+        db.commit.assert_called_once()
+        db.flush.assert_not_called()

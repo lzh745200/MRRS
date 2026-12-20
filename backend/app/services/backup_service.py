@@ -115,6 +115,54 @@ def _current_key_fingerprint() -> Optional[str]:
         return None
 
 
+def _read_runtime_pii_secret() -> Optional[str]:
+    """读取运行时密钥存储里的 PII 密钥原文（不创建、不抛错）。
+
+    只用于「接管失败回滚」：恢复流程接管备份密钥前先记下旧值，若后续任一
+    步骤失败，可把运行时密钥写回接管前的状态，避免现场库被回滚到旧数据
+    却用着新密钥（敏感字段全部解不开）。ENCRYPTION_KEY 环境变量生效时
+    ``adopt_secret`` 会直接拒绝接管，不会进入回滚分支。
+    """
+    try:
+        from app.utils.runtime_secrets import get_secret
+
+        return (get_secret("PII_AESSIV_KEY") or "").strip() or None
+    except OSError:
+        # 只收窄到 OSError（权限/磁盘/只读盘都是它的子类）：读不到就按"无旧密钥"
+        # 处理，调用方据此跳过回滚，不会掩盖真正的编程错误。
+        logger.warning("读取运行时 PII 密钥失败，失败回滚可能不可用", exc_info=True)
+        return None
+
+
+def _restore_runtime_pii_secret(previous_secret: Optional[str]) -> bool:
+    """把运行时 PII 密钥写回接管前的值并清空派生缓存；失败返回 False。
+
+    绝不向外抛异常：调用方（恢复异常分支）正在执行回滚，若此处抛出会顶替真正的
+    失败原因、跳过 ``_rollback_to_snapshots``（生产库已替换却不再回滚）。
+    ``runtime_secrets.set_secret`` 的契约是任何写盘失败都包装为 ``RuntimeError``，
+    路径解析/读文件还可能直接抛 ``OSError``，故显式捕获这两种并降级为返回 False
+    + critical 日志（不用裸 ``except Exception``，避免掩盖真正的编程错误，
+    也守住 ``except Exception`` 技术债棘轮基线）。
+    """
+    if not previous_secret:
+        logger.critical("无法回滚 PII 密钥：未记录接管前的运行时密钥")
+        return False
+    try:
+        from app.core.pii_crypto import reset_key_cache
+        from app.utils.runtime_secrets import set_secret
+
+        set_secret("PII_AESSIV_KEY", previous_secret)
+        reset_key_cache()
+        logger.warning("已把运行时 PII 密钥回滚为接管前的值")
+        return True
+    except (OSError, RuntimeError):
+        logger.critical(
+            "回滚运行时 PII 密钥失败，旧密钥已留档于 pii-key-history，请人工恢复",
+            exc_info=True,
+        )
+        return False
+
+
 def _parse_backup_info(raw: Any) -> Optional[Dict[str, Any]]:
     """解析 ``backup_info.json``（兼容历史 ``str(dict)`` 写法）。
 
@@ -1166,27 +1214,48 @@ class BackupService:
         )
         secret = self._read_backup_pii_secret(restore_source)
         if secret:
-            try:
-                from app.core.pii_crypto import adopt_secret
+            from app.core.pii_crypto import _fingerprint_of, adopt_secret
 
-                new_fp = adopt_secret(secret)
-            except Exception as exc:  # noqa: BLE001 - 接管失败按原拒绝语义处理
-                logger.error("接管备份 PII 密钥失败: %s", exc)
-                raise BackupKeyMismatchError(
-                    _mismatch_message(backup_fp, current_fp),
-                    backup_fingerprint=backup_fp,
-                    current_fingerprint=current_fp,
-                ) from exc
-            if new_fp == backup_fp:
-                logger.info(
-                    "已接管备份包内的 PII 密钥（备份=%s，本机=%s）: %s",
-                    backup_fp, new_fp, filename,
+            if _fingerprint_of(secret) != backup_fp:
+                # 备份元数据自相矛盾（secret 实算指纹 ≠ 声明的 key_fingerprint）。
+                # 一定不能先调用 adopt_secret：那会先把本机密钥换掉，再走到下面的
+                # 拒绝/强制分支——现场库仍是旧密钥加密的，瞬间全部敏感字段不可读。
+                logger.warning(
+                    "备份包内 PII 密钥与备份记录指纹不一致，拒绝自动接管: %s", filename
                 )
-                return {
-                    "adopted": True,
-                    "backup_fingerprint": backup_fp,
-                    "current_fingerprint": new_fp,
-                }
+            else:
+                previous_secret = _read_runtime_pii_secret()
+                try:
+                    new_fp = adopt_secret(secret)
+                except Exception as exc:  # noqa: BLE001 - 接管失败按原拒绝语义处理
+                    logger.error("接管备份 PII 密钥失败: %s", exc)
+                    if previous_secret:
+                        _restore_runtime_pii_secret(previous_secret)
+                    raise BackupKeyMismatchError(
+                        _mismatch_message(backup_fp, current_fp),
+                        backup_fingerprint=backup_fp,
+                        current_fingerprint=current_fp,
+                    ) from exc
+                if new_fp == backup_fp:
+                    logger.info(
+                        "已接管备份包内的 PII 密钥（备份=%s，本机=%s）: %s",
+                        backup_fp, new_fp, filename,
+                    )
+                    # previous_secret 交给调用方：接管只是恢复流程的第一步，
+                    # 后面建快照/解包/校验/迁移任一步失败都必须把密钥换回去，
+                    # 否则现场库回到旧数据却用着新密钥（敏感字段全部不可读）。
+                    return {
+                        "adopted": True,
+                        "backup_fingerprint": backup_fp,
+                        "current_fingerprint": new_fp,
+                        "_previous_secret": previous_secret,
+                    }
+                # 指纹自洽校验已通过但仍出现不一致（例如 adopt 被替换/patch）：
+                # 回滚本机密钥后再走强制/拒绝分支，绝不让本机停留在未验证的新密钥上。
+                logger.error(
+                    "接管后的 PII 密钥指纹仍与备份不一致，已回滚本机密钥: %s", filename
+                )
+                _restore_runtime_pii_secret(previous_secret)
         if allow_key_mismatch:
             logger.warning(
                 "备份密钥指纹与本机不一致（备份=%s，本机=%s），已按强制恢复继续: %s",
@@ -1272,12 +1341,21 @@ class BackupService:
         # 审计 P1-1：是否已真正替换生产库。仅当替换发生后才允许在异常路径回滚，
         # 否则 zip 损坏/缺库/schema 版本过高时会对未改动的现场库做无意义回滚。
         self._db_replaced = False
+        # 必须在 try 之前初始化：闸门自身抛错时 except 分支仍要读它，
+        # 否则 NameError 会顶替掉真正的 409/失败原因。
+        adopted_previous_secret: Optional[str] = None
 
         try:
             # 密钥一致性闸门（批次 2）：**必须在建快照与覆盖生产库之前**。
             # 不一致且未强制 → 抛 BackupKeyMismatchError，现场库一个字节都不动。
             key_mismatch = self._enforce_key_fingerprint(
                 restore_source, backup_file_path, allow_key_mismatch, operator
+            )
+            # 接管成功后必须记住旧密钥：密钥接管发生在建快照/解包/校验/迁移**之前**，
+            # 任一步失败都要把密钥换回去，否则现场库仍是旧密钥加密的旧数据、
+            # 当前生效密钥却已是备份里的新密钥 —— 敏感字段全部不可读。
+            adopted_previous_secret = (
+                key_mismatch.pop("_previous_secret", None) if key_mismatch else None
             )
 
             # 快照必须建在 try 内：否则它在磁盘写满/文件被占用时抛错，
@@ -1323,11 +1401,18 @@ class BackupService:
                     "必要时从含 uploads 的备份恢复。"
                 )
             if key_mismatch:
-                # 让调用方/前端能明确区分「强制的跨密钥恢复」与普通恢复
+                # 让调用方/前端能明确区分「自动接管备份内密钥」「强制的跨密钥恢复」
+                # 与普通恢复：接管成功时备份密钥已生效，敏感字段可正常读取，
+                # 不能再沿用"跨密钥、敏感字段可能不可读"的误导文案。
                 result["key_mismatch"] = key_mismatch
-                result["message"] = (
-                    "系统恢复成功（已按强制方式跨密钥恢复，敏感字段可能不可读）"
-                )
+                if key_mismatch.get("adopted"):
+                    result["message"] = (
+                        "系统恢复成功（已自动接管备份包内的 PII 密钥，敏感字段可正常读取）"
+                    )
+                else:
+                    result["message"] = (
+                        "系统恢复成功（已按强制方式跨密钥恢复，敏感字段可能不可读）"
+                    )
             # 短期项 7（2026-11-01）：业务指标 —— 恢复成功次数进 /system/metrics
             from app.core import business_metrics
 
@@ -1336,10 +1421,17 @@ class BackupService:
 
         except BackupKeyMismatchError:
             # 拒绝发生在任何写操作之前：无需回滚，保留原始异常类型与中文提示
-            # （被下方通用分支包装成 BackupRestoreError 会丢掉 409 语义）
+            # （被下方通用分支包装成 BackupRestoreError 会丢掉 409 语义）。
+            # 闸门内部已自行回滚接管失败的密钥；此处仅兜底"接管成功但随后
+            # 仍判不一致"的极端分支，确保现场密钥不会停留在未验证的新值上。
+            if adopted_previous_secret:
+                _restore_runtime_pii_secret(adopted_previous_secret)
             raise
 
         except Exception as e:
+            # 密钥已接管但恢复失败 → 先把 PII 密钥换回接管前的值，与数据回滚保持一致。
+            if adopted_previous_secret:
+                _restore_runtime_pii_secret(adopted_previous_secret)
             if getattr(self, "_db_replaced", False):
                 self._rollback_to_snapshots(snapshot_db_path, snapshot_uploads_dir)
                 raise BackupRestoreError(f"恢复失败，已回滚到原始状态: {e}")

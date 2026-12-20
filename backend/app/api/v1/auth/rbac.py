@@ -8,14 +8,16 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import func as sa_func
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.response import success_response
 from app.core.security import get_current_user, require_admin
+from app.core.permission_utils import is_superuser
 from app.models.rbac import RbacRole, RolePermission, UserRole
 from app.models.user import User
-from app.core.transaction import TransactionManager
+from app.core.transaction import TransactionManager, safe_commit
 from app.services.rbac_service import Permission, rbac_service
 from app.utils.audit_logger import AuditAction, AuditLevel, AuditLogger
 from app.utils.pagination import clamp_offset_limit
@@ -27,6 +29,23 @@ logger = __import__("logging").getLogger(__name__)
 #: users.role 的四个系统角色值（core.constants.PRACTICAL_ROLES 同口径）。
 #: RBAC 自建角色不得占用这些名称/编码，否则「角色名」与账号角色语义混淆。
 _RESERVED_ROLE_VALUES = frozenset({"super_admin", "admin", "user", "viewer"})
+
+
+def _require_superuser(current_user) -> None:
+    """角色定义属全局配置，仅超级管理员可增删改。"""
+    if not is_superuser(current_user):
+        raise HTTPException(status_code=403, detail="仅超级管理员可管理角色定义")
+
+
+def _ensure_target_user_in_org(db: Session, current_user, target_user_id) -> None:
+    """非超管授权/撤销权限前，校验目标用户存在且与操作者同组织（fail-closed）。"""
+    if is_superuser(current_user):
+        return
+    org_id = getattr(current_user, "organization_id", None)
+    target = db.query(User).filter(User.id == target_user_id).first() if org_id is not None else None
+    target_org = getattr(target, "organization_id", None) if target is not None else None
+    if org_id is None or target is None or target_org is None or target_org != org_id:
+        raise HTTPException(status_code=403, detail="无权操作其他组织的用户")
 
 
 def _assert_role_not_reserved(name=None, code=None, current_name=None, current_code=None) -> None:
@@ -157,6 +176,11 @@ async def check_permission(
         resource_id=request.resource_id,
         db=db,
     )
+    try:
+        safe_commit(db)
+    except SQLAlchemyError:
+        # 访问日志落库失败（磁盘满/锁超时等）不得影响权限判定响应
+        logger.error("RBAC 权限检查访问日志落库失败", exc_info=True)
 
     return success_response(
         has_permission=has_permission,
@@ -208,6 +232,7 @@ async def create_role(
     current_user=Depends(require_admin()),
 ):
     """创建角色（具有事务原子性）"""
+    _require_superuser(current_user)
     _assert_role_not_reserved(name=role_data.name, code=role_data.code)
     with TransactionManager.transaction(db) as sess:
         role_id = await rbac_service.create_role(
@@ -278,6 +303,7 @@ async def update_role(
     current_user=Depends(require_admin()),
 ):
     """更新角色（具有事务原子性）"""
+    _require_superuser(current_user)
     with TransactionManager.transaction(db) as sess:
         role = sess.query(RbacRole).filter(RbacRole.id == role_id).first()
         if not role:
@@ -328,6 +354,7 @@ async def delete_role(
     current_user=Depends(require_admin()),
 ):
     """删除角色（具有事务原子性，系统角色不可删除）"""
+    _require_superuser(current_user)
     with TransactionManager.transaction(db) as sess:
         role = sess.query(RbacRole).filter(RbacRole.id == role_id).first()
         if not role:
@@ -380,6 +407,7 @@ async def assign_role(
     current_user=Depends(require_admin()),
 ):
     """分配角色给用户（具有事务原子性）"""
+    _ensure_target_user_in_org(db, current_user, assignment.user_id)
     with TransactionManager.transaction(db) as sess:
         result = await rbac_service.assign_role(
             user_id=str(assignment.user_id),
@@ -415,6 +443,7 @@ async def revoke_role(
     current_user=Depends(require_admin()),
 ):
     """撤销用户角色（具有事务原子性）"""
+    _ensure_target_user_in_org(db, current_user, revoke.user_id)
     with TransactionManager.transaction(db) as sess:
         success = await rbac_service.revoke_role(
             user_id=str(revoke.user_id), role_id=revoke.role_id, db=sess,
@@ -440,6 +469,7 @@ async def grant_permission(
     current_user=Depends(require_admin()),
 ):
     """直接授予用户权限（支持批量，具有事务原子性）"""
+    _ensure_target_user_in_org(db, current_user, grant.user_id)
     with TransactionManager.transaction(db) as sess:
         result = await rbac_service.grant_permissions_batch(
             user_id=str(grant.user_id),
@@ -478,6 +508,7 @@ async def revoke_permission(
     current_user=Depends(require_admin()),
 ):
     """批量撤销用户权限（具有事务原子性）"""
+    _ensure_target_user_in_org(db, current_user, revoke.user_id)
     with TransactionManager.transaction(db) as sess:
         revoked, failed = await rbac_service.revoke_permissions_batch(
             user_id=str(revoke.user_id),
@@ -510,6 +541,7 @@ async def save_permissions(
     current_user=Depends(require_admin()),
 ):
     """原子性保存用户权限——在单个事务内完成撤销 + 授予（具有事务原子性）"""
+    _ensure_target_user_in_org(db, current_user, grant.user_id)
     with TransactionManager.transaction(db) as sess:
         result = await rbac_service.save_permissions(
             user_id=str(grant.user_id),
