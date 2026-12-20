@@ -804,6 +804,11 @@ function applyPreset(preset: AuthzPreset): void {
   }
   appliedPresetLabel.value = preset.label
   appliedPreset.value = preset
+  // 模板与账号默认角色联动：仅改尚未填写用户名的草稿账号，已手填的账号保持原角色
+  const defaultRole = preset.key === 'business_edit' ? 'user' : 'admin'
+  for (const account of exportForm.accounts) {
+    if (!account.username) account.role = defaultRole
+  }
 }
 
 /** 当前实际“已按只读授权”的不可编辑页面：已选为只读，或当前预设 readonly_keys 声明的只读页 */

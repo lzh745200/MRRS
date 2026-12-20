@@ -33,6 +33,15 @@ const authzCatalog = vi.hoisted(() => ({
       view_count: 1,
       readonly_keys: ['dashboard'],
     },
+    {
+      key: 'business_edit',
+      label: '业务员（推荐）',
+      description: '业务页面',
+      grants: { projects: 'edit', dashboard: 'view' },
+      edit_count: 1,
+      view_count: 1,
+      readonly_keys: ['dashboard'],
+    },
   ],
   pages: [
     {
@@ -947,5 +956,22 @@ describe('只读授权提示按实际选择/预设口径展示', () => {
     expect(vm.readonlyPageCount).toBe(1)
     expect(vm.readonlyPageLabels).toBe('工作台')
     expect(vm.readonlyHint).toContain('已选授权包含 1 个仅支持只读的页面')
+  })
+})
+
+describe('模板与账号默认角色联动', () => {
+  it('业务员模板把未填写的草稿账号默认角色设为 user；已填账号保持不变', async () => {
+    const { vm } = await mountAndOpen()
+    vm.exportForm.accounts[0] = { ...vm.exportForm.accounts[0], username: '', role: 'admin' }
+    vm.exportForm.accounts.push({
+      ...vm.exportForm.accounts[0],
+      username: 'existing',
+      role: 'admin',
+    })
+    const business = vm.authzCatalog.presets.find((p: any) => p.key === 'business_edit')
+    vm.applyPreset(business)
+    await flushPromises()
+    expect(vm.exportForm.accounts[0].role).toBe('user')
+    expect(vm.exportForm.accounts[1].role).toBe('admin')
   })
 })
