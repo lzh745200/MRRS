@@ -738,7 +738,15 @@ async function confirmRestore(options: { forceKeyMismatch?: boolean } = {}) {
       force
     )
     if (res?.success !== false) {
-      ElMessage.success('系统恢复成功，请重新登录')
+      if (res?.data?.pii_key_unverified === true) {
+        // 旧格式备份无 PII 密钥指纹：后端已兼容放行，但必须让用户看见"敏感字段可能
+        // 不可读"的风险（现场 2026-12-21 事故：整库恢复后密码与密文全不可用却只提示成功）。
+        ElMessage.warning(
+          res?.data?.message || '系统恢复成功，但该备份未携带 PII 密钥指纹，无法校验密钥一致性'
+        )
+      } else {
+        ElMessage.success('系统恢复成功，请重新登录')
+      }
       restoreDialogVisible.value = false
       keyMismatchDetail.value = ''
       restoreForm.value.allowKeyMismatch = false
@@ -812,7 +820,14 @@ async function confirmImportRestore(options: { forceKeyMismatch?: boolean } = {}
       force
     )
     if (res?.success !== false) {
-      ElMessage.success('导入恢复成功，系统将重新登录')
+      if (res?.data?.pii_key_unverified === true) {
+        // 同 confirmRestore：旧格式备份无指纹时必须显式告警，不能只提示"导入恢复成功"
+        ElMessage.warning(
+          res?.data?.message || '导入恢复成功，但该备份未携带 PII 密钥指纹，无法校验密钥一致性'
+        )
+      } else {
+        ElMessage.success('导入恢复成功，系统将重新登录')
+      }
       importDialogVisible.value = false
       importFile.value = null
       importFileList.value = []

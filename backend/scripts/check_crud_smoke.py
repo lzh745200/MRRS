@@ -16,7 +16,7 @@ check_endpoint_500.py 只发 GET，且大量端点在鉴权通过后就立刻返
 - 帮扶村 / 项目 / 政策 的 创建 → 详情 → 更新 → 软删 → 列表消失（帮扶村另验重复删除 409）；
 - 文件上传 → 静态路径回读（字节级一致）；
 - 报表导出（真实 xlsx，校验 ZIP 魔数）；
-- 备份 创建 → 列表可见 → 完整性校验（database_verified）→ 删除 → 列表消失；
+- 备份 创建 → 列表可见 → 加密备份校验契约（encrypted + file_hash）→ 删除 → 列表消失；
 - 备份恢复 建标记村 → 备份 → 改名 → 从该备份恢复（维护窗口）→ 回读原名（备份恢复闭环）；
 - 组织 创建（行政区划编码校验）→ 管理员绑定组织（数据包按组织隔离的前提）；
 - 数据包 导出 → 下载 zip（PK 魔数）→ 回传导入（校验通过）→ 确认导入（导入导出闭环）；
@@ -201,19 +201,20 @@ class HttpClient:
         data: Optional[bytes] = None,
         content_type: Optional[str] = None,
         timeout: Optional[float] = None,
+        headers: Optional[Dict[str, str]] = None,
     ) -> Response:
-        headers: Dict[str, str] = {}
+        req_headers: Dict[str, str] = dict(headers or {})
         if data is not None and content_type:
-            headers["Content-Type"] = content_type
+            req_headers["Content-Type"] = content_type
         if self.token:
-            headers["Authorization"] = "Bearer " + self.token
+            req_headers["Authorization"] = "Bearer " + self.token
         if method.upper() not in SAFE_METHODS:
             if self.csrf_token:
-                headers[CSRF_HEADER] = self.csrf_token
+                req_headers[CSRF_HEADER] = self.csrf_token
             cookies = self._cookie_header()
             if cookies:
-                headers["Cookie"] = cookies
-        request = urllib.request.Request(self.base_url + path, data=data, method=method, headers=headers)
+                req_headers["Cookie"] = cookies
+        request = urllib.request.Request(self.base_url + path, data=data, method=method, headers=req_headers)
         try:
             with urllib.request.urlopen(request, timeout=timeout or self.timeout) as resp:
                 response = Response(resp.status, resp.read(), {k.lower(): v for k, v in resp.headers.items()})
@@ -226,25 +227,61 @@ class HttpClient:
         self._absorb_cookies(response.headers)
         return response
 
-    def request(self, method: str, path: str, payload: Any = None, timeout: Optional[float] = None) -> Response:
+    def request(
+        self,
+        method: str,
+        path: str,
+        payload: Any = None,
+        timeout: Optional[float] = None,
+        headers: Optional[Dict[str, str]] = None,
+    ) -> Response:
         data = None
         content_type = None
         if payload is not None:
             data = json.dumps(payload).encode("utf-8")
             content_type = "application/json"
-        return self.send(method, path, data=data, content_type=content_type, timeout=timeout)
+        return self.send(
+            method,
+            path,
+            data=data,
+            content_type=content_type,
+            timeout=timeout,
+            headers=headers,
+        )
 
-    def get(self, path: str, timeout: Optional[float] = None) -> Response:
-        return self.request("GET", path, timeout=timeout)
+    def get(
+        self,
+        path: str,
+        timeout: Optional[float] = None,
+        headers: Optional[Dict[str, str]] = None,
+    ) -> Response:
+        return self.request("GET", path, timeout=timeout, headers=headers)
 
-    def post(self, path: str, payload: Any = None, timeout: Optional[float] = None) -> Response:
-        return self.request("POST", path, payload, timeout=timeout)
+    def post(
+        self,
+        path: str,
+        payload: Any = None,
+        timeout: Optional[float] = None,
+        headers: Optional[Dict[str, str]] = None,
+    ) -> Response:
+        return self.request("POST", path, payload, timeout=timeout, headers=headers)
 
-    def put(self, path: str, payload: Any = None, timeout: Optional[float] = None) -> Response:
-        return self.request("PUT", path, payload, timeout=timeout)
+    def put(
+        self,
+        path: str,
+        payload: Any = None,
+        timeout: Optional[float] = None,
+        headers: Optional[Dict[str, str]] = None,
+    ) -> Response:
+        return self.request("PUT", path, payload, timeout=timeout, headers=headers)
 
-    def delete(self, path: str, timeout: Optional[float] = None) -> Response:
-        return self.request("DELETE", path, timeout=timeout)
+    def delete(
+        self,
+        path: str,
+        timeout: Optional[float] = None,
+        headers: Optional[Dict[str, str]] = None,
+    ) -> Response:
+        return self.request("DELETE", path, timeout=timeout, headers=headers)
 
     def upload(
         self,
@@ -755,11 +792,23 @@ def scenario_backup(client: HttpClient, steps: List[Step]) -> None:
     )
     verify_data = data_of(verified)
     expect(isinstance(verify_data, dict), "备份校验响应缺少 data：%s" % verified.text[:200])
+    # 立即项（2026-11-01）：API 创建的手动备份默认平台密钥加密，verify 不持有
+    # 解密口令，只返回 encrypted 标记 + 文件哈希并提示改走恢复流程；真正的
+    # 数据库完整性由下一场景「备份恢复」整链路验证（解密→恢复→回读）。
     expect(
-        verify_data.get("status") == "ok" and verify_data.get("database_verified") is True,
-        "备份完整性校验未通过：%s" % verified.text[:300],
+        verify_data.get("encrypted") is True,
+        "加密备份校验未标记 encrypted：%s" % verified.text[:300],
     )
-    record(steps, "备份完整性校验（database_verified）")
+    expect(
+        isinstance(verify_data.get("file_hash"), str) and bool(verify_data["file_hash"]),
+        "加密备份校验响应缺少文件哈希：%s" % verified.text[:300],
+    )
+    expect(
+        verify_data.get("status") == "error"
+        and "恢复流程" in str(verify_data.get("message") or ""),
+        "加密备份校验契约不符：%s" % verified.text[:300],
+    )
+    record(steps, "加密备份校验（encrypted + file_hash，提示通过恢复流程验证）")
 
     expect_status(client.delete("/api/v1/system/backup/" + quoted, timeout=180), (200,), "删除备份")
     expect(str(filename) not in _backup_names(client), "备份删除后列表仍可见：%s" % str(filename))
@@ -812,7 +861,14 @@ def scenario_restore(client: HttpClient, steps: List[Step]) -> None:
     record(steps, "恢复前改名 + 回读", renamed)
 
     restored = expect_status(
-        client.post("/api/v1/system/backup/restore", {"filename": str(filename)}, timeout=900),
+        client.post(
+            "/api/v1/system/backup/restore",
+            {"filename": str(filename)},
+            timeout=900,
+            # 恢复是高风险操作：require_confirm_password 要求当前账号密码走请求头
+            # （缺省返回 428 REAUTH_REQUIRED，前端据此弹二次确认后重放）。
+            headers={"X-Confirm-Password": ep.FACTORY_ADMIN_PASSWORD},
+        ),
         (200,),
         "从备份恢复",
     )

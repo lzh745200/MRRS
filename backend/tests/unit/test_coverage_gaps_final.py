@@ -322,6 +322,7 @@ class TestOrganizationEndpoints:
         org = _make_org(1)
         mock_q = MagicMock()
         mock_q.filter.return_value.order_by.return_value.all.return_value = [org]
+        mock_q.filter.return_value.group_by.return_value.all.return_value = [(1, 3)]
         mock_q.scalar.return_value = 0
         db.query.return_value = mock_q
         mock_export_svc = MagicMock()
@@ -331,6 +332,42 @@ class TestOrganizationEndpoints:
                  ExcelExportService=MagicMock(return_value=mock_export_svc))}):
             result = await export_organizations(current_user=user, db=db)
             assert result.status_code == 200
+            # 成员数由批量 GROUP BY 一次取回（避免 N+1）
+            kwargs = mock_export_svc.export_organizations.call_args.kwargs
+            assert kwargs["organizations"][0]["member_count"] == 3
+
+    async def test_export_organizations_empty_skips_member_query(self):
+        from app.api.v1.organization import export_organizations
+        db = _mock_db()
+        user = _make_user()
+        mock_q = MagicMock()
+        mock_q.filter.return_value.order_by.return_value.all.return_value = []
+        db.query.return_value = mock_q
+        mock_export_svc = MagicMock()
+        mock_export_svc.export_organizations.return_value = b"empty-excel"
+        with patch("app.services.export_service.ExcelExportService", return_value=mock_export_svc):
+            result = await export_organizations(current_user=user, db=db)
+            assert result.status_code == 200
+            kwargs = mock_export_svc.export_organizations.call_args.kwargs
+            assert kwargs["organizations"] == []
+        mock_q.filter.return_value.group_by.assert_not_called()
+
+    async def test_export_organizations_member_count_none_defaults_zero(self):
+        from app.api.v1.organization import export_organizations
+        db = _mock_db()
+        user = _make_user()
+        org = _make_org(2)
+        mock_q = MagicMock()
+        mock_q.filter.return_value.order_by.return_value.all.return_value = [org]
+        mock_q.filter.return_value.group_by.return_value.all.return_value = [(2, None)]
+        db.query.return_value = mock_q
+        mock_export_svc = MagicMock()
+        mock_export_svc.export_organizations.return_value = b"fake-excel"
+        with patch("app.services.export_service.ExcelExportService", return_value=mock_export_svc):
+            result = await export_organizations(current_user=user, db=db)
+            assert result.status_code == 200
+            kwargs = mock_export_svc.export_organizations.call_args.kwargs
+            assert kwargs["organizations"][0]["member_count"] == 0
 
     async def test_export_organizations_forbidden(self):
         from app.api.v1.organization import export_organizations

@@ -138,8 +138,8 @@ class TestVillageSectionImportRealWrite:
 
         wb = openpyxl.Workbook()
         ws = wb.active
-        ws.append(["总户数", "总人数"])
-        ws.append([120, 560])
+        ws.append(["总户数", "总人数", "常住人口"])
+        ws.append([120, 560, 500])
         buf = io.BytesIO()
         wb.save(buf)
 
@@ -154,6 +154,7 @@ class TestVillageSectionImportRealWrite:
         assert row is not None
         assert row.total_households == 120
         assert row.total_population == 560
+        assert row.resident_population == 500
 
     def test_section_import_unknown_key_400(self, client):
         c, db = client

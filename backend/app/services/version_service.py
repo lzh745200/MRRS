@@ -20,11 +20,18 @@ class VersionService:
     def __init__(self):
         self.base_dir = Path(__file__).parent.parent.parent
         self.version_file = self.base_dir / "version.json"
-        self.history_file = self.base_dir / "data" / "version_history.json"
         try:
+            # 打包态（PyInstaller onedir）base_dir 位于只读的 _internal 下，
+            # 现场实测 `Permission denied: .../_internal/data` —— 版本历史必须落在
+            # 可写的数据目录（与 runtime_secrets / 备份 / 上传同源解析）。
+            from app.utils.paths import get_data_path
+
+            self.history_file = get_data_path("version_history.json")
             self.history_file.parent.mkdir(parents=True, exist_ok=True)
         except Exception as e:
             logger.warning(f"创建版本历史目录失败: {e}")
+            # 兜底：解析失败时退回源码目录（开发态等价；打包态仍只读，后续写入按既有降级处理）
+            self.history_file = self.base_dir / "data" / "version_history.json"
 
         # 当前版本信息
         self.current_version = self._load_current_version()

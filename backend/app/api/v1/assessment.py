@@ -69,10 +69,13 @@ async def get_village_scores(
 
     village_ids = [v.id for v in villages]
 
-    # 批量查询所有村庄的收入数据（最近两年）
+    # 批量查询目标年度及上一年度收入数据（避免全历史加载；评分仅使用目标年与上一年）
     incomes_query = (
         db.query(VillageIncome)
-        .filter(VillageIncome.supported_village_id.in_(village_ids))
+        .filter(
+            VillageIncome.supported_village_id.in_(village_ids),
+            VillageIncome.year.in_([target_year, target_year - 1]),
+        )
         .order_by(VillageIncome.supported_village_id, VillageIncome.year.desc())
         .all()
     )

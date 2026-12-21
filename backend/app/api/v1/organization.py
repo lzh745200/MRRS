@@ -31,6 +31,7 @@ from ...services.organization_code_service import (
     OrganizationCodeService,
 )
 from ...services.organization_service import OrganizationService
+from app.core.async_utils import run_in_thread
 from app.core.transaction import safe_commit
 from app.services.work_log_service import write_work_log
 from app.core.response import success_response
@@ -464,16 +465,25 @@ async def export_organizations(
 
         orgs = query.order_by(Organization.sort_order, Organization.id).all()
 
+        # 成员数一次性 GROUP BY 批量统计，避免逐组织 COUNT 的 N+1 查询
+        org_ids = [org.id for org in orgs]
+        member_counts: dict[int, int] = {}
+        if org_ids:
+            member_rows = (
+                db.query(User.organization_id, func.count(User.id))
+                .filter(
+                    User.organization_id.in_(org_ids),
+                    User.is_active == True,  # noqa: E712
+                )
+                .group_by(User.organization_id)
+                .all()
+            )
+            member_counts = {row[0]: int(row[1] or 0) for row in member_rows}
+
         # 构建导出数据
         export_data = []
         for org in orgs:
-            # 查询成员数
-            member_count = (
-                db.query(func.count(User.id))
-                .filter(User.organization_id == org.id, User.is_active == True)  # noqa: E712
-                .scalar()
-                or 0
-            )
+            member_count = member_counts.get(org.id, 0)
             type_label = {"department": "部门单位", "support_unit": "帮扶单位", "other": "其他"}.get(
                 str(org.org_type) if org.org_type else "", str(org.org_type or "")
             )
@@ -498,7 +508,9 @@ async def export_organizations(
             f"导出人：{getattr(current_user, 'full_name', None) or getattr(current_user, 'username', '')}"
             f"  {datetime.now().strftime('%Y-%m-%d %H:%M')}"
         )
-        excel_bytes = export_service.export_organizations(
+        # Excel 生成是同步 CPU/IO 操作，卸载到工作线程避免阻塞事件循环
+        excel_bytes = await run_in_thread(
+            export_service.export_organizations,
             organizations=export_data,
             filename="组织机构列表",
             watermark=_wm,

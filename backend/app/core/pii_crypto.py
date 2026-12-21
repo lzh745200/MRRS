@@ -108,7 +108,11 @@ def adopt_secret(secret: str) -> str:
     if env_secret and env_secret != value:
         raise RuntimeError(
             "本机通过 ENCRYPTION_KEY 环境变量指定了不同的 PII 密钥，无法自动接管备份密钥；"
-            "请将 ENCRYPTION_KEY 改为与备份一致的密钥，或移除该环境变量后重试"
+            "桌面安装版该变量由 Electron 从用户数据目录的 secrets.json 注入"
+            "（每次启动都会重新注入，仅改后端 .env 无效）。请先停止恢复并保护原 secrets.json 与当前数据库，"
+            "在「系统管理→运维与监控→运行环境」核对本机指纹，向源机管理员确认并取得该备份实际使用的 "
+            "ENCRYPTION_KEY；将本机 secrets.json 的 ENCRYPTION_KEY 更新为相同值后重启，再重试恢复。"
+            "不要删除 secrets.json 或仅删除该字段：Electron 会重新生成随机密钥，导致原有 PII 密文无法解密"
         )
     from app.utils.runtime_secrets import archive_secret, get_secret, set_secret
 

@@ -52,28 +52,31 @@ def detect_anomalies(db: Session, project_id: int) -> List[dict]:
     results.extend(_check_single_source(db, project_id))
 
     # 写入数据库（去重：同项目+同类型+同经费 且未解决的不重复写入）
+    # 一次性取回本项目未解决异常键集合，避免逐条 `.first()` 的 N+1 查询
+    existing_rows = (
+        db.query(FundAnomaly.fund_id, FundAnomaly.anomaly_type)
+        .filter(
+            FundAnomaly.project_id == project_id,
+            FundAnomaly.resolved == False,  # noqa: E712
+        )
+        .all()
+    )
+    existing_keys = {(row[0], row[1]) for row in existing_rows}
     new_anomalies = []
     for r in results:
-        exists = (
-            db.query(FundAnomaly)
-            .filter(
-                FundAnomaly.project_id == project_id,
-                FundAnomaly.fund_id == r.get("fund_id"),
-                FundAnomaly.anomaly_type == r["anomaly_type"],
-                FundAnomaly.resolved == False,  # noqa: E712
-            )
-            .first()
+        key = (r.get("fund_id"), r["anomaly_type"])
+        if key in existing_keys:
+            continue
+        anomaly = FundAnomaly(
+            fund_id=r.get("fund_id"),
+            project_id=project_id,
+            anomaly_type=r["anomaly_type"],
+            severity=r["severity"],
+            description=r["description"],
         )
-        if not exists:
-            anomaly = FundAnomaly(
-                fund_id=r.get("fund_id"),
-                project_id=project_id,
-                anomaly_type=r["anomaly_type"],
-                severity=r["severity"],
-                description=r["description"],
-            )
-            db.add(anomaly)
-            new_anomalies.append(r)
+        db.add(anomaly)
+        existing_keys.add(key)
+        new_anomalies.append(r)
 
     # 更新 Fund.has_anomaly 标志（单次 GROUP BY 取代逐条 COUNT，消除 N+1）
     fund_ids = [fund.id for fund in funds]
@@ -212,24 +215,36 @@ def _check_duplicate_payments(db: Session, project_id: int) -> List[dict]:
 
 
 def _check_missing_vouchers(db: Session, project_id: int, funds: list) -> List[dict]:
-    """缺失凭证检测：已使用金额 > 0 但无对应支出明细"""
+    """缺失凭证检测：已使用金额 > 0 但无对应支出明细
+
+    批量查询有支出明细的经费 ID 集合，避免逐条 COUNT 的 N+1 查询。
+    """
     results: List[dict] = []
 
-    for fund in funds:
-        used = float(fund.used_amount or 0)
-        if used <= 0:
-            continue
+    used_funds = [fund for fund in funds if float(fund.used_amount or 0) > 0]
+    if not used_funds:
+        return results
 
-        tx_count = db.query(sa_func.count(FundTransaction.id)).filter(FundTransaction.fund_id == fund.id).scalar() or 0
-        if tx_count == 0:
-            results.append(
-                {
-                    "fund_id": fund.id,
-                    "anomaly_type": AnomalyType.MISSING_VOUCHER.value,
-                    "severity": AnomalySeverity.WARNING.value,
-                    "description": f"经费「{fund.name or fund.id}」已使用 {used:.2f} 万元，" "但无任何支出明细记录",
-                }
-            )
+    fund_ids = [fund.id for fund in used_funds]
+    tx_rows = (
+        db.query(FundTransaction.fund_id)
+        .filter(FundTransaction.fund_id.in_(fund_ids))
+        .distinct()
+        .all()
+    )
+    with_tx = {row[0] for row in tx_rows}
+    for fund in used_funds:
+        if fund.id in with_tx:
+            continue
+        used = float(fund.used_amount or 0)
+        results.append(
+            {
+                "fund_id": fund.id,
+                "anomaly_type": AnomalyType.MISSING_VOUCHER.value,
+                "severity": AnomalySeverity.WARNING.value,
+                "description": f"经费「{fund.name or fund.id}」已使用 {used:.2f} 万元，" "但无任何支出明细记录",
+            }
+        )
 
     return results
 

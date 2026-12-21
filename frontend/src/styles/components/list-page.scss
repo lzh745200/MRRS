@@ -62,7 +62,7 @@
   /* 表头 — 深色背景白色文字 */
   th.el-table__cell {
     background-color: var(--color-primary-dark-1, var(--color-primary-dark-1)) !important;
-    color: var(--color-bg-card) !important;
+    color: var(--color-text-inverse) !important;
     font-weight: 600;
     font-size: 13px;
     border-bottom: 2px solid var(--color-accent-gold, var(--color-accent-gold)) !important;
@@ -107,7 +107,7 @@
 .pagination-wrapper {
   display: flex; justify-content: flex-end; margin-top: 16px;
   .el-pagination {
-    .el-pager li.is-active { background-color: var(--color-primary); color: var(--color-bg-card); }
+    .el-pager li.is-active { background-color: var(--color-primary); color: var(--color-text-inverse); }
     .btn-prev, .btn-next { border-radius: 6px; }
   }
 }

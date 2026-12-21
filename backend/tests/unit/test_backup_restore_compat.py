@@ -125,6 +125,9 @@ class TestLegacyBackupRestore:
 
         assert result["success"] is True
         assert "key_mismatch" not in result  # 无指纹 → 不做密钥强制标记
+        # 但必须显式告知"无法校验密钥一致性"（现场事故：静默放行导致密文全部不可读）
+        assert result.get("pii_key_unverified") is True
+        assert "未携带 PII 密钥指纹" in result["message"]
 
     def test_root_level_db_name_is_located(self, tmp_path):
         """历史包把库放在压缩包根目录（无 data/ 前缀）也要能恢复。"""

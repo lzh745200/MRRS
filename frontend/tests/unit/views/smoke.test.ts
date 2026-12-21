@@ -237,8 +237,10 @@ describe('Data and workflow view imports', () => {
     // ReportExport.test.ts 已全量覆盖，可挂载性由路由懒加载保证。
 
     ['Approval Overview', '@/views/approval/Overview.vue'],
-    ['Approval Pending', '@/views/approval/PendingList.vue'],
-    ['Approval My', '@/views/approval/MyApplications.vue'],
+    // PendingList.vue / MyApplications.vue 刻意不在此 bare import：coverage-merge 不变量
+    // ——两者均有专属深挂载测试（tests/unit/views/approval/PendingListCov.test.ts、
+    // MyApplications.test.ts），第二个测试文件仅 bare import 也会在满量按 id 合并 fnMap
+    // 时损坏 functions。可挂载性由路由懒加载（router-index.test.ts 全量路由表）保证。
     ['Approval History', '@/views/approval/History.vue'],
     ['Effectiveness Eval', '@/views/effectiveness/Evaluation.vue'],
     ['Effectiveness Rankings', '@/views/effectiveness/Rankings.vue'],

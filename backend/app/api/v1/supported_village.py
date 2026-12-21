@@ -58,6 +58,16 @@ from app.services.yearly_rollforward_service import (
     apply_rollforward,
     build_prefill,
 )
+from app.services.yearly_data_template_service import (
+    SECTION_TITLES,
+    SECTION_REQUIRED,
+    coerce_cell,
+    field_label,
+    read_metadata,
+    resolve_sheet_section,
+    validate_record,
+    workbook_bytes,
+)
 
 from app.utils.audit_logger import AuditAction as AuditLogAction
 
@@ -1664,7 +1674,9 @@ async def save_committee_data(
 
 # ── 区块数据导入 ──
 
-_SECTION_SKIP_ATTRS = frozenset({"id", "supported_village_id", "year", "created_at", "updated_at"})
+_SECTION_SKIP_ATTRS = frozenset(
+    {"id", "supported_village_id", "year", "created_at", "updated_at", "sync_version"}
+)
 
 
 def _section_label_map(model: Any) -> Dict[str, str]:
@@ -1674,10 +1686,9 @@ def _section_label_map(model: Any) -> Dict[str, str]:
         if col.name in _SECTION_SKIP_ATTRS:
             continue
         if col.comment:
-            # 注释可能带补充说明（如 "总户数" / "进度(%)"），取原文并去掉括号备注
-            label = col.comment.split("(")[0].split("（")[0].strip()
-            if label:
-                mapping.setdefault(label, col.name)
+            # 与模板生成和前端表单共用同一标签口径（去掉括号单位说明）。
+            label = field_label(col.comment, col.name)
+            mapping.setdefault(label, col.name)
             mapping.setdefault(col.comment.strip(), col.name)
         # 英文属性名本身也可作为表头（兼容机器生成文件）
         mapping.setdefault(col.name, col.name)
@@ -1704,20 +1715,49 @@ def _coerce_section_value(model: Any, attr: str, value: Any) -> Any:
     return value.strip() if isinstance(value, str) else value
 
 
-def _import_section_sheet(ws, model: Any, village_id: int, year: int, db: Session) -> Dict[str, int]:
-    """解析单个工作表并按年写库（upsert）。返回 {imported, failed}。
+def _normalise_section_key(section_key: Optional[str]) -> Optional[str]:
+    """接受前端的 force_investment/party_building 及连字符形式。"""
+    if not section_key:
+        return None
+    raw = str(section_key).strip()
+    if raw in _SECTION_MODEL:
+        return raw
+    candidate = raw.replace("_", "-")
+    return candidate if candidate in _SECTION_MODEL else None
 
-    2026-10-27：此前三个失败分支都是**静默计数**（只把 failed+1，不记原因），
-    现场只看到「导入 5 条、失败 3 条」却无从排查 —— 与同类导入接口
-    （`import_villages` / `import_schools_excel` / `report_templates`）把逐行原因
-    回给用户的做法不一致。现补 `logger.warning`（带行号与异常栈），
-    返回结构保持不变（`{imported, failed}` 契约不动，避免影响前端）。
+
+def _import_section_sheet(  # noqa: C901 - 表格解析/类型校验/按行错误分流，分支多属正常
+    ws,
+    model: Any,
+    village_id: int,
+    year: int,
+    db: Session,
+    section_key: Optional[str] = None,
+    include_errors: bool = False,
+) -> Dict[str, Any]:
+    """解析单个工作表并按年写库（upsert）。
+
+    表格解析采用 strict 类型转换并校验业务规则：任一行失败就整行不写入，原因
+    随响应返回（``include_errors=True``，API 调用始终开启）。不传 section_key
+    的旧直接调用保持 ``{imported, failed}`` 契约。
     """
     label_map = _section_label_map(model)
     model_name = getattr(model, "__name__", str(model))
     rows = list(ws.iter_rows(values_only=True))
     if not rows:
         return {"imported": 0, "failed": 0}
+    errors: List[Dict[str, Any]] = []
+
+    def record_error(row: Optional[int], message: str) -> None:
+        if len(errors) < 100:
+            errors.append({"row": row, "message": message})
+
+    def result(imported: int, failed: int) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {"imported": imported, "failed": failed}
+        if include_errors and errors:
+            payload["errors"] = errors
+        return payload
+
     # 表头行：第一个能命中 ≥2 个标签的行（跳过可能的标题/装饰行）
     header_idx = None
     attr_by_col: Dict[int, str] = {}
@@ -1742,7 +1782,8 @@ def _import_section_sheet(ws, model: Any, village_id: int, year: int, db: Sessio
             model_name,
             min(len(rows), 10),
         )
-        return {"imported": 0, "failed": max(0, len(rows) - 1)}
+        record_error(None, "未识别到有效的字段表头，请下载所选板块的年度数据模板后重新填写")
+        return result(0, max(0, len(rows) - 1))
 
     imported = 0
     failed = 0
@@ -1753,44 +1794,127 @@ def _import_section_sheet(ws, model: Any, village_id: int, year: int, db: Sessio
         if any(isinstance(c, str) and "示例行" in c for c in row):
             continue
         data: Dict[str, Any] = {}
+        row_errors: List[str] = []
         for col_idx, attr in attr_by_col.items():
             val = row[col_idx] if col_idx < len(row) else None
-            coerced = _coerce_section_value(model, attr, val)
-            if coerced is not None:
+            if val is None or (isinstance(val, str) and not val.strip()):
+                continue
+            coerced, error = coerce_cell(model, attr, val)
+            if error:
+                row_errors.append(error)
+            else:
                 data[attr] = coerced
-        # 年份列优先取单元格，其次用请求参数
-        row_year = data.pop("year", None) or year
+        if row_errors:
+            failed += 1
+            message = "；".join(row_errors)
+            record_error(offset, message)
+            logger.warning(
+                "分段导入第 %d 行字段校验失败：village_id=%s model=%s：%s",
+                offset, village_id, model_name, message,
+            )
+            continue
         if not data:
             failed += 1
+            record_error(offset, "未填写可写入的字段")
             logger.warning(
                 "分段导入第 %d 行无可写入字段，已跳过：village_id=%s model=%s year=%s"
                 "（该行有内容但全部列转换失败，请核对数值/日期格式）",
                 offset,
                 village_id,
                 model_name,
-                row_year,
+                year,
             )
             continue
+
+        # 只读取必要的新旧值：必填为空时判断是否为已有记录的部分更新；
+        # 人口板块只填了总人数/常住人口之一时，需要旧值才能判断二者关系。
+        existing = None
+        needs_existing = bool(section_key) and (
+            any(attr not in data for attr in SECTION_REQUIRED.get(section_key, ()))
+            or (
+                section_key == "population"
+                and any(attr not in data for attr in ("total_population", "resident_population"))
+            )
+        )
+        if needs_existing:
+            existing = db.query(model).filter(
+                model.supported_village_id == village_id, model.year == year
+            ).first()
+        validation_errors = validate_record(model, data, existing=existing, section_key=section_key)
+        if validation_errors:
+            failed += 1
+            record_error(offset, "；".join(validation_errors))
+            continue
         try:
-            _save_section_data(db, model, village_id, int(row_year), data)
+            _save_section_data(db, model, village_id, int(year), data)
             imported += 1
         except Exception as exc:
             failed += 1
+            record_error(offset, "写入失败，请核对单元格数据或联系管理员")
             logger.warning(
                 "分段导入第 %d 行写库失败：village_id=%s model=%s year=%s",
                 offset,
                 village_id,
                 model_name,
-                row_year,
+                year,
                 exc_info=exc,
             )
-    return {"imported": imported, "failed": failed}
+    return result(imported, failed)
+
+
+def _assert_template_matches(
+    wb: Any, target_year: int, expected_section_key: Optional[str] = None
+) -> None:
+    """新模板携带隐藏元数据：拒绝把 2024 年度模板静默写入 2025 年。"""
+    metadata = read_metadata(wb)
+    if not metadata:
+        return  # 兼容没有元数据的历史模板/用户自制表头文件
+    meta_year = metadata.get("year")
+    if meta_year and str(target_year) != meta_year:
+        raise HTTPException(
+            status_code=400,
+            detail=f"模板年份（{meta_year}）与本次导入年度（{target_year}）不一致，请重新下载对应年度模板",
+        )
+    meta_section = metadata.get("section", "all")
+    if expected_section_key and meta_section not in ("all", expected_section_key):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"上传文件为「{SECTION_TITLES.get(meta_section, meta_section)}」模板，"
+                f"与所选「{SECTION_TITLES.get(expected_section_key, expected_section_key)}」板块不一致"
+            ),
+        )
+
+
+def _select_section_sheet(wb: Any, section_key: str):
+    """优先按板块找 sheet，不让多 sheet 工作簿的 active 页决定写错板块。"""
+    matched = None
+    recognised = False
+    for name in wb.sheetnames:
+        resolved = resolve_sheet_section(name, _SECTION_MODEL)
+        if resolved is None:
+            continue
+        recognised = True
+        if resolved == section_key:
+            matched = wb[name]
+            break
+    if matched is not None:
+        return matched
+    if recognised:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"上传文件含有的板块与所选「{SECTION_TITLES.get(section_key, section_key)}」不一致，"
+                "请下载对应板块模板或使用“导入全部板块”"
+            ),
+        )
+    return wb.active
 
 
 @router.post("/{village_id}/sections/import")
 async def import_section_data(
     village_id: int,
-    year: Optional[int] = Query(None, description="年度"),
+    year: Optional[int] = Query(None, ge=2000, le=9999, description="年度"),
     section_key: Optional[str] = Query(None, description="板块标识"),
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
@@ -1798,7 +1922,8 @@ async def import_section_data(
 ):
     """导入帮扶村单个区块数据（Excel 表头驱动解析，真实写库）"""
     _get_village_or_404(db, village_id, current_user)
-    model = _SECTION_MODEL.get(section_key or "")
+    resolved_key = _normalise_section_key(section_key)
+    model = _SECTION_MODEL.get(resolved_key or "")
     if model is None:
         raise HTTPException(status_code=400, detail=f"未知板块标识: {section_key}")
     # R2 第二层：限长读取放在 try 之外——超限 413 必须原样抛出，
@@ -1810,15 +1935,19 @@ async def import_section_data(
         from app.services.office_reader import load_workbook_any
 
         wb = await run_in_thread(load_workbook_any, _section_bytes, getattr(file, "filename", None))
-        ws = wb.active
     except Exception:
         raise HTTPException(status_code=400, detail="文件解析失败，请稍后重试或联系管理员")
     target_year = year or datetime.now().year
-    result = _import_section_sheet(ws, model, village_id, target_year, db)
+    _assert_template_matches(wb, target_year, resolved_key)
+    ws = _select_section_sheet(wb, cast(str, resolved_key))
+    result = _import_section_sheet(
+        ws, model, village_id, target_year, db,
+        section_key=resolved_key, include_errors=True,
+    )
     safe_commit(db)
     await _invalidate_village_cache()
     return success_response(
-        data={**result, "section_key": section_key, "year": target_year},
+        data={**result, "section_key": resolved_key, "year": target_year},
         message=f"导入成功 {result['imported']} 行" + (f"，{result['failed']} 行失败" if result["failed"] else ""),
     )
 
@@ -1826,7 +1955,7 @@ async def import_section_data(
 @router.post("/{village_id}/sections/import-all")
 async def import_all_sections_data(
     village_id: int,
-    year: Optional[int] = Query(None, description="年度"),
+    year: Optional[int] = Query(None, ge=2000, le=9999, description="年度"),
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -1843,34 +1972,41 @@ async def import_all_sections_data(
         wb = await run_in_thread(load_workbook_any, _all_bytes, getattr(file, "filename", None))
     except Exception:
         raise HTTPException(status_code=400, detail="文件解析失败，请稍后重试或联系管理员")
-    # 工作表名 → 板块键：兼容 section_key（population）与模型表名/中文名
-    sheet_alias: Dict[str, str] = {}
-    for key, model in _SECTION_MODEL.items():
-        sheet_alias[key] = key
-        sheet_alias[model.__tablename__] = key
-        sheet_alias[key.replace("-", "_")] = key
     target_year = year or datetime.now().year
+    _assert_template_matches(wb, target_year)
     sections = []
+    errors: List[Dict[str, Any]] = []
     total_imported = 0
     total_failed = 0
     for name in wb.sheetnames:
-        resolved_key = sheet_alias.get(name.strip().lower()) or sheet_alias.get(name.strip())
+        resolved_key = resolve_sheet_section(name, _SECTION_MODEL)
         if resolved_key is None:
             continue  # 未识别的工作表跳过，不误报
-        result = _import_section_sheet(wb[name], _SECTION_MODEL[resolved_key], village_id, target_year, db)
+        result = _import_section_sheet(
+            wb[name], _SECTION_MODEL[resolved_key], village_id, target_year, db,
+            section_key=resolved_key, include_errors=True,
+        )
         sections.append({"name": name, "section_key": resolved_key, **result})
+        for error in result.get("errors", []):
+            if len(errors) < 200:
+                errors.append({"section_key": resolved_key, **error})
         total_imported += result["imported"]
         total_failed += result["failed"]
+    if not sections:
+        raise HTTPException(status_code=400, detail="未识别到任何年度数据板块工作表，请重新下载模板")
     safe_commit(db)
     await _invalidate_village_cache()
+    data: Dict[str, Any] = {
+        "sheets": len(sections),
+        "sections": sections,
+        "imported": total_imported,
+        "failed": total_failed,
+        "year": target_year,
+    }
+    if errors:
+        data["errors"] = errors
     return success_response(
-        data={
-            "sheets": len(sections),
-            "sections": sections,
-            "imported": total_imported,
-            "failed": total_failed,
-            "year": target_year,
-        },
+        data=data,
         message=f"导入成功 {total_imported} 行" + (f"，{total_failed} 行失败" if total_failed else ""),
     )
 
@@ -1990,26 +2126,51 @@ async def save_transition_funding(
 
 # ── 模板下载 ──
 
+_XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _template_download_response(payload: bytes, filename: str):
+    from fastapi.responses import Response
+
+    return Response(
+        content=payload,
+        media_type=_XLSX_MEDIA_TYPE,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
 
 @router.get("/templates/all")
 async def download_all_templates(
+    year: Optional[int] = Query(None, ge=2000, le=9999, description="年度"),
     current_user: User = Depends(get_current_user),
 ):
-    """下载所有区块模板（Excel 多工作表）"""
-    import openpyxl
-    wb = openpyxl.Workbook()
-    wb.remove(wb.active)
-    sections = ["income", "industry", "infrastructure", "education", "medical", "employment", "population"]
-    for s in sections:
-        ws = wb.create_sheet(title=s)
-        ws.append(["年份", "项目", "数值", "单位", "备注"])
-    output = io.BytesIO()
-    wb.save(output)
-    output.seek(0)
-    return StreamingResponse(
-        output,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": "attachment; filename=all_templates.xlsx"},
+    """下载全部 11 个年度数据板块的真实导入模板（含年度元数据）。"""
+    target_year = year or datetime.now().year
+    payload = await run_in_thread(
+        workbook_bytes, list(_SECTION_MODEL.keys()), _SECTION_MODEL, target_year
+    )
+    return _template_download_response(payload, f"annual_templates_{target_year}.xlsx")
+
+
+@router.get(
+    "/templates/section/{section_key}",
+    dependencies=[Depends(require_action("villages:read", module="villages"))],
+)
+async def download_section_template(
+    section_key: str,
+    year: Optional[int] = Query(None, ge=2000, le=9999, description="年度"),
+    current_user: User = Depends(get_current_user),
+):
+    """下载与「模板」按钮同板块的真实年度录表模板。旧实现误下帮扶村导入模板。"""
+    resolved_key = _normalise_section_key(section_key)
+    if resolved_key is None:
+        raise HTTPException(status_code=400, detail=f"未知板块标识: {section_key}")
+    target_year = year or datetime.now().year
+    payload = await run_in_thread(
+        workbook_bytes, [resolved_key], _SECTION_MODEL, target_year
+    )
+    return _template_download_response(
+        payload, f"annual_template_{resolved_key}_{target_year}.xlsx"
     )
 
 

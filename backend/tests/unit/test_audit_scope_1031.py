@@ -86,7 +86,10 @@ def scope_env():
         _db_module.engine = _original_engine
         _db_module.SessionLocal = _original_session_local
         session.close()
-        engine.dispose()
+        # 不 dispose 这个内存库：模块级 SessionLocal 曾在用例期间指向它，
+        # 审计兜底线程等后台写线程可能仍持有该 StaticPool 连接。提前 dispose
+        # 会在 Windows 上触发 SQLAlchemy/ SQLite 的进程级 access violation。
+        # 连接交给 GC 回收即可，参见 tests/conftest.py 中 client fixture 的说明。
 
 
 @pytest.fixture()

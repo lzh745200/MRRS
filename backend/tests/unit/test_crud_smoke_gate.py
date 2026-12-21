@@ -124,11 +124,12 @@ def test_get_builds_authorized_request(monkeypatch):
 def test_post_sends_json_body(monkeypatch):
     captured = _capture_urlopen(monkeypatch, _FakeHttpResponse(200, b'{"data":{}}'))
     client = gate.HttpClient("http://127.0.0.1:1")
-    client.post("/api/v1/x", {"a": 1})
+    client.post("/api/v1/x", {"a": 1}, headers={"X-Confirm-Password": "pwd"})
     request = captured["request"]
     assert request.get_method() == "POST"
     assert request.data == b'{"a": 1}'
     assert _header(request, "Content-Type") == "application/json"
+    assert _header(request, "X-Confirm-Password") == "pwd"
 
 
 def test_http_error_is_returned_as_response(monkeypatch):
@@ -269,7 +270,7 @@ class _StubClient:
         self.package_id = None
         self.db_path = None
 
-    def post(self, path, payload=None, timeout=None):
+    def post(self, path, payload=None, timeout=None, headers=None):
         if isinstance(self._post_response, list):
             return self._post_response.pop(0)
         return self._post_response
@@ -444,7 +445,7 @@ class _RestoreStub:
         self.village_reads = 0
         self.deleted = []
 
-    def post(self, path, payload=None, timeout=None):
+    def post(self, path, payload=None, timeout=None, headers=None):
         if path == "/api/v1/supported-villages":
             self.original = payload["village_name"]
             return _json_response(200, {"code": 200, "data": {"id": 42}, "message": "ok"})
@@ -452,6 +453,9 @@ class _RestoreStub:
             return _json_response(200, {"code": 200, "data": {"file_name": "backup_x.zip", "file_size": 10}})
         if path == "/api/v1/system/backup/restore":
             assert payload == {"filename": "backup_x.zip"}
+            # 高风险恢复必须携带当前账号密码请求头，否则后端返回 428 REAUTH_REQUIRED
+            assert headers == {"X-Confirm-Password": gate.ep.FACTORY_ADMIN_PASSWORD}
+            self.restore_headers = headers
             return _json_response(200, {"success": True, "message": "系统恢复成功", "data": {"success": True}})
         raise AssertionError("unexpected POST " + path)
 
@@ -511,6 +515,7 @@ def test_restore_scenario_records_rollback_proof():
     # 回滚后这个备份的 DB 记录也随库消失 → DELETE 404 是恢复生效的证据，不能判失败
     assert any(path.startswith("/api/v1/system/backup/") for path in client.deleted)
     assert client.deleted[-1] == "/api/v1/supported-villages/42"
+    assert client.restore_headers == {"X-Confirm-Password": gate.ep.FACTORY_ADMIN_PASSWORD}
 
 
 def test_restore_scenario_flags_missing_rollback():

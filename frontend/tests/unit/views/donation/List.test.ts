@@ -395,9 +395,10 @@ describe('views/donation/List.vue（捐赠物资台账）', () => {
     expect(vm.dialogVisible).toBe(true)
   })
 
-  it('新建成功：payload 映射（空字段转 null、附件按行解析）', async () => {
+  it('新建成功：payload 映射（空字段转 null、附件按行解析）且分页回到第 1 页', async () => {
     const w = await mountAndFlush()
     const vm = w.vm as any
+    vm.query.page = 3
     await buttonByText(w, '登记物资')!.trigger('click')
     Object.assign(vm.form, {
       name: '图书',
@@ -434,6 +435,7 @@ describe('views/donation/List.vue（捐赠物资台账）', () => {
     })
     expect(mocks.message.success).toHaveBeenCalledWith('已登记')
     expect(vm.dialogVisible).toBe(false)
+    expect(vm.query.page).toBe(1)
   })
 
   it('新建失败提示', async () => {
@@ -526,14 +528,20 @@ describe('views/donation/List.vue（捐赠物资台账）', () => {
     expect(mocks.deleteDonation).not.toHaveBeenCalled()
   })
 
-  it('删除成功提示', async () => {
+  it('删除成功提示且分页回到第 1 页', async () => {
     const w = await mountAndFlush()
+    const vm = w.vm as any
+    vm.query.page = 3
     const delButtons = w.findAll('el-button-stub').filter((b: any) => b.text().trim() === '删除')
     await delButtons[0].trigger('click')
     await flushPromises()
     expect(mocks.messageBox.confirm).toHaveBeenCalled()
     expect(mocks.deleteDonation).toHaveBeenCalledWith(1)
     expect(mocks.message.success).toHaveBeenCalledWith('已删除')
+    expect(vm.query.page).toBe(1)
+    expect(mocks.getDonations).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 1, page_size: 20 }),
+    )
   })
 
   it('删除失败提示', async () => {

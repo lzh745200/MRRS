@@ -70,7 +70,9 @@
           <el-button type="primary" @click="openEditDialog(section.key)"
             ><el-icon><Edit /></el-icon>填写</el-button
           >
-          <el-button @click="handleDownloadTemplate(section.key)"
+          <el-button
+            :loading="downloadingSection === section.key"
+            @click="handleDownloadTemplate(section.key)"
             ><el-icon><Download /></el-icon>模板</el-button
           >
           <el-popconfirm
@@ -172,6 +174,7 @@ import {
   nextTick,
   markRaw,
   defineAsyncComponent,
+  h,
 } from 'vue'
 import { useRoute } from 'vue-router'
 import { useRouterSafe, safeRouteParam } from '@/composables/useRouterSafe'
@@ -194,11 +197,11 @@ import {
   Reading,
   House,
 } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   getSupportedVillage,
   getYearlyData,
-  downloadTemplate,
+  downloadSectionTemplate,
   importSectionData,
   downloadAllTemplates,
   importAllSectionsData,
@@ -224,6 +227,7 @@ const villageId = computed(() => safeRouteParam(route.params.id))
 const villageName = ref('')
 const loading = ref(false)
 const downloadingAll = ref(false)
+const downloadingSection = ref('')
 const importingAll = ref(false)
 const sectionImporting = ref('')
 const selectedYear = ref(new Date().getFullYear())
@@ -643,13 +647,33 @@ function openEditDialog(key: string) {
   editDialogVisible.value = true
 }
 
-async function handleDownloadTemplate(_sectionKey: string) {
+async function handleDownloadTemplate(sectionKey: string) {
+  downloadingSection.value = sectionKey
   try {
-    await downloadTemplate()
-    // 模板下载成功 — 浏览器已确认
-  } catch {
-    ElMessage.error('模板下载失败')
+    await downloadSectionTemplate(sectionKey, selectedYear.value)
+  } catch (e: any) {
+    ElMessage.error(getErrorMessage(e, '模板下载失败'))
+  } finally {
+    downloadingSection.value = ''
   }
+}
+
+function showImportErrors(
+  title: string,
+  errors: Array<{ section_key?: string; row?: number | null; message: string }>
+) {
+  const lines = errors.slice(0, 12).map((item) => {
+    const scope = item.section_key ? `[${item.section_key}] ` : ''
+    const row = item.row ? `第 ${item.row} 行：` : ''
+    return `${scope}${row}${item.message}`
+  })
+  if (errors.length > lines.length) lines.push(`另有 ${errors.length - lines.length} 条错误未展开`)
+  const content = h(
+    'div',
+    { style: 'white-space: pre-line; line-height: 1.7; max-height: 50vh; overflow: auto' },
+    lines.join('\n')
+  )
+  void ElMessageBox.alert(content, title, { confirmButtonText: '知道了' }).catch(() => {})
 }
 
 async function handleImportSection(sectionKey: string, file: any) {
@@ -675,10 +699,10 @@ async function handleImportSection(sectionKey: string, file: any) {
     if ((result.failed ?? 0) > 0) {
       ElMessage.warning(`${result.failed} 条导入失败`)
     }
+    if (result.errors?.length) showImportErrors('部分数据未导入', result.errors)
     loadAllData()
   } catch (e: any) {
-    const msg = e?.response?.data?.detail || e?.message || '导入失败'
-    ElMessage.error(typeof msg === 'string' ? msg : '导入失败，请检查文件格式')
+    ElMessage.error(getErrorMessage(e, '导入失败，请检查文件格式'))
   } finally {
     sectionImporting.value = ''
   }
@@ -708,6 +732,7 @@ async function handleImportAll(file: any) {
     if ((result.failed ?? 0) > 0) {
       ElMessage.warning(`${result.failed} 条数据导入失败`)
     }
+    if (result.errors?.length) showImportErrors('部分数据未导入', result.errors)
     loadAllData()
   } catch (e: any) {
     ElMessage.error(getErrorMessage(e, '全部导入失败'))

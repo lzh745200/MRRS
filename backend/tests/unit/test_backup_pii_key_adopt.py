@@ -101,8 +101,11 @@ def test_export_secret_returns_env_secret(monkeypatch):
 
 def test_adopt_secret_rejects_conflicting_env(monkeypatch):
     monkeypatch.setattr("app.core.config.settings", SimpleNamespace(ENCRYPTION_KEY="env-secret"))
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError) as excinfo:
         pii_crypto.adopt_secret("other-secret")
+    message = str(excinfo.value)
+    assert "secrets.json" in message and "不要删除 secrets.json" in message
+    assert "删除该字段让系统改用运行时密钥" not in message
 
 
 def test_adopt_secret_writes_runtime_secret_and_resets_cache(monkeypatch):

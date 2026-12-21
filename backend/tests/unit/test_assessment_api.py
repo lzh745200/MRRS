@@ -227,6 +227,20 @@ class TestGetVillageScores:
         item = resp.json()["data"]["items"][0]
         assert item["scores"]["economic"] == 100.0
 
+    def test_future_year_income_excluded_from_target_year_scoring(self, client_and_db):
+        client, db = client_and_db
+        v = mkv(db, name="未来收入村")
+        db.commit()
+        mki(db, v.id, _CURRENT_YEAR, per_capita=1.0, collective=10)
+        mki(db, v.id, _CURRENT_YEAR + 1, per_capita=10.0, collective=100)
+        db.commit()
+
+        resp = client.get("/api/v1/assessment/village-scores")
+        item = resp.json()["data"]["items"][0]
+        # 目标年度只有一年数据（无上一年可比）：economic 保持默认 50，不得拿未来年度计算增长
+        assert item["scores"]["economic"] == 50.0
+        assert item["scores"]["social"] == 80.0
+
     @patch("app.api.v1.assessment.get_cache_service")
     def test_cached_response(self, mock_get_cache, client_and_db):
         client, db = client_and_db

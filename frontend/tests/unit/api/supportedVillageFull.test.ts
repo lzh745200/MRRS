@@ -76,6 +76,7 @@ import {
   getTransitionFunding,
   saveTransitionFunding,
   importSectionData,
+  downloadSectionTemplate,
   downloadAllTemplates,
   importAllSectionsData,
 } from '@/api/supportedVillage'
@@ -285,6 +286,29 @@ describe('api/supportedVillage — 衔接资金/导入导出', () => {
     mockGet.mockResolvedValueOnce({ data: new Blob(['x']), headers: {} })
     await downloadAllTemplates()
     expect(mockDownloadBlob).toHaveBeenCalledWith(expect.any(Blob), '全部板块模板.xlsx')
+  })
+
+  it('downloadSectionTemplate 下当前年度单板块模板，不在页面下载错误的全量导入模板', async () => {
+    mockGet.mockResolvedValueOnce({
+      data: new Blob(['x']),
+      headers: { 'content-disposition': 'attachment; filename="annual_template_population_2026.xlsx"' },
+    })
+    await downloadSectionTemplate('population', 2026)
+    expect(mockGet).toHaveBeenCalledWith('/supported-villages/templates/section/population', {
+      params: { year: 2026 },
+      responseType: 'blob',
+    })
+    expect(mockDownloadBlob).toHaveBeenCalledWith(expect.any(Blob), 'annual_template_population_2026.xlsx')
+  })
+
+  it('downloadSectionTemplate 缺省文件名时回退', async () => {
+    mockGet.mockResolvedValueOnce({ data: new Blob(['x']), headers: {} })
+    await downloadSectionTemplate('force_investment')
+    expect(mockGet).toHaveBeenCalledWith('/supported-villages/templates/section/force-investment', {
+      params: { year: undefined },
+      responseType: 'blob',
+    })
+    expect(mockDownloadBlob).toHaveBeenCalledWith(expect.any(Blob), '年度数据模板.xlsx')
   })
 
   it('importAllSectionsData apiRequest /sections/import-all with year param', async () => {

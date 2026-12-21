@@ -457,6 +457,7 @@ async function submit() {
       ElMessage.success('已登记')
     }
     dialogVisible.value = false
+    query.page = 1
     await load()
   } catch {
     ElMessage.error('保存失败，请检查填写内容')
@@ -474,6 +475,7 @@ async function remove(row: DonationItem) {
   try {
     await deleteDonation(row.id)
     ElMessage.success('已删除')
+    query.page = 1
     await load()
   } catch {
     ElMessage.error('删除失败')

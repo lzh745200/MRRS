@@ -188,6 +188,7 @@ class TestSupportedVillageTail:
         assert result == {"imported": 0, "failed": 1}
 
     def test_import_all_sections_unrecognized_sheet(self):
+        from fastapi import HTTPException
         from app.api.v1.supported_village import import_all_sections_data
         db = _chained_db()
         wb = openpyxl.Workbook()
@@ -202,11 +203,11 @@ class TestSupportedVillageTail:
 
         with patch("app.api.v1.supported_village._get_village_or_404", return_value=MagicMock()):
             with patch("app.api.v1.supported_village.safe_commit"):
-                result = asyncio.run(import_all_sections_data(
-                    1, None, _FakeFile(), _admin_user(), db,
-                ))
-        assert result["code"] == 200
-        assert result["data"]["sheets"] == 0
+                with pytest.raises(HTTPException) as exc_info:
+                    asyncio.run(import_all_sections_data(
+                        1, None, _FakeFile(), _admin_user(), db,
+                    ))
+        assert exc_info.value.status_code == 400
 
 
 # ============================================================================

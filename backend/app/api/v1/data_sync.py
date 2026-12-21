@@ -82,7 +82,7 @@ async def _save_upload_file(file: UploadFile, upload_dir: Path, default_name: st
     try:
         total = 0
         with open(file_path, "wb") as f:
-            # 分块读取，避免一次性读入内存
+            # 分块读取并卸载同步写盘到工作线程，避免大文件阻塞事件循环
             while chunk := await file.read(CHUNK_SIZE):
                 total += len(chunk)
                 if total > MAX_UPLOAD_BYTES:
@@ -91,7 +91,7 @@ async def _save_upload_file(file: UploadFile, upload_dir: Path, default_name: st
                         status_code=413,
                         detail=f"上传文件超出上限（{MAX_UPLOAD_BYTES // (1024 * 1024)}MB）",
                     )
-                f.write(chunk)
+                await run_in_thread(f.write, chunk)
     except Exception:
         _cleanup_file(file_path)
         raise

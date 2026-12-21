@@ -64,6 +64,7 @@ class Message(Base):
         Index("ix_messages_created_at", "created_at"),
         Index("ix_messages_user_unread", "user_id", "is_read"),
         Index("idx_messages_user_read_created", "user_id", "is_read", "created_at"),
+        Index("ix_messages_link", "link"),
     )
 
     def __repr__(self):

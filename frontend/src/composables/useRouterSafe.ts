@@ -133,5 +133,29 @@ export function useRouterSafe() {
     }
   }
 
-  return { pushSafe }
+  /**
+   * 安全地替换当前路由（语义同 router.replace，不压入新历史记录）
+   * 失败只记录日志；replace 失败时页面仍停留在当前有效路由，无需整页重载。
+   *
+   * @param path - 目标路由路径或路由对象
+   * @param debugLabel - 可选的调试标签，仅在开发环境输出日志
+   */
+  const replaceSafe = (path: string | RouteLocationRaw, debugLabel?: string) => {
+    try {
+      if (debugLabel) {
+        logger.debug(`尝试替换到${debugLabel}页面`)
+      }
+      router.replace(path)?.catch((err: unknown) => {
+        if (isNavigationFailureLike(err)) {
+          logger.debug('[replaceSafe] 导航未完成（守卫中止/取消/重复），已忽略:', err)
+          return
+        }
+        console.error('路由替换失败:', err)
+      })
+    } catch (error) {
+      console.error('路由替换异常:', error)
+    }
+  }
+
+  return { pushSafe, replaceSafe }
 }

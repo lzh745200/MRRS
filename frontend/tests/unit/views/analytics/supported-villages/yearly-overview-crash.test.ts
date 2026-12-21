@@ -10,6 +10,7 @@ vi.mock('@/api/supportedVillage', () => ({
   getSupportedVillage: vi.fn(),
   getYearlyData: vi.fn(),
   downloadTemplate: vi.fn(),
+  downloadSectionTemplate: vi.fn(),
   importSectionData: vi.fn(),
   downloadAllTemplates: vi.fn(),
   importAllSectionsData: vi.fn(),

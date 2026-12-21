@@ -1188,8 +1188,15 @@ class BackupService:
         """
         backup_fp = self._read_backup_key_fingerprint(restore_source)
         if not backup_fp:
-            # 旧备份/无指纹/元信息不可读 → 兼容放行（无法判断 ≠ 不一致）
-            logger.info("备份包未记录 PII 密钥指纹（旧备份），跳过密钥一致性校验")
+            # 旧备份/无指纹/元信息不可读 → 兼容放行（无法判断 ≠ 不一致）。
+            # 现场事故（2026-12-21）：下级 2026-09 旧备份因此被静默放行整库恢复，
+            # 库内密文由源机密钥加密、本机密钥不同 → 全部敏感字段 InvalidTag 且无任何提示。
+            # 这里改为 WARNING 并在恢复结果里标记 pii_key_unverified（不改放行语义）。
+            logger.warning(
+                "备份包未记录 PII 密钥指纹（旧备份）：已兼容放行，但无法校验密钥一致性；"
+                "恢复后若该备份由其它机器密钥加密，身份证号/联系电话等敏感字段将无法读取"
+            )
+            self._legacy_backup_no_fingerprint = True
             return None
 
         current_fp = _current_key_fingerprint()
@@ -1341,6 +1348,8 @@ class BackupService:
         # 审计 P1-1：是否已真正替换生产库。仅当替换发生后才允许在异常路径回滚，
         # 否则 zip 损坏/缺库/schema 版本过高时会对未改动的现场库做无意义回滚。
         self._db_replaced = False
+        # 旧格式备份（无 PII 密钥指纹）标记：每次恢复前复位，避免跨调用残留
+        self._legacy_backup_no_fingerprint = False
         # 必须在 try 之前初始化：闸门自身抛错时 except 分支仍要读它，
         # 否则 NameError 会顶替掉真正的 409/失败原因。
         adopted_previous_secret: Optional[str] = None
@@ -1413,6 +1422,16 @@ class BackupService:
                     result["message"] = (
                         "系统恢复成功（已按强制方式跨密钥恢复，敏感字段可能不可读）"
                     )
+            if self._legacy_backup_no_fingerprint:
+                # 旧格式备份无指纹 → 无法校验密钥一致性：显式告知，避免"恢复成功"
+                # 之后才发现身份证号/联系电话全部不可读（现场 2026-12-21 事故）。
+                result["pii_key_unverified"] = True
+                result["message"] = (
+                    str(result["message"])
+                    + "；⚠️ 该备份未携带 PII 密钥指纹（旧格式备份），无法校验密钥一致性："
+                    "若其数据由其它机器密钥加密，敏感字段（身份证号/联系电话）将无法读取，"
+                    "请导入源机 PII 密钥后核对"
+                )
             # 短期项 7（2026-11-01）：业务指标 —— 恢复成功次数进 /system/metrics
             from app.core import business_metrics
 

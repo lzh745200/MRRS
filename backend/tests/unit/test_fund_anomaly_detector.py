@@ -242,13 +242,13 @@ class TestCheckMissingVouchers:
 
     def test_has_transactions(self, db):
         fund = _make_fund(used_amount=50)
-        db.query.return_value.filter.return_value.scalar.return_value = 2
+        db.query.return_value.filter.return_value.distinct.return_value.all.return_value = [(fund.id,)]
         results = _check_missing_vouchers(db, 1, [fund])
         assert results == []
 
     def test_missing_vouchers(self, db):
         fund = _make_fund(used_amount=50)
-        db.query.return_value.filter.return_value.scalar.return_value = 0
+        db.query.return_value.filter.return_value.distinct.return_value.all.return_value = []
         results = _check_missing_vouchers(db, 1, [fund])
         assert len(results) == 1
         assert results[0]["anomaly_type"] == AnomalyType.MISSING_VOUCHER.value
@@ -256,9 +256,19 @@ class TestCheckMissingVouchers:
 
     def test_missing_vouchers_fund_name_none(self, db):
         fund = _make_fund(id=1, name=None, used_amount=10)
-        db.query.return_value.filter.return_value.scalar.return_value = 0
+        db.query.return_value.filter.return_value.distinct.return_value.all.return_value = []
         results = _check_missing_vouchers(db, 1, [fund])
         assert len(results) == 1
+
+    def test_batches_transaction_lookup_for_multiple_funds(self, db):
+        f1 = _make_fund(id=1, used_amount=50)
+        f2 = _make_fund(id=2, used_amount=20)
+        f3 = _make_fund(id=3, used_amount=0)
+        db.query.return_value.filter.return_value.distinct.return_value.all.return_value = [(2,)]
+        results = _check_missing_vouchers(db, 1, [f1, f2, f3])
+        # 仅 f1 缺凭证；全量只发一次查询，不再逐经费 COUNT
+        assert [r["fund_id"] for r in results] == [1]
+        assert db.query.call_count == 1
 
 
 # ---------------------------------------------------------------------------
@@ -419,7 +429,7 @@ class TestDetectAnomalies:
         fund = _make_fund(approved_amount=100, used_amount=10, deviation_rate=5,
                           allocated_amount=0)
         db.query.return_value.filter.return_value.group_by.return_value.having.return_value.all.return_value = []
-        db.query.return_value.filter.return_value.first.return_value = None
+        db.query.return_value.filter.return_value.distinct.return_value.all.return_value = [(fund.id,)]
 
         all_calls = [0]
         def all_side():
@@ -429,15 +439,6 @@ class TestDetectAnomalies:
             return []
 
         db.query.return_value.filter.return_value.all.side_effect = all_side
-
-        scalar_calls = [0]
-        def scalar_side():
-            scalar_calls[0] += 1
-            if scalar_calls[0] == 1:
-                return 2
-            return 0
-
-        db.query.return_value.filter.return_value.scalar.side_effect = scalar_side
 
         results = detect_anomalies(db, 1)
         assert results == []
@@ -457,16 +458,8 @@ class TestDetectAnomalies:
 
         db.query.return_value.filter.return_value.all.side_effect = all_side
         db.query.return_value.filter.return_value.group_by.return_value.having.return_value.all.return_value = []
-        db.query.return_value.filter.return_value.first.return_value = None
-
-        scalar_calls = [0]
-        def scalar_side():
-            scalar_calls[0] += 1
-            if scalar_calls[0] <= 2:
-                return 2
-            return 1
-
-        db.query.return_value.filter.return_value.scalar.side_effect = scalar_side
+        db.query.return_value.filter.return_value.distinct.return_value.all.return_value = [(fund.id,)]
+        db.query.return_value.filter.return_value.group_by.return_value.all.return_value = [(fund.id, 1)]
 
         results = detect_anomalies(db, 1)
         assert len(results) == 1
@@ -484,22 +477,14 @@ class TestDetectAnomalies:
             all_calls[0] += 1
             if all_calls[0] == 1:
                 return [fund, fund2]
+            if all_calls[0] == 5:
+                return [(fund.id, AnomalyType.OVERSPEND.value)]
             return []
 
         db.query.return_value.filter.return_value.all.side_effect = all_side
         db.query.return_value.filter.return_value.group_by.return_value.having.return_value.all.return_value = []
-        existing = MagicMock(spec=FundAnomaly)
-        existing.id = 1
-        db.query.return_value.filter.return_value.first.return_value = existing
-
-        scalar_calls = [0]
-        def scalar_side():
-            scalar_calls[0] += 1
-            if scalar_calls[0] <= 2:
-                return 2
-            return 1
-
-        db.query.return_value.filter.return_value.scalar.side_effect = scalar_side
+        db.query.return_value.filter.return_value.distinct.return_value.all.return_value = [(fund.id,)]
+        db.query.return_value.filter.return_value.group_by.return_value.all.return_value = [(fund.id, 1)]
 
         results = detect_anomalies(db, 1)
         assert len(results) == 0
@@ -510,7 +495,6 @@ class TestDetectAnomalies:
 
         db.query.return_value.filter.return_value.group_by.return_value.having.return_value.all.return_value = []
         db.query.return_value.filter.return_value.first.return_value = None
-        db.query.return_value.filter.return_value.scalar.return_value = 0
 
         all_calls = [0]
         def all_side():

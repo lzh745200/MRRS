@@ -48,6 +48,9 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/consumption", tags=["消费帮扶台账"])
 
+# 导出行数上限：防止无上限全量加载导致内存/响应体过大；超限提示缩小筛选范围
+MAX_EXPORT_ROWS = 50000
+
 
 def _write_log(
     db: Session, action: str, entity_id: Optional[int], title: Optional[str], current_user, detail: str = ""
@@ -138,9 +141,16 @@ async def export_consumption(
         village_id=village_id,
         keyword=keyword,
     )
-    records = query.order_by(
-        ConsumptionRecord.year.desc(), ConsumptionRecord.id.desc()
-    ).all()
+    records = (
+        query.order_by(ConsumptionRecord.year.desc(), ConsumptionRecord.id.desc())
+        .limit(MAX_EXPORT_ROWS + 1)
+        .all()
+    )
+    if len(records) > MAX_EXPORT_ROWS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"导出行数超过上限（{MAX_EXPORT_ROWS}），请缩小筛选范围后重试",
+        )
     rows = attach_village_names(db, [record.to_dict() for record in records])
     headers, data_rows = build_export_table(rows)
 

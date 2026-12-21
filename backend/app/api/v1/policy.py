@@ -35,6 +35,9 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/policies", tags=["政策法规"])
 
+# 导出行数上限：防止无上限全量加载导致内存/响应体过大；超限提示缩小筛选范围
+MAX_EXPORT_ROWS = 50000
+
 # 真门禁：发布/归档的审批任务用该保留键携带"目标状态"
 POLICY_TARGET_STATUS_KEY = "__target_status__"
 
@@ -787,7 +790,13 @@ def _query_policies_for_export(
                     Policy.created_by == getattr(current_user, "id", None),
                 ),
             )
-    return query.order_by(Policy.created_at.desc()).all()
+    rows = query.order_by(Policy.created_at.desc()).limit(MAX_EXPORT_ROWS + 1).all()
+    if len(rows) > MAX_EXPORT_ROWS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"导出行数超过上限（{MAX_EXPORT_ROWS}），请缩小筛选范围后重试",
+        )
+    return rows
 
 
 def _build_policies_pdf(policies_list: List[Policy]) -> bytes:

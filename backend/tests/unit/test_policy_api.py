@@ -176,20 +176,33 @@ class TestUtilityFunctions:
         assert ws.cell(1, 1).value == "序号"
 
     def test_query_policies_for_export_no_filters(self, mock_db):
-        q = MagicMock(); q.order_by.return_value.all.return_value = []
+        q = MagicMock(); q.order_by.return_value.limit.return_value.all.return_value = []
         mock_db.query.return_value = q
         result = _query_policies_for_export(mock_db, {})
         assert result == []
 
     def test_query_policies_for_export_with_filters(self, mock_db):
         q = MagicMock(); q.filter.return_value = q
-        q.order_by.return_value.all.return_value = []
+        q.order_by.return_value.limit.return_value.all.return_value = []
         mock_db.query.return_value = q
         result = _query_policies_for_export(mock_db, {
             "category": "military", "organization_level": "national",
             "status": "active", "search": "乡村"
         })
         assert result == []
+
+    def test_query_policies_for_export_rejects_over_limit(self, mock_db, monkeypatch):
+        from fastapi import HTTPException
+        from app.api.v1 import policy as policy_mod
+
+        q = MagicMock()
+        q.order_by.return_value.limit.return_value.all.return_value = [object(), object()]
+        mock_db.query.return_value = q
+        monkeypatch.setattr(policy_mod, "MAX_EXPORT_ROWS", 1)
+        with pytest.raises(HTTPException) as ei:
+            _query_policies_for_export(mock_db, {})
+        assert ei.value.status_code == 400
+        assert "超过上限" in ei.value.detail
 
 
 class TestPydanticModels:
@@ -392,7 +405,7 @@ class TestPolicyAPI:
     def test_export_policies_excel(self, client, mock_db, admin_user, sample_policy):
         _setup_client(client, mock_db, admin_user)
         q = MagicMock(); q.filter.return_value = q
-        q.order_by.return_value.all.return_value = [sample_policy]
+        q.order_by.return_value.limit.return_value.all.return_value = [sample_policy]
         mock_db.query.return_value = q
         resp = client.get("/api/v1/policies/export/excel")
         assert resp.status_code == 200
@@ -400,7 +413,7 @@ class TestPolicyAPI:
     def test_export_policies_pdf(self, client, mock_db, admin_user, sample_policy):
         _setup_client(client, mock_db, admin_user)
         q = MagicMock(); q.filter.return_value = q
-        q.order_by.return_value.all.return_value = [sample_policy]
+        q.order_by.return_value.limit.return_value.all.return_value = [sample_policy]
         mock_db.query.return_value = q
         resp = client.get("/api/v1/policies/export/pdf")
         assert resp.status_code == 200
@@ -410,7 +423,7 @@ class TestPolicyAPI:
     def test_export_policies_wps(self, client, mock_db, admin_user, sample_policy):
         _setup_client(client, mock_db, admin_user)
         q = MagicMock(); q.filter.return_value = q
-        q.order_by.return_value.all.return_value = [sample_policy]
+        q.order_by.return_value.limit.return_value.all.return_value = [sample_policy]
         mock_db.query.return_value = q
         resp = client.get("/api/v1/policies/export/wps")
         assert resp.status_code == 200

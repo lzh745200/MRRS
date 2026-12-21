@@ -23,6 +23,7 @@ class Todo(Base):
         Index("ix_todos_user_completed", "user_id", "completed"),
         Index("ix_todos_priority", "priority"),
         Index("ix_todos_user_id", "user_id"),
+        Index("ix_todos_deadline", "deadline"),
     )
 
     id = Column(Integer, primary_key=True, index=True, autoincrement=True)

@@ -1,25 +1,22 @@
 # 帮扶管理信息系统
 
-> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.10
+> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.11
 
-![Version](https://img.shields.io/badge/version-1.19.10-blue)
+![Version](https://img.shields.io/badge/version-1.19.11-blue)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20ARM64-orange)
-![Tests](https://img.shields.io/badge/tests-24%2C309-brightgreen)
+![Tests](https://img.shields.io/badge/tests-24%2C453-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
 
-## 本版亮点（v1.19.8）
+## 本版亮点（v1.19.11）
 
-- 🔐 **未签名包默认拒收**：`GRANT_ALLOW_UNSIGNED` / `SYNC_PACKAGE_ALLOW_UNSIGNED` 默认改为 `false`（过渡期结束）；
-  修复「已配置 `GRANT_PUBKEY` 但未签名授权包仍被放行」的绕过；移除空壳配置 `ACCOUNT_PACKAGE_ALLOW_UNSIGNED`。
-- 🛡 **权限判定统一 + 动作守卫扩面**：`check_permission` 接入权限目录归一（单数前缀 / legacy 别名）与
-  `allowed_permissions` 白名单收窄；funds / projects / policies / rural-works / households / work-calendar
-  共 53 条写路由接入 `require_action`（3/865 → 56/865），默认 shadow 可按模块灰度 enforce。
-- 🧬 **PII 密钥漂移闭环**：新增 `PII_KEY_MISMATCH_POLICY=warn|fail`（`fail` 启动即拒）；写入侧拒绝
-  「无法解密的密文」回写（防固化损坏）。
-- ⚡ **性能**：44 个缺索引外键列补齐索引（新迁移 `perf_fk_indexes_001`，未覆盖 44 → 0）；
-  异常检测逐基金 COUNT 改单次 GROUP BY。
-- 🧪 后端 **16,534** / 前端 **356 files / 7,710 tests** / Electron **23** 全绿；静态门禁 44/44。
+- 🧾 **年度数据模板与录入契约一致**：11 个板块的下载模板按 ORM 字段动态生成，必填、类型、
+  非负/人口关系校验与录入页一致；导入返回逐行错误，空白不覆盖已有值，错年或错板直接拒绝。
+- 🔐 **备份恢复更可诊断**：旧备份缺 PII 指纹时明确告警；`ENCRYPTION_KEY` 冲突提示按单机版
+  Electron `secrets.json` 注入机制说明处置步骤；修复管理员重置脚本的导入路径、退出码与临时密码。
+- 🛠 **可靠性与性能**：导出/校验增加上限，消除评估、组织导出、上传和基金异常检测中的 N+1；
+  修复任务队列正常停机的噪声告警、打包态版本日志只读路径及多项前端错误提示/状态问题。
+- 🧪 后端 **16,713** / 前端 **356 files / 7,740 tests** / Electron **23** 全绿；静态门禁 44/44。
 
 ## 历史亮点（v1.19.7）
 
@@ -439,8 +436,8 @@
 
 | 指标 | 结果 |
 |------|------|
-| 后端测试 | **16,683 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
-| 前端测试 | **7,710 passed**（356 个 `.test.ts`），0 失败 |
+| 后端测试 | **16,713 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
+| 前端测试 | **7,740 passed**（356 个 `.test.ts`），0 失败 |
 | 后端覆盖率 | **100%**（可覆盖集口径，门禁 `backend/.coveragerc` fail_under=100） |
 | 分支覆盖 | **100%**（`.coveragerc` `branch=True` 严格门禁 + 棘轮基线 100.0） |
 | 前端覆盖率 | **100%**（门禁 `vitest.config.ts` 12 组 glob 阈值 ×100） |
@@ -460,8 +457,8 @@
 | 深审台账 | OCR 2026-09-17 全量审查的 358 条 critical/high 已逐条复核（LIVE 337 条），本轮处置与遗留见 `deliverables/ocr-findings-ledger-2026-09-30.md` |
 | 真实 HTTP 探测 | 11 个探针脚本（`backend/tests/probe/`，覆盖认证/帮扶村/学校/经费/项目/政策/组织/报表/备份/审批/数据包），**与运行时刻/时区无关**（v1.12.11 起 `probe_r10` 的 `next_send_at` 断言按本地语义解析带偏移的 ISO） |
 
-> **本次全量验证**: 2026-12-17（v1.19.8 全量复检）— 后端 **16,534** 用例（CI 4 分片矩阵，0 skipped）、
-> 前端 **356 个 `.test.ts` / 7,710 用例**、
+> **本次全量验证**: 2026-12-22（v1.19.11 全量复检）— 后端 **16,713** 用例（CI 12 段等价，0 skipped）、
+> 前端 **356 个 `.test.ts` / 7,740 用例**、
 > Electron 外壳 **23 用例**；质量门禁脚本 **44/44 PASS**。
 > 覆盖率门禁：后端行+分支 **100%**、前端 12 组 glob 阈值 **100%**（CI 实测，精确分母以 CI 报告为准）。
 > flake8 app 0 / vue-tsc 0 / 源码 eslint 0；Alembic 单 head；
@@ -550,10 +547,10 @@ cd frontend && npm install && npm run dev
 
 | 测试类型 | 工具 | 数量 | 覆盖范围 |
 |---------|------|------|---------|
-| 后端测试（全量） | pytest | 16,534（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
+| 后端测试（全量） | pytest | 16,713（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
 | 后端集成测试 | pytest | 8 套 | Auth/Users/Policies/Search/Audit/API |
 | 后端安全测试 | pytest | 3 套 | Data Isolation/Audit/Retry |
-| 前端单元测试 | Vitest | 7,710（356 文件） | API/Store/Component/Composable/Utils |
+| 前端单元测试 | Vitest | 7,740（356 文件） | API/Store/Component/Composable/Utils |
 | E2E 测试 | Playwright | 154+ 流程（17 个 spec） | Login/Dashboard/Projects/Approval/Funds/导航正确性/响应时间 |
 | 视觉回归 | Playwright | 44 个关键页面（DOM 结构快照，非像素；含 26 个 tab 与 4 个表单） | 工作台/帮扶村/项目/经费/一户一档/影像库/消费帮扶/系统管理/数据校验/大屏 等 |
 | UI Token 契约 | Vitest | `tests/unit/ui/ui-tokens.test.ts` | 主题 3 套/字号缩放/密度/高对比/简化/大屏字号档/全局类 |

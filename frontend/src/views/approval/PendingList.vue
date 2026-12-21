@@ -688,8 +688,13 @@ async function handleAutoApproveAll() {
         cancelButtonText: '取消',
       }
     )
+  } catch {
+    // 用户取消确认：静默返回
+    return
+  }
 
-    autoApproving.value = true
+  autoApproving.value = true
+  try {
     const result: any = await autoApproveAll('单机版一键批量审批通过')
     // 兼容两种返回结构：{total_pending, approved, failed} 与 {success, failed}
     const approvedCount =
@@ -703,8 +708,8 @@ async function handleAutoApproveAll() {
       `批量审批完成：成功 ${approvedCount}${failedCount ? `，失败 ${failedCount}` : ''}`
     )
     loadTasks()
-  } catch {
-    // 用户取消
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || '一键审批失败')
   } finally {
     autoApproving.value = false
   }
@@ -722,19 +727,31 @@ async function handleBatchApprove() {
       '批量审批确认',
       { type: 'warning' }
     )
+  } catch {
+    // 用户取消确认：不继续
+    return
+  }
 
-    const { value: opinion } = (await ElMessageBox.prompt('请输入审批意见（可选）', '批量审批', {
+  let opinion = ''
+  try {
+    const res = (await ElMessageBox.prompt('请输入审批意见（可选）', '批量审批', {
       inputPlaceholder: '审批意见',
-    }).catch(() => ({ value: '' }))) as { value: string }
+    })) as { value?: string } | undefined
+    opinion = res?.value ?? ''
+  } catch {
+    // 用户取消意见输入：终止批量审批，不能把取消当成空意见继续提交
+    return
+  }
 
-    loading.value = true
+  loading.value = true
+  try {
     const taskIds = selectedTasks.value.map((t) => t.id)
     const result = await batchApprove(taskIds, opinion)
 
     ElMessage.success(`批量审批完成：成功 ${result.success.length}，失败 ${result.failed.length}`)
     loadTasks()
-  } catch {
-    // 用户取消
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || '批量审批失败')
   } finally {
     loading.value = false
   }

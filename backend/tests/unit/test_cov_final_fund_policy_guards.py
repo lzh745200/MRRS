@@ -218,7 +218,7 @@ class TestUpdateFundApprovalFreeze:
         assert resp["message"] == "更新成功"
         assert "data" not in resp
         has_pending.assert_not_called()
-        db.commit.assert_not_called()
+        db.add.assert_not_called()
 
     def test_non_frozen_field_allowed_during_pending(self):
         db = _chained_db()

@@ -154,7 +154,9 @@ async function loadData() {
     const result = await getMyTasks({ ...params, skip: 0, limit: 500 })
     applications.value = result.items
   } catch {
+    // 加载失败时清空列表避免展示过期数据，并明确告知用户（不能静默吞掉）
     applications.value = []
+    ElMessage.error('加载申请列表失败')
   } finally {
     loading.value = false
   }
@@ -173,22 +175,32 @@ async function handleWithdraw(row: any) {
       '撤回申请',
       { type: 'warning' }
     )
+  } catch {
+    // 用户取消确认
+    return
+  }
+  try {
     await post(`/approval/tasks/${row.id}/withdraw`)
     ElMessage.success('已撤回')
     loadData()
-  } catch {
-    // 用户取消
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || '撤回失败')
   }
 }
 
 async function handleResubmit(row: any) {
   try {
     await ElMessageBox.confirm(`确认重新提交「${row.title || '该申请'}」？`, '重新提交')
+  } catch {
+    // 用户取消确认
+    return
+  }
+  try {
     await post(`/approval/tasks/${row.id}/resubmit`)
     ElMessage.success('已重新提交')
     loadData() // 重新加载数据
-  } catch {
-    // 用户取消
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || '重新提交失败')
   }
 }
 

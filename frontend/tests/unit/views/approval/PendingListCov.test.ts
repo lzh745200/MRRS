@@ -510,6 +510,17 @@ describe('快速通过与批量审批', () => {
     confirmMock.mockRejectedValueOnce(new Error('cancel'))
     await vm.handleAutoApproveAll()
     expect(vm.autoApproving).toBe(false)
+
+    // 一键审批接口失败：不能当作用户取消吞掉，需提示并复位 loading
+    mockAutoApproveAll.mockRejectedValueOnce({ response: { data: { detail: '一键失败详情' } } })
+    await vm.handleAutoApproveAll()
+    expect(ElMessage.error).toHaveBeenCalledWith('一键失败详情')
+    expect(vm.autoApproving).toBe(false)
+
+    mockAutoApproveAll.mockRejectedValueOnce(new Error('network'))
+    await vm.handleAutoApproveAll()
+    expect(ElMessage.error).toHaveBeenCalledWith('一键审批失败')
+    expect(vm.autoApproving).toBe(false)
   })
 
   it('handleBatchApprove：空选择早退；prompt 输入与取消；确认取消', async () => {
@@ -533,16 +544,37 @@ describe('快速通过与批量审批', () => {
     expect(ElMessage.success).toHaveBeenCalledWith('批量审批完成：成功 2，失败 0')
     expect(vm.loading).toBe(false)
 
-    // prompt 取消 → 意见为空字符串
+    // prompt 取消 → 终止批量审批（不得把取消当空意见继续提交）
+    const baseAfterSuccess = mockBatchApprove.mock.calls.length
     promptMock.mockRejectedValueOnce(new Error('cancel'))
     await vm.handleBatchApprove()
-    expect(mockBatchApprove).toHaveBeenCalledWith([1, 2], '')
+    expect(mockBatchApprove.mock.calls.length).toBe(baseAfterSuccess)
+    expect(vm.loading).toBe(false)
+
+    // prompt 返回空对象 / undefined → 意见走空串兜底，继续提交
+    promptMock.mockResolvedValueOnce({})
+    await vm.handleBatchApprove()
+    expect(mockBatchApprove).toHaveBeenLastCalledWith([1, 2], '')
+    promptMock.mockResolvedValueOnce(undefined)
+    await vm.handleBatchApprove()
+    expect(mockBatchApprove).toHaveBeenLastCalledWith([1, 2], '')
 
     // 首个确认框取消 → 外层 catch，不发请求
     const base = mockBatchApprove.mock.calls.length
     confirmMock.mockRejectedValueOnce(new Error('cancel'))
     await vm.handleBatchApprove()
     expect(mockBatchApprove.mock.calls.length).toBe(base)
+    expect(vm.loading).toBe(false)
+
+    // batchApprove 失败：展示 detail / 兜底文案
+    mockBatchApprove.mockRejectedValueOnce({ response: { data: { detail: '批量失败详情' } } })
+    await vm.handleBatchApprove()
+    expect(ElMessage.error).toHaveBeenCalledWith('批量失败详情')
+    expect(vm.loading).toBe(false)
+
+    mockBatchApprove.mockRejectedValueOnce(new Error('network'))
+    await vm.handleBatchApprove()
+    expect(ElMessage.error).toHaveBeenCalledWith('批量审批失败')
     expect(vm.loading).toBe(false)
   })
 })

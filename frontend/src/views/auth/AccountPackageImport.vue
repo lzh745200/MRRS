@@ -287,7 +287,13 @@ function goLogin(): void {
   background: var(--el-bg-color-page);
 }
 .import-card {
-  width: 680px;
+  width: min(680px, 100%);
+}
+
+@media (max-width: 480px) {
+  .account-import-page {
+    padding: 12px;
+  }
 }
 .import-header h2 {
   margin: 0 0 8px;

@@ -317,6 +317,17 @@ class TestExport:
         assert bad.status_code == 400
         assert "不支持的导出格式" in bad.json()["detail"]
 
+    def test_export_over_row_limit_rejected(self, api_client, monkeypatch):
+        from app.api.v1 import consumption as consumption_mod
+
+        client, db, _state = api_client
+        _mk_record(db, item_name="记录1")
+        _mk_record(db, item_name="记录2")
+        monkeypatch.setattr(consumption_mod, "MAX_EXPORT_ROWS", 1)
+        resp = client.get("/api/v1/consumption/export")
+        assert resp.status_code == 400
+        assert "超过上限" in resp.json()["detail"]
+
 
 class TestUpdate:
     def test_partial_update_and_clear_village(self, api_client):

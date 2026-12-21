@@ -1,3 +1,37 @@
+## [1.19.11] - 2026-12-21 — 年度数据模板契约、恢复可诊断性与全面质量整改
+
+> 数据库迁移 head 升为 `perf_link_deadline_indexes_001`（为 `messages.link`、`todos.deadline` 补索引，幂等可重复执行）。
+
+### Security
+
+- **旧格式备份恢复不再“静默成功”**：`BackupService._enforce_key_fingerprint` 对无 PII 密钥指纹的旧备份由 info 日志改为 warning，并在恢复结果中返回 `pii_key_unverified=true`；后端恢复信息、桌面端两处恢复入口均明确提示“无法校验密钥一致性，跨机密文可能不可读”，避免仅提示“恢复成功”。兼容放行语义不变。
+- **ENCRYPTION_KEY 冲突提示按单机版真实机制重写**：不再误导用户只改后端 `.env`；明确 Electron 每次启动由 `secrets.json` 注入，必须保留原文件并取得源机实际密钥后替换重启，禁止删除文件或字段（否则会重新生成随机密钥）。
+- **导出/校验资源边界**：消费帮扶、政策导出均最多取 50000 行，超限返回 400 要求缩小筛选范围；数据质量规则校验最多取 5000 条并返回 `truncated` 和提示，避免无上限 `.all()` 占满内存。
+- **备份校验与重认证契约对齐**：CRUD 冒烟脚本按实际“加密备份校验为 encrypted+file_hash、数据库完整性由恢复闭环证明”契约断言，并在恢复请求携带 `X-Confirm-Password`，不再缺头 428 或按旧明文契约误报失败。
+
+### Added
+
+- **年度数据下载模板改为“按板块 + 年度”真实模板**（`GET /supported-villages/templates/section/{section_key}`、`GET /templates/all`）：从 ORM 模型列生成表头与说明，带隐藏 `_mrrs_meta` 年度/板块元数据；11 个板块与年度数据页面共用同一 `SECTION_REQUIRED` 必填规则，解决“下载的是通用导入模板、表头与录入页字段不对应”。
+- **导入校验可解释、逐行失败不吞**：严格单元格类型转换（拒绝小数的整数、非法布尔/非数字/非负约束/超长文本），检查新记录必填、人口总量与常住人口关系，已有记录允许部分更新且空白不覆盖；单板块/全量导入返回 `errors`（板块、Excel 行号、原因），前端弹窗展示前 12 条及剩余数。年份或板块元数据不匹配直接 400，防止错年写入。
+- **新增 4 项回归护栏**：年度模板契约（下载→填报→导入往返、非法行不落库、局部更新、错年/错板拒绝、重名标签不覆盖）、管理员密码重置脚本（真实临时密码、清锁、令牌失效、找不到用户/异常返回非零）、索引迁移（存在/重复/降级）、模板 API 前端下载与旧格式备份告警。
+
+### Fixed
+
+- **管理员密码重置脚本不可执行/误报成功**：`backend/scripts/reset_admin_password.py` 修正 `sys.path`（按文档从 `backend` 运行时导入 `app` 不再失败），抽取 `main()`，用户不存在或异常返回退出码 1；临时密码使用 `secrets.token_urlsafe(12)`，设置首次登录改密、清失败计数/锁定并递增值令牌版本。
+- **跨密钥恢复报错不误导**：`app/core/pii_crypto.py` 的 `adopt_secret` 冲突文案补全单机部署与证据保全步骤；配套测试改为断言真实冲突提示且不再要求删除密钥。
+- **任务队列正常停机的噪音告警**：`LocalTaskQueue.stop()` 单独忽略被自身取消的 worker 的 `CancelledError`，仅真实异常记 warning 并保留兜底清理。
+- **评估查询/组织导出/上传写盘性能与 N+1**：村庄评分收入只查询目标年及上一年；机构导出成员数一次 GROUP BY、Excel 生成卸载到线程；文件上传写盘用 `run_in_thread`，避免大文件阻塞事件循环。
+- **基金异常检测重复与 N+1**：同项目未解决异常一次性取键查重；缺失凭证检测一次批量取有流水的经费 ID，保持结果语义与 `has_anomaly` 一致。
+- **打包态版本历史只读路径**：`VersionService` 将 `version_history.json` 解析到可写数据目录（`get_data_path`），避免 PyInstaller onedir `_internal/data` Permission denied 导致更新日志不可用。
+- **前端不再把接口失败当用户取消**：审批列表加载/撤回/重提/一键审批/批量审批统一区分确认框取消与业务失败并显示 detail/兜底提示；批量审批取消意见输入后不再继续提交；`useRouterSafe` 新增 `replaceSafe` 接管 `SettingsCenter` 标签替换并测试同步/异步失败；地图加载失败用消息提示；捐赠新增/删除后分页回 1；移动端账号导入卡片不再溢出；列表页深色表头/分页文字改 inverse token；旧备份恢复告警见上。
+- **动作守卫覆盖门禁与模板下载权限**：`check_action_coverage.py` 在 Windows GBK 管道下输出 ✓/✗ 会 UnicodeEncodeError 假红，现与其它门禁一致将 stdout/stderr 重配为 UTF-8；新增的板块模板下载端点补挂 `villages:read` 动作守卫，覆盖 `58/867`、未覆盖维持基线 `809`。
+- **测试工具链自身可靠性**：分段跑后端测试时 `--cov-unique` 合并后重新生成 `coverage-branch.json`，避免只读最后分片的假覆盖缺口；同步修正测试夹具、mock 调用签名和路由冒烟不变量（去掉与深挂载重复的 bare import，避免 coverage merge fnMap 损坏），并更新 v1.19.11 测试用例计数口径。`test_audit_scope_1031` 不再提前 dispose 仍被后台审计线程使用的内存库连接，消除 Windows 进程级 access violation；重置脚本回归改为验证打印的临时密码能通过实际 bcrypt 哈希校验，不再依赖被其它用例模块替换影响的条件桩。
+- **重置与路径指引纠错**：删除 Q3 中并不存在的 `reset_admin.py` 命令，开发脚本路径与安装版界面入口分开说明；Q5 区分开发目录与安装版运行时路径，避免按开发态相对路径定位生产数据。《首次登录与出厂口令》删除“仅一名超管时重建部署”的危险指引，明确仅可用其他超管重置、`DEFAULT_ADMIN_PASSWORD` 不会修改已激活账号，单超管须先保全数据并联系维护方受控离线处理。
+
+### Changed
+
+- 版本单一源升至 **1.19.11**；`version.json`、应用内更新日志与 `CHANGELOG.md` 同步；新增迁移 `perf_link_deadline_indexes_001.py`（`messages.link`、`todos.deadline` 普通索引，存在则跳过；downgrade 按索引存在性安全删除）。
+
 ## [1.19.10] - 2026-12-19 — 备份恢复 PII 密钥回滚闭环与自洽预检、审批/权限边界加固
 
 > 本版无数据库结构变更、无新增迁移（head 仍为 `perf_fk_indexes_001`）；可直接覆盖安装。

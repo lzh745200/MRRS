@@ -1,0 +1,8 @@
+[
+  {
+    "mode": "auth",
+    "path": "/api/v1/org-grants/tree",
+    "status": 400,
+    "reason": "隔离库只跑迁移不播种组织树：超管未绑定单位且组织树为空时，/org-grants/tree 按设计返回 400「缺少根单位 ID」而非 5xx（test_org_grant_tree.py::test_superuser_without_org_and_empty_tree_400 锁定）；属正常业务降级"
+  }
+]

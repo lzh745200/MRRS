@@ -929,3 +929,27 @@ class TestDownloadAllTemplates:
         resp = client.get("/api/v1/supported-villages/templates/all")
         assert resp.status_code == 200
         assert "application/vnd.openxmlformats" in resp.headers.get("content-type", "")
+
+
+class TestDownloadSectionTemplate:
+    def test_success_returns_selected_section_and_metadata(self, client):
+        import openpyxl
+
+        resp = client.get(
+            "/api/v1/supported-villages/templates/section/population?year=2026"
+        )
+        assert resp.status_code == 200
+        assert "application/vnd.openxmlformats" in resp.headers.get("content-type", "")
+        wb = openpyxl.load_workbook(io.BytesIO(resp.content))
+        assert "population" in wb.sheetnames
+        assert wb["_mrrs_meta"].sheet_state == "hidden"
+        headers = [cell.value for cell in wb["population"][3] if cell.value]
+        assert "*总户数" in headers
+        assert "脱贫不稳定户(户)" in headers
+        assert "脱贫不稳定户(人)" in headers
+
+    def test_unknown_section_returns_400(self, client):
+        resp = client.get(
+            "/api/v1/supported-villages/templates/section/not-a-section?year=2026"
+        )
+        assert resp.status_code == 400

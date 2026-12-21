@@ -56,6 +56,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
+import { ElMessage } from 'element-plus'
 import { unwrapList } from '@/utils/unwrapList'
 import BaseChart from '@/components/common/BaseChart.vue'
 import { get } from '@/api/request'
@@ -160,7 +161,7 @@ onMounted(async () => {
     const list = Array.isArray(res?.data) ? res.data : unwrapList<Village>(payload).items
     tableData.value = list
   } catch {
-    /* silent */
+    ElMessage.error('加载帮扶村数据失败')
   } finally {
     loading.value = false
   }

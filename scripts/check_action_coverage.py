@@ -26,6 +26,14 @@ import os
 import sys
 from pathlib import Path
 
+# Windows 控制台/管道默认 GBK，打印 ✓/✗ 会让门禁自身 UnicodeEncodeError；
+# 与 scripts/check_constants_sync.py 同款处理。
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except (AttributeError, ValueError):  # pragma: no cover - 旧解释器/特殊重定向
+    pass
+
 os.environ.setdefault("SECRET_KEY", "action-coverage-gate-secret-key-32!!")
 os.environ.setdefault("ENVIRONMENT", "test")
 

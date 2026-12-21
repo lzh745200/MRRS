@@ -52,6 +52,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.async_utils import run_in_thread
 from app.core.config import settings
 from app.core.transaction import safe_commit
 from app.models.file_blob import FileBlob
@@ -427,7 +428,7 @@ async def save_upload_file(
                         detail=f"文件大小超过限制({_max_size // 1048576}MB)",
                     )
                 digest.update(chunk)
-                fh.write(chunk)
+                await run_in_thread(fh.write, chunk)
     except HTTPException:
         _remove_quietly(file_path)
         raise

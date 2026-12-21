@@ -231,6 +231,9 @@ export interface SectionImportResult {
   failed?: number
   sections?: unknown[]
   sheets?: number
+  errors?: Array<{ section_key?: string; row?: number | null; message: string }>
+  section_key?: string
+  year?: number
 }
 export const importSectionData = (
   villageId: number,
@@ -253,6 +256,15 @@ export const downloadAllTemplates = (year?: number) =>
     () =>
       request.get('/supported-villages/templates/all', { params: { year }, responseType: 'blob' }),
     { fallbackFileName: '全部板块模板.xlsx' }
+  )
+export const downloadSectionTemplate = (sectionKey: string, year?: number) =>
+  downloadBlobAsFile(
+    () =>
+      request.get(`/supported-villages/templates/section/${resolveSectionApiKey(sectionKey)}`, {
+        params: { year },
+        responseType: 'blob',
+      }),
+    { fallbackFileName: '年度数据模板.xlsx' }
   )
 export const importAllSectionsData = (villageId: number, year: number, file: File) => {
   const fd = new FormData()

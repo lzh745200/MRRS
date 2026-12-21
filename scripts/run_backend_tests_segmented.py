@@ -525,6 +525,22 @@ def main():
                     print(f"  {line.strip()[:200]}")
             print("=" * 70)
             return 1
+        # --cov-unique 下末段的 --cov-report=json 只看到第 12 段自己的分片，
+        # combine 完成后必须从合并数据重新生成 coverage-branch.json，
+        # 否则 branch_coverage 门禁读到 33.91% 的假缺口。
+        json_report = subprocess.run(
+            [
+                sys.executable, "-m", "coverage", "json",
+                f"--rcfile={_rc_for_report}", "-o", "coverage-branch.json",
+            ],
+            cwd=str(BACKEND_DIR), env=env_cov, capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
+        )
+        if json_report.returncode != 0:
+            detail = ((json_report.stdout or "") + (json_report.stderr or "")).strip()
+            print(f"覆盖率 JSON 生成失败: {detail[-200:] or '(无输出)'}")
+            print("=" * 70)
+            return 1
     # 清理 --cov-unique 生成的临时 rc（数据文件本身保留供复核/排障）
     for _data, _rc in seg_rcs:
         try:

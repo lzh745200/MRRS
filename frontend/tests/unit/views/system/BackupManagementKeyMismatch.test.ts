@@ -444,3 +444,78 @@ describe('BackupManagement 跨密钥恢复 — 边界与兜底分支', () => {
     expect(ElMessage.error).toHaveBeenCalledWith('上传链路异常')
   })
 })
+
+describe('BackupManagement 旧格式备份（无 PII 密钥指纹）— 成功但必须显式告警', () => {
+  it('confirmRestore：pii_key_unverified=true → warning 展示后端 message，不提示纯成功', async () => {
+    const wrapper = await mountComp()
+    const vm = wrapper.vm as any
+    const serverMsg = '系统恢复成功；⚠️ 该备份未携带 PII 密钥指纹（旧格式备份），无法校验密钥一致性'
+
+    vm.handleRestore({ file_name: 'legacy.zip', is_encrypted: false })
+    mockPost.mockResolvedValueOnce({
+      success: true,
+      message: '系统恢复成功（建议重启应用以确保数据库连接正确）',
+      data: { pii_key_unverified: true, message: serverMsg },
+    })
+    vi.useFakeTimers()
+    await vm.confirmRestore()
+
+    expect(ElMessage.warning).toHaveBeenCalledWith(serverMsg)
+    expect(ElMessage.success).not.toHaveBeenCalledWith('系统恢复成功，请重新登录')
+    expect(vm.restoreDialogVisible).toBe(false)
+    vi.advanceTimersByTime(2000)
+    vi.useRealTimers()
+  })
+
+  it('confirmRestore：pii_key_unverified=true 但无 message → 兜底告警文案', async () => {
+    const wrapper = await mountComp()
+    const vm = wrapper.vm as any
+
+    vm.handleRestore({ file_name: 'legacy.zip', is_encrypted: false })
+    mockPost.mockResolvedValueOnce({ success: true, data: { pii_key_unverified: true } })
+    vi.useFakeTimers()
+    await vm.confirmRestore()
+
+    expect(ElMessage.warning).toHaveBeenCalledWith(
+      '系统恢复成功，但该备份未携带 PII 密钥指纹，无法校验密钥一致性'
+    )
+    vi.advanceTimersByTime(2000)
+    vi.useRealTimers()
+  })
+
+  it('confirmImportRestore：pii_key_unverified=true → warning 展示后端 message', async () => {
+    const wrapper = await mountComp()
+    const vm = wrapper.vm as any
+    const serverMsg = '导入恢复成功；⚠️ 该备份未携带 PII 密钥指纹（旧格式备份），无法校验密钥一致性'
+
+    vm.onImportFileChange({ raw: new File(['zip'], 'legacy.zip') })
+    mockPost.mockResolvedValueOnce({
+      success: true,
+      data: { pii_key_unverified: true, message: serverMsg },
+    })
+    vi.useFakeTimers()
+    await vm.confirmImportRestore()
+
+    expect(ElMessage.warning).toHaveBeenCalledWith(serverMsg)
+    expect(ElMessage.success).not.toHaveBeenCalledWith('导入恢复成功，系统将重新登录')
+    expect(vm.importDialogVisible).toBe(false)
+    vi.advanceTimersByTime(2000)
+    vi.useRealTimers()
+  })
+
+  it('confirmImportRestore：pii_key_unverified=true 但无 message → 兜底告警文案', async () => {
+    const wrapper = await mountComp()
+    const vm = wrapper.vm as any
+
+    vm.onImportFileChange({ raw: new File(['zip'], 'legacy.zip') })
+    mockPost.mockResolvedValueOnce({ success: true, data: { pii_key_unverified: true } })
+    vi.useFakeTimers()
+    await vm.confirmImportRestore()
+
+    expect(ElMessage.warning).toHaveBeenCalledWith(
+      '导入恢复成功，但该备份未携带 PII 密钥指纹，无法校验密钥一致性'
+    )
+    vi.advanceTimersByTime(2000)
+    vi.useRealTimers()
+  })
+})

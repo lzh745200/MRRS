@@ -151,6 +151,11 @@ class LocalTaskQueue:
         for wt in self._worker_tasks:
             try:
                 await wt
+            except asyncio.CancelledError:
+                # 预期路径：worker 正是被上面的 wt.cancel() 取消的，不是失败。
+                # 此前与其它异常合并告警，会在每次正常停机时刷 3 条
+                # 「stop 兜底失败（已降级）」WARNING，淹没真实故障信号。
+                continue
             except (asyncio.CancelledError, Exception) as exc:  # noqa: BLE001 - 兜底但必须留痕
                 logger.warning('stop 兜底失败（已降级）: %s', exc, exc_info=True)
                 pass

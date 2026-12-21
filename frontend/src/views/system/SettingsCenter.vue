@@ -28,7 +28,8 @@
 
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
+import { useRouterSafe } from '@/composables/useRouterSafe'
 import AccountPackage from './AccountPackage.vue'
 import UserManagement from './UserManagement.vue'
 import PermissionPolicyTab from './PermissionPolicyTab.vue'
@@ -47,7 +48,7 @@ function normalizeTab(value: unknown): SettingsTab {
 }
 
 const route = useRoute()
-const router = useRouter()
+const { replaceSafe } = useRouterSafe()
 const activeTab = ref<SettingsTab>(normalizeTab(route.query.tab))
 
 watch(
@@ -63,7 +64,7 @@ function onTabChange(name: string | number): void {
   if (activeTab.value === next) return
   activeTab.value = next
   if (route.query.tab === next) return
-  void router.replace({ query: { ...route.query, tab: next } })
+  replaceSafe({ query: { ...route.query, tab: next } })
 }
 
 defineExpose({ activeTab, onTabChange, normalizeTab })

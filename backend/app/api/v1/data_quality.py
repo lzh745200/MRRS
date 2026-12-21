@@ -19,6 +19,10 @@ from app.core.response import success_response
 
 router = APIRouter(prefix="/data-quality", tags=["数据质量"])
 
+# 规则校验单次最多加载的记录数：超过后截断并在响应中标记 truncated，
+# 避免全表 .all() 一次性把大量记录加载进内存。
+MAX_VALIDATE_RECORDS = 5000
+
 
 class ValidateDataRequest(BaseModel):
     """验证数据请求"""
@@ -178,7 +182,14 @@ async def validate_rules(  # noqa: C901 - 规则引擎分支多属正常
     model, label_field = model_map[request.entity_type]
     is_active_col: Any = getattr(model, "is_active", True)
     query = db.query(model).filter(is_active_col == True)  # noqa: E712
-    records = scoped_filter(query, model, current_user, ).all()
+    records = (
+        scoped_filter(query, model, current_user)
+        .limit(MAX_VALIDATE_RECORDS + 1)
+        .all()
+    )
+    truncated = len(records) > MAX_VALIDATE_RECORDS
+    if truncated:
+        records = records[:MAX_VALIDATE_RECORDS]
 
     def _match(record, rule: ValidateRuleItem) -> bool:
         value: Any = getattr(record, rule.field, None)
@@ -228,6 +239,7 @@ async def validate_rules(  # noqa: C901 - 规则引擎分支多属正常
         else:
             failed.append(item)
 
+    suffix = f"（记录数超过上限，仅校验前 {MAX_VALIDATE_RECORDS} 条）" if truncated else ""
     return {
         "code": 200,
         "success": True,
@@ -236,6 +248,7 @@ async def validate_rules(  # noqa: C901 - 规则引擎分支多属正常
             "matched_count": len(passed),
             "failed_count": len(failed),
             "failed": failed[:200],
+            "truncated": truncated,
         },
-        "message": f"校验完成：匹配 {len(passed)} 条，不满足 {len(failed)} 条",
+        "message": f"校验完成：匹配 {len(passed)} 条，不满足 {len(failed)} 条{suffix}",
     }

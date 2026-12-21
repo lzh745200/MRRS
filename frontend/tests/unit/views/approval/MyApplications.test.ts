@@ -112,7 +112,7 @@ describe('挂载与统计', () => {
     expect(text).toContain('2024/6/1 10:00:00')
   })
 
-  it('loadData：status 参数；失败 → 空列表', async () => {
+  it('loadData：status 参数；失败 → 空列表并提示用户', async () => {
     const wrapper = mountComp()
     await flushPromises()
     const vm = wrapper.vm as any
@@ -124,6 +124,7 @@ describe('挂载与统计', () => {
     await vm.loadData()
     expect(vm.applications).toEqual([])
     expect(vm.loading).toBe(false)
+    expect(ElMessage.error).toHaveBeenCalledWith('加载申请列表失败')
   })
 
   it('loadData：dateRange 长度为 2 → 携带 date_from/date_to', async () => {
@@ -211,6 +212,20 @@ describe('撤回与重新提交', () => {
     expect(mockPost.mock.calls.length).toBe(1)
   })
 
+  it('handleWithdraw：接口失败 → detail / 兜底提示（不静默吞错）', async () => {
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+
+    mockPost.mockRejectedValueOnce({ response: { data: { detail: '撤回失败详情' } } })
+    await vm.handleWithdraw(apps[0])
+    expect(ElMessage.error).toHaveBeenCalledWith('撤回失败详情')
+
+    mockPost.mockRejectedValueOnce(new Error('network'))
+    await vm.handleWithdraw(apps[0])
+    expect(ElMessage.error).toHaveBeenCalledWith('撤回失败')
+  })
+
   it('handleWithdraw：无标题 → 兜底文案', async () => {
     const wrapper = mountComp()
     await flushPromises()
@@ -236,6 +251,20 @@ describe('撤回与重新提交', () => {
     confirmMock.mockRejectedValueOnce(new Error('cancel'))
     await vm.handleResubmit(apps[2])
     expect(mockPost.mock.calls.length).toBe(1)
+  })
+
+  it('handleResubmit：接口失败 → detail / 兜底提示（不静默吞错）', async () => {
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+
+    mockPost.mockRejectedValueOnce({ response: { data: { detail: '重提失败详情' } } })
+    await vm.handleResubmit(apps[2])
+    expect(ElMessage.error).toHaveBeenCalledWith('重提失败详情')
+
+    mockPost.mockRejectedValueOnce(new Error('network'))
+    await vm.handleResubmit(apps[2])
+    expect(ElMessage.error).toHaveBeenCalledWith('重新提交失败')
   })
 })
 

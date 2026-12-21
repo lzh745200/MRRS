@@ -433,3 +433,30 @@ class TestTaskQueueWrapper:
         assert status is not None
         assert status["id"] == task_id
         assert status["status"] == "pending"
+
+
+class TestStopUnexpectedError:
+    """stop() 等待 worker 结束时的异常分流（正常取消不告警，真实异常必须留痕）。"""
+
+    @pytest.mark.asyncio
+    async def test_worker_ended_with_error_logs_warning(self, caplog):
+        """worker 以非 CancelledError 异常结束 → 记 WARNING（不是正常取消）。"""
+        import logging
+
+        from app.services.task_queue import LocalTaskQueue
+
+        async def _boom():
+            raise RuntimeError("worker crashed")
+
+        task = asyncio.ensure_future(_boom())
+        await asyncio.sleep(0)  # 让其以异常结束（cancel 变为 no-op）
+
+        q = LocalTaskQueue()
+        q._worker_tasks = [task]
+
+        with caplog.at_level(logging.WARNING, logger="app.services.task_queue"):
+            await q.stop()
+
+        assert any("stop 兜底失败" in r.message for r in caplog.records)
+        assert q._worker_tasks == []
+        assert q._queue is None

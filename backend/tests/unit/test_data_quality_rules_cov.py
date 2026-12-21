@@ -138,6 +138,30 @@ class TestValidateRules:
         assert data["failed_count"] == 1
         assert data["failed"][0]["matched"] is False
         assert data["failed"][0]["label"] == "不匹配村"
+        assert data["truncated"] is False
+
+    def test_truncated_when_over_record_limit(self, client, monkeypatch):
+        """记录数超过上限时截断并标记 truncated，避免全量加载占满内存。"""
+        from app.api.v1 import data_quality as dq_mod
+        from app.models.supported_village import SupportedVillage
+        from app.core.database import get_db as _get_db
+
+        db = next(client.app.dependency_overrides[_get_db]())
+        db.add(SupportedVillage(village_name="截断村1"))
+        db.add(SupportedVillage(village_name="截断村2"))
+        db.commit()
+        try:
+            monkeypatch.setattr(dq_mod, "MAX_VALIDATE_RECORDS", 1)
+            resp = self._call(client, entity_type="village")
+            assert resp.status_code == 200
+            body = resp.json()
+            data = body["data"]
+            assert data["truncated"] is True
+            assert data["total"] == 1
+            assert "仅校验前 1 条" in body["message"]
+        finally:
+            db.query(SupportedVillage).delete()
+            db.commit()
         assert data["failed"][0]["record_id"] is not None
 
 

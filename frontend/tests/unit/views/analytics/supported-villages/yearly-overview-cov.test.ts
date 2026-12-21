@@ -12,7 +12,7 @@ enableAutoUnmount(afterEach)
 const mocks = vi.hoisted(() => ({
   getSupportedVillage: vi.fn(),
   getYearlyData: vi.fn(),
-  downloadTemplate: vi.fn(),
+  downloadSectionTemplate: vi.fn(),
   importSectionData: vi.fn(),
   downloadAllTemplates: vi.fn(),
   importAllSectionsData: vi.fn(),
@@ -25,12 +25,13 @@ const mocks = vi.hoisted(() => ({
   dispose: vi.fn(),
   init: vi.fn(),
   ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+  ElMessageBox: { alert: vi.fn(() => Promise.resolve()) },
 }))
 
 vi.mock('@/api/supportedVillage', () => ({
   getSupportedVillage: (...a: any[]) => mocks.getSupportedVillage(...a),
   getYearlyData: (...a: any[]) => mocks.getYearlyData(...a),
-  downloadTemplate: (...a: any[]) => mocks.downloadTemplate(...a),
+  downloadSectionTemplate: (...a: any[]) => mocks.downloadSectionTemplate(...a),
   importSectionData: (...a: any[]) => mocks.importSectionData(...a),
   downloadAllTemplates: (...a: any[]) => mocks.downloadAllTemplates(...a),
   importAllSectionsData: (...a: any[]) => mocks.importAllSectionsData(...a),
@@ -49,7 +50,7 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn(), resolve: vi.fn(() => ({ name: 'x', matched: [{ path: '/x' }] })) }),
 }))
 
-vi.mock('element-plus', () => ({ ElMessage: mocks.ElMessage }))
+vi.mock('element-plus', () => ({ ElMessage: mocks.ElMessage, ElMessageBox: mocks.ElMessageBox }))
 
 vi.mock('@/utils/echarts', () => ({
   default: {
@@ -137,7 +138,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.getSupportedVillage.mockResolvedValue({ id: 1, villageName: '示范村' })
   mocks.getYearlyData.mockResolvedValue(fullData)
-  mocks.downloadTemplate.mockResolvedValue({})
+  mocks.downloadSectionTemplate.mockResolvedValue({})
   mocks.downloadAllTemplates.mockResolvedValue({})
   mocks.importSectionData.mockResolvedValue({ imported: 3, failed: 0 })
   mocks.importAllSectionsData.mockResolvedValue({ imported: 5, failed: 0, sections: ['population'] })
@@ -358,8 +359,12 @@ describe('YearlyOverview.vue 导入导出', () => {
     await flushPromises()
     const vm = wrapper.vm as any
     await vm.handleDownloadTemplate('population')
-    expect(mocks.downloadTemplate).toHaveBeenCalled()
-    mocks.downloadTemplate.mockRejectedValue(new Error('x'))
+    expect(mocks.downloadSectionTemplate).toHaveBeenCalledWith('population', new Date().getFullYear())
+    expect(vm.downloadingSection).toBe('')
+    mocks.downloadSectionTemplate.mockRejectedValue(new Error('x'))
+    await vm.handleDownloadTemplate('population')
+    expect(mocks.ElMessage.error).toHaveBeenCalledWith('x')
+    mocks.downloadSectionTemplate.mockRejectedValue({})
     await vm.handleDownloadTemplate('population')
     expect(mocks.ElMessage.error).toHaveBeenCalledWith('模板下载失败')
   })
@@ -413,6 +418,39 @@ describe('YearlyOverview.vue 导入导出', () => {
     expect(vm.sectionImporting).toBe('')
   })
 
+  it('导入返回逐行错误时弹窗展示，不能只报失败数量', async () => {
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const errors = [
+      { section_key: 'population', row: 4, message: '常住人口不能大于总人口' },
+      { row: null, message: '总户数缺失' },
+      { section_key: 'income', message: '人均收入格式错误' },
+      ...Array.from({ length: 11 }, (_, index) => ({
+        section_key: 'education',
+        row: index + 5,
+        message: `第 ${index + 1} 条校验失败`,
+      })),
+    ]
+    mocks.importSectionData.mockResolvedValue({
+      imported: 1,
+      failed: errors.length,
+      errors,
+    })
+    await vm.handleImportSection('population', { raw: { name: 'a.xlsx', size: 100 } })
+    await flushPromises()
+    expect(mocks.ElMessageBox.alert).toHaveBeenCalledWith(
+      expect.anything(),
+      '部分数据未导入',
+      { confirmButtonText: '知道了' }
+    )
+    const alertContent = mocks.ElMessageBox.alert.mock.calls.at(-1)?.[0] as any
+    expect(alertContent.children).toContain(
+      '[population] 第 4 行：常住人口不能大于总人口\n总户数缺失\n[income] 人均收入格式错误'
+    )
+    expect(alertContent.children).toContain('另有 2 条错误未展开')
+  })
+
   it('handleImportSection：rows/0 兜底、无 message 失败、非字符串 message', async () => {
     const wrapper = mountComp()
     await flushPromises()
@@ -428,7 +466,7 @@ describe('YearlyOverview.vue 导入导出', () => {
     // 失败无任何 message → 默认文案
     mocks.importSectionData.mockRejectedValue({})
     await vm.handleImportSection('population', { raw: { name: 'a.xlsx', size: 100 } })
-    expect(mocks.ElMessage.error).toHaveBeenCalledWith('导入失败')
+    expect(mocks.ElMessage.error).toHaveBeenCalledWith('导入失败，请检查文件格式')
     // message 非字符串 → 提示检查文件格式
     mocks.importSectionData.mockRejectedValue({ message: { code: 500 } })
     await vm.handleImportSection('population', { raw: { name: 'a.xlsx', size: 100 } })
@@ -443,6 +481,18 @@ describe('YearlyOverview.vue 导入导出', () => {
     await vm.handleImportAll({ raw: { name: 'all.xlsx', size: 100 } })
     expect(mocks.ElMessage.success).toHaveBeenCalledWith('全部导入完成：成功 5 条（2 个板块）')
     expect(mocks.ElMessage.warning).toHaveBeenCalledWith('1 条数据导入失败')
+    mocks.importAllSectionsData.mockResolvedValue({
+      imported: 2,
+      failed: 1,
+      sections: ['a'],
+      errors: [{ section_key: 'population', row: 3, message: '总人口格式错误' }],
+    })
+    await vm.handleImportAll({ raw: { name: 'all.xlsx', size: 100 } })
+    expect(mocks.ElMessageBox.alert).toHaveBeenCalledWith(
+      expect.anything(),
+      '部分数据未导入',
+      { confirmButtonText: '知道了' }
+    )
     mocks.importAllSectionsData.mockRejectedValue(new Error('全部导入失败'))
     await vm.handleImportAll({ raw: { name: 'all.xlsx', size: 100 } })
     expect(mocks.ElMessage.error).toHaveBeenCalledWith('全部导入失败')
@@ -552,7 +602,7 @@ describe('YearlyOverview.vue 交互与生命周期', () => {
     expect(vm.editDialogVisible).toBe(true)
     expect(vm.editSectionKey).toBeTruthy()
     expect(vm.editSectionTitle).toBeTruthy()
-    expect(mocks.downloadTemplate).toHaveBeenCalled()
+    expect(mocks.downloadSectionTemplate).toHaveBeenCalled()
   })
 
   it('上传组件：before-upload 拦截 + on-change 触发导入', async () => {

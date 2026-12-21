@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 
 const mockPush = vi.fn()
+const mockReplace = vi.fn()
 const mockResolve = vi.fn(() => ({ name: 'TestRoute', matched: [{ path: '/test' }] }))
 vi.mock('vue-router', () => ({
-  useRouter: () => ({ push: mockPush, resolve: mockResolve }),
+  useRouter: () => ({ push: mockPush, replace: mockReplace, resolve: mockResolve }),
 }))
 
 import {
@@ -352,5 +353,50 @@ describe('useRouterSafe', () => {
     expect(hrefSpy).not.toHaveBeenCalled()
     consoleErr.mockRestore()
     hrefSpy.mockRestore()
+  })
+
+  it('replaceSafe 返回函数并调用 router.replace（string / route object / debugLabel）', () => {
+    mockReplace.mockReturnValueOnce(Promise.resolve())
+    const { replaceSafe } = useRouterSafe()
+    expect(typeof replaceSafe).toBe('function')
+    const route = { query: { tab: 'accounts' } }
+    replaceSafe(route)
+    expect(mockReplace).toHaveBeenCalledWith(route)
+    mockReplace.mockReturnValueOnce(Promise.resolve())
+    replaceSafe('/target', '设置')
+    expect(mockReplace).toHaveBeenLastCalledWith('/target')
+  })
+
+  it('replaceSafe 非 Promise 返回值时不抛错', () => {
+    mockReplace.mockReturnValueOnce(undefined as any)
+    const { replaceSafe } = useRouterSafe()
+    expect(() => replaceSafe('/no-promise')).not.toThrow()
+  })
+
+  it('replaceSafe 异步失败：NavigationFailure 记 debug 忽略；其它错误打印 console.error', async () => {
+    const consoleErr = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { replaceSafe } = useRouterSafe()
+
+    mockReplace.mockReturnValueOnce(Promise.reject(makeNavigationFailure()))
+    replaceSafe('/cancelled')
+    await new Promise((r) => setTimeout(r, 10))
+    expect(consoleErr).not.toHaveBeenCalled()
+
+    mockReplace.mockReturnValueOnce(Promise.reject(new Error('replace failed')))
+    replaceSafe('/broken')
+    await new Promise((r) => setTimeout(r, 10))
+    expect(consoleErr).toHaveBeenCalledWith('路由替换失败:', expect.any(Error))
+    consoleErr.mockRestore()
+  })
+
+  it('replaceSafe 同步异常时打印 console.error 且不抛错', () => {
+    const consoleErr = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockReplace.mockImplementationOnce(() => {
+      throw new Error('sync replace')
+    })
+    const { replaceSafe } = useRouterSafe()
+    expect(() => replaceSafe('/sync')).not.toThrow()
+    expect(consoleErr).toHaveBeenCalledWith('路由替换异常:', expect.any(Error))
+    consoleErr.mockRestore()
   })
 })
