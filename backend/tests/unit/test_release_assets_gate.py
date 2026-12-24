@@ -87,6 +87,8 @@ class TestExpectedAssets:
         names = mod._expected_assets("arm64", "1.18.53")
         assert "MRRS-Setup-1.18.53-arm64.deb" in names
         assert "assistance-management-system_1.18.53_arm64.deb" in names
+        # v1.19.12：standalone DEB 作业随 Release 发布的离线重置包装脚本（名称不带版本号）
+        assert "assistance-reset-admin-password" in names
 
     def test_unknown_asset_set_raises(self, mod):
         with pytest.raises(ValueError):
@@ -307,15 +309,26 @@ class TestCheckLocalDir:
     def test_arm64_dir_deb_sums_checked(self, mod, tmp_path):
         deb1 = _write(tmp_path / "MRRS-Setup-1.18.53-arm64.deb", b"one")
         deb2 = _write(tmp_path / "assistance-management-system_1.18.53_arm64.deb", b"two")
+        # v1.19.12：standalone 作业同时发布离线重置包装脚本附件（清单须覆盖它）
+        reset_payload = b"#!/bin/sh\n"
+        reset = _write(tmp_path / "assistance-reset-admin-password", reset_payload)
         sums_electron = tmp_path / "SHA256SUMS-electron-deb-arm64.txt"
         sums_standalone = tmp_path / "SHA256SUMS-standalone-deb-arm64.txt"
         sums_electron.write_text(f"{_sha256(b'one')}  {deb1.name}\n", encoding="utf-8")
-        sums_standalone.write_text(f"{_sha256(b'two')}  {deb2.name}\n", encoding="utf-8")
+        sums_standalone.write_text(
+            f"{_sha256(b'two')}  {deb2.name}\n"
+            f"{_sha256(reset_payload)}  {reset.name}\n",
+            encoding="utf-8",
+        )
         assert mod._check_local_dir(tmp_path, "1.18.53", "arm64") == []
         # standalone 清单漏掉自己的 deb → 必须报缺条目（而不是被 electron 清单顶替）
         sums_standalone.write_text("", encoding="utf-8")
         problems = mod._check_local_dir(tmp_path, "1.18.53", "arm64")
         assert any("缺少" in item for item in problems)
+        # 清单只写 deb、漏了包装脚本 → 同样必须报缺条目
+        sums_standalone.write_text(f"{_sha256(b'two')}  {deb2.name}\n", encoding="utf-8")
+        problems = mod._check_local_dir(tmp_path, "1.18.53", "arm64")
+        assert any(reset.name in item and "缺少" in item for item in problems)
 
 
 class TestMainEndToEnd:

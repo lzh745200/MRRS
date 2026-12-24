@@ -44,6 +44,7 @@ PRINT_RE = re.compile(r"^\s*print\s*\(", re.MULTILINE)
 ALLOWED: Dict[str, str] = {
     "app/main.py": "启动进度条：logger 未就绪，且这是人读的启动横幅",
     "app/core/logging_config.py": "日志 handler 关闭失败兜底：此时 logger 已不可用",
+    "app/cli/reset_admin_password.py": "仅由管理员在控制台启动的离线恢复 CLI；终端是结果的唯一可见通道，非 Electron 后台路径",
 }
 
 

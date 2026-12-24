@@ -74,6 +74,7 @@
       :role-name="getRoleName"
       :data-scope-name="getDataScopeName"
       :desensitize="ds"
+      :can-reset-password="canResetPassword"
       @size-change="handleSizeChange"
       @page-change="handlePageChange"
       @add="handleAdd"
@@ -233,6 +234,8 @@ interface User {
   machine_binding_required?: boolean
   allowed_permissions?: string
   permission_pack_id?: number | null
+  is_superuser?: boolean
+  is_shadow_local_admin?: boolean
 }
 
 const loading = ref(false)
@@ -653,9 +656,30 @@ const handleSubmit = async () => {
 }
 
 const handleResetPassword = (row: any) => {
+  if (!canResetPassword(row)) {
+    ElMessage.warning('该账号受保护，不能在此重置密码')
+    return
+  }
   currentUser.value = row
   resetPwdForm.newPassword = ''
   resetPwdDialogVisible.value = true
+}
+
+/**
+ * 与后端 admin_reset_password 的拒绝规则对齐：
+ * - 影子本地超管不可经普通用户管理入口操作；
+ * - 任何 super_admin 账号都不允许通过“管理员重置他人密码”改密；
+ * - 部门级管理员只能重置本组织用户，超管（全局视角）也只能重置同组织用户。
+ * 若当前会话或列表项确实没有组织字段（早期会话/测试夹具），不据此隐藏，
+ * 仍由服务端强制校验兜底。返回 false 时模板直接隐藏按钮，事件入口也拒绝。
+ */
+function canResetPassword(row: User): boolean {
+  if (!isAdmin.value) return false
+  if (row?.is_shadow_local_admin) return false
+  if (isSuperAdminUser(row)) return false
+  const actorOrg = authStore.user?.organization_id
+  if (actorOrg === undefined || row?.organization_id === undefined) return true
+  return (row.organization_id ?? null) === (actorOrg ?? null)
 }
 
 const confirmResetPassword = async () => {

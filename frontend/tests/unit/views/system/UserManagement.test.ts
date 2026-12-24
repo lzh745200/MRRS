@@ -226,6 +226,7 @@ function mountComp(extraStubs: Record<string, any> = {}) {
               },
               rowB: {
                 id: 2,
+                is_shadow_local_admin: true,
                 permission_pack_id: 999,
                 username: 'op',
                 full_name: '李四',
@@ -271,6 +272,7 @@ function mountComp(extraStubs: Record<string, any> = {}) {
 beforeEach(() => {
   vi.resetAllMocks()
   authState.isAdmin = true
+  authState.user = { role: 'super_admin', is_superuser: true }
   mockGet.mockImplementation(defaultGetImpl)
   listPacksMock.mockResolvedValue([{ id: 1, name: '基础包' }])
   mockApiRequest.mockResolvedValue({ items: [sampleUser], total: 1 })
@@ -1016,6 +1018,35 @@ describe('新增 / 编辑 / 提交', () => {
 })
 
 describe('重置密码', () => {
+  it('本地超管代理行显示保护标记，普通入口与事件均不可重置受保护账号', async () => {
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(wrapper.text()).toContain('本地超管代理')
+    expect(wrapper.text()).toContain('系统预留账号，受保护不可操作')
+
+    authState.user = { role: 'admin', is_superuser: false, organization_id: 3 } as any
+    expect(vm.canResetPassword({ ...sampleUser })).toBe(true)
+    expect(vm.canResetPassword({ ...sampleUser, is_shadow_local_admin: true })).toBe(false)
+    expect(vm.canResetPassword({ ...sampleUser, role: 'super_admin' })).toBe(false)
+    expect(vm.canResetPassword({ ...sampleUser, is_superuser: true })).toBe(false)
+    expect(vm.canResetPassword({ ...sampleUser, organization_id: 4 })).toBe(false)
+    expect(vm.canResetPassword({ ...sampleUser, organization_id: undefined })).toBe(true)
+    authState.user = { role: 'admin', is_superuser: false, organization_id: null } as any
+    expect(vm.canResetPassword({ ...sampleUser, organization_id: null })).toBe(true)
+
+    vm.resetPwdDialogVisible = false
+    vm.handleResetPassword({ ...sampleUser, role: 'super_admin' })
+    expect(vm.resetPwdDialogVisible).toBe(false)
+    expect(ElMessage.warning).toHaveBeenCalledWith('该账号受保护，不能在此重置密码')
+
+    authState.isAdmin = false
+    // authState 是普通对象，挂载后的 computed 已缓存；新挂载一个非管理员实例验证权限回声
+    const nonAdmin = mountComp()
+    await flushPromises()
+    expect((nonAdmin.vm as any).canResetPassword({ ...sampleUser })).toBe(false)
+  })
+
   it('handleResetPassword 打开弹窗并清空密码', async () => {
     const wrapper = mountComp()
     await flushPromises()
@@ -2227,7 +2258,19 @@ describe('加密权限包导入（Phase E）', () => {
     const vm = wrapper.vm as any
     const h = stubImport(
       { data: { success: false, message: ENC_MSG } },
-      { data: { success: true, preview: { role_count: 1, user_legacy_count: 2 } } }
+      {
+        data: {
+          success: true,
+          integrity: 'verified',
+          trust_level: 'trusted',
+          trusted: true,
+          package_id: 'pkg-x',
+          source_space_id: 'default',
+          source_username: 'admin',
+          saved_file_name: 'server-enc.zip',
+          preview: { role_count: 1, user_legacy_count: 2 },
+        },
+      }
     )
     vm.handleImportPermissionPackage()
     await fireImport(vm, inputs, 0)
@@ -2244,13 +2287,15 @@ describe('加密权限包导入（Phase E）', () => {
     expect(h.seen[1].get('file')).toBeInstanceOf(File)
     // Object.assign(result, merged) 后 success 为真 → 进入确认流程
     expect(confirmMock).toHaveBeenCalledWith(
-      expect.stringContaining('将导入 1 个角色, 2 个用户权限'),
+      expect.stringMatching(
+        /将导入 1 个角色, 2 个用户权限[\s\S]*完整性: 已校验（SHA-256）[\s\S]*信任等级: 受信签名（trusted）[\s\S]*包 ID: pkg-x[\s\S]*来源数据空间: default[\s\S]*签发用户: admin[\s\S]*【覆盖导入】/
+      ),
       '选择导入模式',
       expect.objectContaining({ confirmButtonText: '合并导入', cancelButtonText: '覆盖导入' })
     )
     expect(mockPost).toHaveBeenCalledWith(
-      `/permission-packages/confirm/${encodeURIComponent('enc.zip')}`,
-      { overwrite_existing: false, mode: 'merge' }
+      `/permission-packages/confirm/${encodeURIComponent('server-enc.zip')}`,
+      { overwrite_existing: false, mode: 'merge', password: 'pw' }
     )
     expect(ElMessage.success).toHaveBeenCalledWith('ok')
     expect(vm.importingPermPackage).toBe(false) // finally cleanup
@@ -2373,20 +2418,118 @@ describe('加密权限包导入（Phase E）', () => {
     spy.mockRestore()
   })
 
-  it('branch@1264：confirm 以 cancel 拒绝 → mode=overwrite → overwrite_existing 为真', async () => {
+  it('普通信任包（校验通过但未受信签名）仅允许合并，点取消不提交 confirm', async () => {
     const { inputs, spy } = captureFileInputs()
     const wrapper = mountComp()
     await flushPromises()
     const vm = wrapper.vm as any
-    stubImport({ data: { success: true, preview: {} } }, { data: {} }, {})
+    stubImport(
+      { data: { success: true, integrity: 'verified', trusted: false, preview: {} } },
+      { data: {} },
+      {}
+    )
+    confirmMock.mockRejectedValueOnce('cancel')
+    vm.handleImportPermissionPackage()
+    await fireImport(vm, inputs, 0, 'ow.zip')
+    expect(confirmMock).toHaveBeenCalledWith(
+      expect.stringContaining('仅允许合并导入'),
+      '选择导入模式',
+      expect.objectContaining({ confirmButtonText: '合并导入', cancelButtonText: '取消' })
+    )
+    expect(mockPost).not.toHaveBeenCalledWith(
+      expect.stringContaining('/permission-packages/confirm/'),
+      expect.anything()
+    )
+    expect(ElMessage.success).not.toHaveBeenCalled()
+    spy.mockRestore()
+  })
+
+  it('普通明文包即使受信也仅合并；确认使用后端 file_name，不发送 password', async () => {
+    const { inputs, spy } = captureFileInputs()
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    stubImport(
+      {
+        data: {
+          success: true,
+          integrity: 'verified',
+          trust_level: 'trusted',
+          file_name: 'server-plain.zip',
+          preview: {},
+        },
+      },
+      { data: {} }
+    )
+    vm.handleImportPermissionPackage()
+    await fireImport(vm, inputs, 0, 'plain.zip')
+    expect(confirmMock).toHaveBeenCalledWith(
+      expect.stringContaining('覆盖导入需同时满足：超级管理员、加密权限包、受信签名、校验和通过'),
+      '选择导入模式',
+      expect.objectContaining({ cancelButtonText: '取消' })
+    )
+    expect(mockPost).toHaveBeenCalledWith(
+      `/permission-packages/confirm/${encodeURIComponent('server-plain.zip')}`,
+      { overwrite_existing: false, mode: 'merge' }
+    )
+    spy.mockRestore()
+  })
+
+  it('加密+受信包对部门级 admin 仍只允许合并', async () => {
+    const { inputs, spy } = captureFileInputs()
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    authState.user = { role: 'admin', is_superuser: false }
+    stubImport(
+      { data: { success: false, message: ENC_MSG } },
+      { data: { success: true, integrity: 'verified', trust_level: 'trusted' } }
+    )
+    vm.handleImportPermissionPackage()
+    await fireImport(vm, inputs, 0)
+    expect(confirmMock).toHaveBeenCalledWith(
+      expect.stringContaining('仅允许合并导入'),
+      '选择导入模式',
+      expect.objectContaining({ cancelButtonText: '取消' })
+    )
+    expect(mockPost).toHaveBeenCalledWith(
+      `/permission-packages/confirm/${encodeURIComponent('enc.zip')}`,
+      { overwrite_existing: false, mode: 'merge', password: 'pw' }
+    )
+    spy.mockRestore()
+  })
+
+  it('超管+加密+受信+校验通过：选覆盖时重发口令；关闭则放弃', async () => {
+    const { inputs, spy } = captureFileInputs()
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const trusted = {
+      integrity: 'verified',
+      trust_level: 'trusted',
+      trusted: true,
+      preview: {},
+    }
+    stubImport({ data: { success: false, message: ENC_MSG } }, { data: { success: true, ...trusted } })
     confirmMock.mockRejectedValueOnce('cancel')
     vm.handleImportPermissionPackage()
     await fireImport(vm, inputs, 0, 'ow.zip')
     expect(mockPost).toHaveBeenCalledWith(
       `/permission-packages/confirm/${encodeURIComponent('ow.zip')}`,
-      { overwrite_existing: true, mode: 'overwrite' }
+      { overwrite_existing: true, mode: 'overwrite', password: 'pw' }
     )
-    expect(ElMessage.success).toHaveBeenCalledWith('导入完成') // cRes 无 data/message → 兑底
+    expect(ElMessage.success).toHaveBeenCalledWith('ok')
+
+    mockPost.mockClear()
+    stubImport({ data: { success: false, message: ENC_MSG } }, { data: { success: true, ...trusted } })
+    confirmMock.mockRejectedValueOnce('close')
+    vm.handleImportPermissionPackage()
+    await fireImport(vm, inputs, 1, 'ow-close.zip')
+    expect(mockPost).not.toHaveBeenCalledWith(
+      expect.stringContaining('/permission-packages/confirm/'),
+      expect.anything()
+    )
+    expect(ElMessage.error).not.toHaveBeenCalled()
     spy.mockRestore()
   })
 

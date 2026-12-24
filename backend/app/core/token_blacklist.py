@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 # In-memory store
 # ---------------------------------------------------------------------------
 
-# Stores (token_jti, expires_at_epoch) tuples
+# Stores (scoped_token_jti, expires_at_epoch) tuples
 _blacklist: dict[str, float] = {}
 
 # 并发保护锁（is_blacklisted 每次请求都会触发 _cleanup_expired，多线程下防 KeyError）
@@ -42,7 +42,15 @@ _MAX_PERMANENT_ENTRIES = 10_000
 _last_cleanup_at: float = 0.0
 
 
-def add(token_jti: str, *, expires_at: Optional[datetime] = None, ttl_seconds: int = 0) -> None:
+def _scoped_jti(token_jti: str, space_id: str) -> str:
+    """Keep the default key unchanged; isolate other spaces in memory."""
+    if space_id == "default":
+        return token_jti
+    return f"{space_id}:{token_jti}"
+
+
+def add(token_jti: str, *, expires_at: Optional[datetime] = None, ttl_seconds: int = 0,
+        space_id: str = "default") -> None:
     """Add a token JTI to the blacklist.
 
     Args:
@@ -66,17 +74,17 @@ def add(token_jti: str, *, expires_at: Optional[datetime] = None, ttl_seconds: i
         expiry = time.time() + max(ttl_seconds, 1) if ttl_seconds else time.time() + 86400
 
     with _BLACKLIST_LOCK:
-        _blacklist[token_jti] = expiry
+        _blacklist[_scoped_jti(token_jti, space_id)] = expiry
     _cleanup_expired()
 
 
-def remove(token_jti: str) -> None:
+def remove(token_jti: str, *, space_id: str = "default") -> None:
     """Remove a token JTI from the blacklist (e.g. admin un-revoke)."""
     with _BLACKLIST_LOCK:
-        _blacklist.pop(token_jti, None)
+        _blacklist.pop(_scoped_jti(token_jti, space_id), None)
 
 
-def is_blacklisted(token_jti: str) -> bool:
+def is_blacklisted(token_jti: str, *, space_id: str = "default") -> bool:
     """Check whether a token JTI is in the blacklist.
 
     O(1) 定向判定：只检查目标条目自身的过期时间，命中已过期条目时就地删除。
@@ -90,17 +98,18 @@ def is_blacklisted(token_jti: str) -> bool:
     """
     now = time.time()
     with _BLACKLIST_LOCK:
-        expiry = _blacklist.get(token_jti)
+        key = _scoped_jti(token_jti, space_id)
+        expiry = _blacklist.get(key)
         if expiry is None:
             return False
         if expiry <= now:
             # 惰性删除：过期的吊销条目不再拦截（与清理语义一致）
-            del _blacklist[token_jti]
+            del _blacklist[key]
             return False
         return True
 
 
-def load_from_db(db_session) -> int:
+def load_from_db(db_session, *, space_id: str = "default") -> int:
     """从数据库加载未过期黑名单到内存，返回加载条数。"""
     try:
         from app.models.token_blacklist import TokenBlacklist  # type: ignore[import-untyped]
@@ -128,7 +137,7 @@ def load_from_db(db_session) -> int:
                         if exp.tzinfo is None:
                             exp = exp.replace(tzinfo=timezone.utc)
                         expiry = exp.timestamp()
-                    _blacklist[entry.token_jti] = expiry
+                    _blacklist[_scoped_jti(entry.token_jti, space_id)] = expiry
         if entries:
             logger.info("从数据库加载 %d 条黑名单记录", len(entries))
         return len(entries)

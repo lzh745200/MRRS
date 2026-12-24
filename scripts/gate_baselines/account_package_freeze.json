@@ -1,0 +1,260 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-24T00:37:14+00:00",
+  "description": "F1-F12 账号开通包零影响冻结基线；仅 F9 组织通行码白名单允许定向 diff，基线更新必须记录评审原因",
+  "entries": {
+    "F1.ACCOUNT_PACKAGE_ROLES": {
+      "path": "backend/app/core/constants.py",
+      "symbol": "ACCOUNT_PACKAGE_ROLES",
+      "sha256": "16189d5b55d633f8ba00bfb115ae529b035253605e9d507a6dfa241f291a0c2b",
+      "allow_diff": false,
+      "reason": ""
+    },
+    "F2.ACCOUNT_PACKAGE_DATA_SCOPES": {
+      "path": "backend/app/core/constants.py",
+      "symbol": "ACCOUNT_PACKAGE_DATA_SCOPES",
+      "sha256": "464dfb6b5fd28a60bf673a78bc20aafd0290a3af6372c606bbb3ac5e10534f6f",
+      "allow_diff": false,
+      "reason": ""
+    },
+    "F3.account_package_format": {
+      "path": "backend/app/core/account_package.py",
+      "symbol": null,
+      "sha256": "64940245124f49d4103614c16841fbd15a4a05f234587014976dad89e74777c1",
+      "allow_diff": false,
+      "reason": ""
+    },
+    "F4.menus": {
+      "path": "backend/app/api/v1/menus.py",
+      "symbol": null,
+      "sha256": "63c9b25b2d7e2f60444f9097549e5af20b2e2476cd8eba5fe92d620f1b26b4cb",
+      "allow_diff": false,
+      "reason": ""
+    },
+    "F4.permission_catalog": {
+      "path": "backend/app/core/permission_catalog.py",
+      "symbol": null,
+      "sha256": "8d6bbbfb2d5f418565b80c9b5116f200df1e37ef4e1a6e281081fe7134dc4b48",
+      "allow_diff": false,
+      "reason": ""
+    },
+    "F4.write_route_map": {
+      "path": "backend/app/core/write_route_map.py",
+      "symbol": null,
+      "sha256": "923f6bdb44a05ac695361cfd59eeb0548a3faa465d4234bfbdcf76adfd66ad8e",
+      "allow_diff": false,
+      "reason": ""
+    },
+    "F4.authorization_catalog": {
+      "path": "backend/app/core/account_package_authz.py",
+      "symbol": null,
+      "sha256": "37fb03e0b6649962b63f5ab9879181e058996bc30877c94abcde86f48abab19d",
+      "allow_diff": false,
+      "reason": ""
+    },
+    "F5.account_package_service": {
+      "path": "backend/app/services/account_package_service.py",
+      "symbol": null,
+      "sha256": "213a32232b8ec3a8eb261eac34471d7a9bf9915c9e0926c41cbb6bc78c0d9dfe",
+      "allow_diff": false,
+      "reason": ""
+    },
+    "F5.org_grant_model": {
+      "path": "backend/app/models/account_package.py",
+      "symbol": null,
+      "sha256": "a2dbfc942b191900e4871d1ac6e94c98114dea9c9a60446dfa2fe6bbbcd68e0f",
+      "allow_diff": false,
+      "reason": ""
+    },
+    "F7.grant_signing": {
+      "path": "backend/app/core/grant_signing.py",
+      "symbol": null,
+      "sha256": "1c41b43bccdf327d65a6cb9ed3cb7f825100b5f851f2e4eba7e700ef7d8467c3",
+      "allow_diff": false,
+      "reason": ""
+    },
+    "F7.account_package_keys": {
+      "path": "backend/app/core/account_package_keys.py",
+      "symbol": null,
+      "sha256": "c64d876364b005b342881678073ee5353e37390dc92b252a444da3fa2df32c57",
+      "allow_diff": false,
+      "reason": ""
+    },
+    "F8.import_api": {
+      "path": "backend/app/api/v1/account_package.py",
+      "symbol": null,
+      "sha256": "7ae33117b312b53e7cd4184008beb7a7a7519c6cf0d8da8456fb8babdca95468",
+      "allow_diff": false,
+      "reason": ""
+    },
+    "F10.create_user_with_password_hash": {
+      "path": "backend/app/services/user_service.py",
+      "symbol": "UserService.create_user_with_password_hash",
+      "sha256": "127e99cf99fec88b9619a3e8c1edc3c525fa27152bf48e51928fe3cf6b745c67",
+      "allow_diff": false,
+      "reason": ""
+    },
+    "F10.users_model": {
+      "path": "backend/app/models/user.py",
+      "symbol": null,
+      "sha256": "789fb3a275d5a9a15406e3095e3a2a2cd7f1a638d5f0cfcf5eba245b8a76bc92",
+      "allow_diff": false,
+      "reason": ""
+    },
+    "F11.account_package_attempt_model": {
+      "path": "backend/app/models/account_package.py",
+      "symbol": "AccountPackageAttempt",
+      "sha256": "6a07a84e2a1acf812186224dd7e537c4eb9697d1659f5ed24d40c13bbe6712a0",
+      "allow_diff": false,
+      "reason": ""
+    },
+    "F12.disabled_feature_constants": {
+      "path": "backend/app/core/disabled_features.py",
+      "symbol": "FEATURE_MACHINE_CODE_ORGANIZATION",
+      "sha256": "c9471e8b22f8921a4a2ef860fbd5722fe2a7bd155e887e20850035cd9002b41c",
+      "allow_diff": false,
+      "reason": ""
+    },
+    "F9.machine_get_machine_code": {
+      "path": "backend/app/services/machine_code_service.py",
+      "symbol": "MachineCodeService.get_machine_code",
+      "sha256": "3d8f3a5a2d3ddfa0b3c06b4a0c153b6eb49aadd930b3bc301d8cb53e6b983a1f",
+      "allow_diff": false,
+      "reason": ""
+    },
+    "F9.machine_verify_machine_code": {
+      "path": "backend/app/services/machine_code_service.py",
+      "symbol": "MachineCodeService.verify_machine_code",
+      "sha256": "d739bb809b0fa50328565ae8df8499450f0468da9fe767dade67727052b352be",
+      "allow_diff": false,
+      "reason": ""
+    },
+    "F9.machine_verify_pass_code_hmac": {
+      "path": "backend/app/services/machine_code_service.py",
+      "symbol": "MachineCodeService.verify_pass_code_hmac",
+      "sha256": "4345b6849cca218465917ac19cfcd40f0addd5481be9eabc64aa0f40510a8f0b",
+      "allow_diff": false,
+      "reason": ""
+    },
+    "F9.machine_verify_pass_code": {
+      "path": "backend/app/services/machine_code_service.py",
+      "symbol": "MachineCodeService.verify_pass_code",
+      "sha256": "4295df0cbc6eadae2f4202ecae5fc5f94fdc81abecffb499394908d755c5089d",
+      "allow_diff": true,
+      "reason": "F9 白名单：组织通行码服务入口关闭，保留真实设备路径"
+    },
+    "F9.machine_verify_pass_code_impl": {
+      "path": "backend/app/services/machine_code_service.py",
+      "symbol": "MachineCodeService._verify_pass_code_impl",
+      "sha256": "a32b597a387e3c353331aa4f22754070a4ea628f81b7170bb58a385518c77227",
+      "allow_diff": true,
+      "reason": "F9 白名单：组织码记录/ORG- 占位在第 1/2/3 级提前拒绝，设备路径不变"
+    },
+    "F9.machine_self_verify_org_pass_code": {
+      "path": "backend/app/services/machine_code_service.py",
+      "symbol": "MachineCodeService.self_verify_org_pass_code",
+      "sha256": "5b5023fa8c979861247b3fdaa3494dbe8328ae2a1fb301e4aaba979299236803",
+      "allow_diff": true,
+      "reason": "F9 白名单：禁用 self_verify_org_pass_code，禁止 find-or-create 空码组织"
+    },
+    "F9.machine_org_passcode_disabled_helper": {
+      "path": "backend/app/services/machine_code_service.py",
+      "symbol": "MachineCodeService._raise_organization_pass_code_disabled",
+      "sha256": "85d40bac4617467443ad4e2791eb390e77b55bf39d267650292291b3aaaa76e0",
+      "allow_diff": true,
+      "reason": "F9 白名单：统一抛出 403 禁用错误的新增辅助函数"
+    },
+    "F6.ap_codes": {
+      "path": "backend/app/services/account_package_service.py",
+      "symbol": "__AP_CODES__",
+      "sha256": "03521f3662a3f8767495e7d0757860a334896335b7c5a0a8de4fa4f79c926aeb",
+      "allow_diff": false,
+      "reason": ""
+    },
+    "F6.ap_codes_api": {
+      "path": "backend/app/api/v1/account_package.py",
+      "symbol": "__AP_CODES__",
+      "sha256": "3dacb7bd5452ecee9de44bcc3372b62375572dc6e6980405568d876c6a59851b",
+      "allow_diff": false,
+      "reason": ""
+    }
+  },
+  "runtime_contract": {
+    "roles": [
+      "admin",
+      "user",
+      "viewer"
+    ],
+    "data_scopes": [
+      "org",
+      "org_children",
+      "self"
+    ],
+    "manifest_keys": [
+      "created_at",
+      "expires_at",
+      "format",
+      "grants",
+      "items",
+      "organization_code",
+      "organization_name",
+      "package_id",
+      "parent_code",
+      "policy",
+      "target_machine_code",
+      "version"
+    ],
+    "menu_sections": [
+      "business",
+      "rural",
+      "collab",
+      "report",
+      "data",
+      "system"
+    ],
+    "catalog_version": "552ec4b040bf522af6c9be895e51f8352a4a08f8de4da41fb87bcec37415eb31",
+    "module_count": 32,
+    "module_rule_count": 82,
+    "module_rule_keys_sha256": "431b980cf3814261992b963300fc7b3a83430bb2dd3ea6f836e98f2957d3085b"
+  },
+  "review_records": [
+    {
+      "at": "2026-12-23T18:53:22+00:00",
+      "reason": "v1.19.12 一期：F9 组织通行码定向关闭（方案 §4.2/§4.4），其余 F1-F12 零影响",
+      "changed_entries": [
+        "F1.ACCOUNT_PACKAGE_ROLES",
+        "F10.create_user_with_password_hash",
+        "F10.users_model",
+        "F11.account_package_attempt_model",
+        "F12.disabled_feature_constants",
+        "F2.ACCOUNT_PACKAGE_DATA_SCOPES",
+        "F3.account_package_format",
+        "F4.authorization_catalog",
+        "F4.menus",
+        "F4.permission_catalog",
+        "F4.write_route_map",
+        "F5.account_package_service",
+        "F5.org_grant_model",
+        "F6.ap_codes",
+        "F6.ap_codes_api",
+        "F7.account_package_keys",
+        "F7.grant_signing",
+        "F8.import_api",
+        "F9.machine_get_machine_code",
+        "F9.machine_org_passcode_disabled_helper",
+        "F9.machine_self_verify_org_pass_code",
+        "F9.machine_verify_machine_code",
+        "F9.machine_verify_pass_code",
+        "F9.machine_verify_pass_code_hmac",
+        "F9.machine_verify_pass_code_impl"
+      ]
+    },
+    {
+      "at": "2026-12-24T00:37:14+00:00",
+      "reason": "v1.19.12 第一轮复核：F9 白名单内 _verify_pass_code_impl 抽取组织记录判定助手 _reject_organization_record 以降低圈复杂度（C901 17→≤16），设备通行码路径与行为不变；其余 F1–F12 冻结面零变化",
+      "changed_entries": [
+        "F9.machine_verify_pass_code_impl"
+      ]
+    }
+  ]
+}

@@ -10,6 +10,7 @@
 """
 
 import logging
+from contextlib import ExitStack
 import os
 import re
 import secrets
@@ -467,6 +468,84 @@ def _reject_inactive_user(user) -> None:
         )
 
 
+def _resolve_token_space_id(payload: dict) -> str:
+    """校验令牌声明的数据空间与当前请求空间一致且可服务。"""
+    from app.core.space_context import InvalidSpaceId, get_current_space_id, token_space_id
+
+    try:
+        token_space = token_space_id(payload)
+    except InvalidSpaceId:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="令牌空间标识非法，请重新登录",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if token_space != get_current_space_id():
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="令牌空间不匹配，请重新登录",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if token_space != "default":
+        from app.core.space_registry import get_space
+
+        space = get_space(token_space)
+        if space is None or space.status != "active":
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="数据空间当前不可用",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+    return token_space
+
+
+def _reject_invalid_token_state(payload: dict, token_space: str) -> None:
+    """认证唯一出口收口：吊销、令牌类型与 2FA 中间态校验（W1-T5 / 2026-09-06）。
+
+    独立成函数以保持 ``get_current_user`` 的圈复杂度（flake8 C901 ≤16）；
+    校验顺序与错误文案与历史行为逐字一致。
+    """
+    # W1-T5（ADR-0001）：认证唯一出口收口——吊销与类型校验。
+    # 历史缺陷：本链路不查黑名单，登出/强制下线后的 token 直到自然过期前仍可用。
+    _jti = payload.get("jti")
+    if _jti:
+        from app.core.token_blacklist import is_blacklisted
+
+        # 默认空间保持旧的单参数调用形态（兼容既有测试替身与第三方 monkeypatch）。
+        if token_space == "default":
+            revoked = is_blacklisted(_jti)
+        else:
+            revoked = is_blacklisted(_jti, space_id=token_space)
+        if revoked:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="令牌已被吊销，请重新登录",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+    _token_type = payload.get("type")
+    if _token_type is not None and _token_type != "access":
+        # refresh 等其他类型令牌不得充当 access（无 type 的历史令牌放行兼容）
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="令牌类型不匹配",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # 2FA 中间态令牌不得充当 access（2026-09-06）。
+    # 历史缺陷：`/auth/login` 在 2FA 挑战分支用 create_token_pair 签发 temp_token，
+    # 其 `type` 仍是 "access"、且被当作普通 Bearer 令牌下发；而本链路只校验黑名单与
+    # type，因此"只知道密码、拿不到 TOTP"的攻击者可直接拿 temp_token 调全部业务端点
+    # 读写数据，甚至 POST /two-factor/disable 永久关掉二次验证——2FA 形同虚设。
+    # 该令牌只允许喂给 /auth/two-factor/verify-login（那条链路走 decode_token，
+    # 不经本依赖）。
+    if payload.get("two_factor_pending"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="二次验证未完成，请先完成双因素认证",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
 async def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_scheme),
     db: Session = Depends(get_db),
@@ -497,40 +576,8 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # W1-T5（ADR-0001）：认证唯一出口收口——吊销与类型校验。
-    # 历史缺陷：本链路不查黑名单，登出/强制下线后的 token 直到自然过期前仍可用。
-    _jti = payload.get("jti")
-    if _jti:
-        from app.core.token_blacklist import is_blacklisted
-
-        if is_blacklisted(_jti):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="令牌已被吊销，请重新登录",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-    _token_type = payload.get("type")
-    if _token_type is not None and _token_type != "access":
-        # refresh 等其他类型令牌不得充当 access（无 type 的历史令牌放行兼容）
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="令牌类型不匹配",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    # 2FA 中间态令牌不得充当 access（2026-09-06）。
-    # 历史缺陷：`/auth/login` 在 2FA 挑战分支用 create_token_pair 签发 temp_token，
-    # 其 `type` 仍是 "access"、且被当作普通 Bearer 令牌下发；而本链路只校验黑名单与
-    # type，因此"只知道密码、拿不到 TOTP"的攻击者可直接拿 temp_token 调全部业务端点
-    # 读写数据，甚至 POST /two-factor/disable 永久关掉二次验证——2FA 形同虚设。
-    # 该令牌只允许喂给 /auth/two-factor/verify-login（那条链路走 decode_token，
-    # 不经本依赖）。
-    if payload.get("two_factor_pending"):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="二次验证未完成，请先完成双因素认证",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    token_space = _resolve_token_space_id(payload)
+    _reject_invalid_token_state(payload, token_space)
 
     raw_username = payload.get("sub")
     if not isinstance(raw_username, str) or not raw_username:
@@ -551,12 +598,13 @@ async def get_current_user(
     #   ``Depends(get_db)`` 默认哨兵对象（非 Session 实例）。此时必须自建短生命周期
     #   会话并在结束时关闭，否则 ``db.query`` 抛
     #   ``AttributeError: 'Depends' object has no attribute 'query'``（历史缺陷）。
-    from app.core.database import SessionLocal
-
     _owns_session = not isinstance(db, Session)
-    if _owns_session:
-        db = SessionLocal()
+    stack = ExitStack()
     try:
+        if _owns_session:
+            from app.core.space_registry import space_session
+
+            db = stack.enter_context(space_session(token_space))
         user = db.query(User).filter(User.username == username).first()
         if user is None:
             raise HTTPException(
@@ -605,8 +653,7 @@ async def get_current_user(
         return user
     finally:
         # 仅关闭本依赖自建的会话；注入的会话由 get_db 统一关闭，避免误关共享连接
-        if _owns_session:
-            db.close()
+        stack.close()
 
 
 async def get_current_active_user(

@@ -41,144 +41,53 @@ def test_scoped_org_ids_fail_closed_without_organization(monkeypatch):
     assert mc_api._scoped_org_ids(object(), DEPT_ADMIN_NO_ORG) == []
 
 
-def test_org_verification_code_rejects_unreachable_org(monkeypatch):
-    """部门级 admin 传其它组织 id → 403（校验码可换通行码，不得跨组织签发）。"""
-    from app.core.data_permission import assert_org_reachable as real_guard
+def _assert_disabled(monkeypatch, func, *args, **kwargs):
+    calls = []
 
-    monkeypatch.setattr(mc_api, "assert_org_reachable", real_guard)
+    def _fake(db, feature_key, detail, **extra):
+        calls.append((feature_key, detail, extra))
+        raise HTTPException(status_code=403, detail=detail)
 
-    class _Db:
-        def query(self, *args, **kwargs):
-            return self
-
-        def filter(self, *args, **kwargs):
-            return self
-
-        def first(self):
-            return None  # 目标组织不可达
-
+    monkeypatch.setattr(mc_api, "raise_feature_disabled", _fake)
     with pytest.raises(HTTPException) as exc:
-        asyncio.run(
-            mc_api.get_organization_verification_code(
-                org_id=99, db=_Db(), current_user=DEPT_ADMIN
-            )
-        )
+        asyncio.run(func(*args, **kwargs))
     assert exc.value.status_code == 403
+    assert "组织通行码功能已停用" in exc.value.detail
+    assert calls and calls[0][0] == "machine_code_organization"
+    return calls
 
 
-def test_create_org_pass_code_checks_reachability(monkeypatch):
-    called = {}
-
-    def _guard(db, user, org_id, *, action):
-        called["org_id"] = org_id
-        raise HTTPException(status_code=403, detail="无权")
-
-    monkeypatch.setattr(mc_api, "assert_org_reachable", _guard)
-    request = SimpleNamespace(
-        organization_id=99,
-        verification_code="1234",
-        allow_subordinate_generation=False,
-        description=None,
-    )
-    with pytest.raises(HTTPException) as exc:
-        asyncio.run(
-            mc_api.create_organization_pass_code(
-                request=request, db=object(), current_user=DEPT_ADMIN
-            )
-        )
-    assert exc.value.status_code == 403
-    assert called["org_id"] == 99
+def test_org_passcode_group_disabled_for_department_admin(monkeypatch):
+    """v1.19.12：原跨组织守卫用例全部换成统一 403（功能整体禁用）。"""
+    request = SimpleNamespace(organization_id=1, verification_code="VC001")
+    _assert_disabled(monkeypatch, mc_api.get_organization_verification_code,
+                     org_id=1, db=object(), current_user=DEPT_ADMIN)
+    _assert_disabled(monkeypatch, mc_api.create_organization_pass_code,
+                     request=request, db=object(), current_user=DEPT_ADMIN)
+    _assert_disabled(monkeypatch, mc_api.list_organization_pass_codes,
+                     organization_id=None, status=None, page=1, page_size=20,
+                     db=object(), current_user=DEPT_ADMIN)
+    _assert_disabled(monkeypatch, mc_api.export_organization_pass_codes,
+                     organization_id=None, status=None,
+                     db=object(), current_user=DEPT_ADMIN)
+    _assert_disabled(monkeypatch, mc_api.delete_organization_pass_code,
+                     pass_code_id=123, db=object(), current_user=DEPT_ADMIN)
 
 
-def test_list_passes_scoped_org_ids_to_service(monkeypatch):
-    captured = {}
-
-    def _list(self, **kwargs):
-        captured.update(kwargs)
-        return [], 0
-
-    monkeypatch.setattr(MachineCodeService, "get_organization_pass_codes", _list)
-    _patch_subtree(monkeypatch)
-
-    result = asyncio.run(
-        mc_api.list_organization_pass_codes(
-            organization_id=None,
-            status=None,
-            page=1,
-            page_size=20,
-            db=object(),
-            current_user=DEPT_ADMIN,
-        )
-    )
-    assert captured["organization_ids"] == [10, 11]
-    assert result["data"]["items"] == []
-
-
-def test_list_rejects_foreign_organization_filter(monkeypatch):
-    from app.core.data_permission import assert_org_reachable as real_guard
-
-    monkeypatch.setattr(mc_api, "assert_org_reachable", real_guard)
-
-    class _Db:
-        def query(self, *args, **kwargs):
-            return self
-
-        def filter(self, *args, **kwargs):
-            return self
-
-        def first(self):
-            return None
-
-    monkeypatch.setattr(
-        MachineCodeService, "get_organization_pass_codes", lambda self, **kw: ([], 0)
-    )
-    with pytest.raises(HTTPException) as exc:
-        asyncio.run(
-            mc_api.list_organization_pass_codes(
-                organization_id=99,
-                status=None,
-                page=1,
-                page_size=20,
-                db=_Db(),
-                current_user=DEPT_ADMIN,
-            )
-        )
-    assert exc.value.status_code == 403
-
-
-def test_export_rejects_foreign_organization_filter(monkeypatch):
-    """导出端点显式传外部 organization_id 时必须 403（SEC-3：导出与列表同口径）。
-
-    该守卫是 CI 覆盖率缺口（machine_code.py:886）——只测了列表端点没测导出，
-    会让「按组织导出」重新变成跨组织数据出口。
-    """
-    from app.core.data_permission import assert_org_reachable as real_guard
-
-    monkeypatch.setattr(mc_api, "assert_org_reachable", real_guard)
-
-    class _Db:
-        def query(self, *args, **kwargs):
-            return self
-
-        def filter(self, *args, **kwargs):
-            return self
-
-        def first(self):
-            return None
-
-    monkeypatch.setattr(
-        MachineCodeService, "get_organization_pass_codes", lambda self, **kw: ([], 0)
-    )
-    with pytest.raises(HTTPException) as exc:
-        asyncio.run(
-            mc_api.export_organization_pass_codes(
-                organization_id=99,
-                status=None,
-                db=_Db(),
-                current_user=DEPT_ADMIN,
-            )
-        )
-    assert exc.value.status_code == 403
+def test_org_passcode_group_disabled_for_super_admin(monkeypatch):
+    request = SimpleNamespace(organization_id=1, verification_code="VC001")
+    _assert_disabled(monkeypatch, mc_api.get_organization_verification_code,
+                     org_id=1, db=object(), current_user=SUPER_ADMIN)
+    _assert_disabled(monkeypatch, mc_api.create_organization_pass_code,
+                     request=request, db=object(), current_user=SUPER_ADMIN)
+    _assert_disabled(monkeypatch, mc_api.list_organization_pass_codes,
+                     organization_id=1, status="active", page=1, page_size=20,
+                     db=object(), current_user=SUPER_ADMIN)
+    _assert_disabled(monkeypatch, mc_api.export_organization_pass_codes,
+                     organization_id=None, status=None,
+                     db=object(), current_user=SUPER_ADMIN)
+    _assert_disabled(monkeypatch, mc_api.delete_organization_pass_code,
+                     pass_code_id=123, db=object(), current_user=SUPER_ADMIN)
 
 
 def test_service_list_filters_by_organization_ids():
@@ -220,42 +129,6 @@ def test_service_list_filters_by_organization_ids():
     records, total = service.get_organization_pass_codes(organization_ids=[10, 11])
     assert (records, total) == ([], 0)
     assert any("organization_id IN" in f for f in filters)
-
-
-def test_delete_skips_guard_when_target_missing(monkeypatch):
-    """目标记录不存在时必须跳过组织守卫并返回 404（分支覆盖 machine_code.py:965）。
-
-    该分支是 CI 覆盖率缺口：DELETE 端点先按 id 取归属组织再做可达性校验，
-    「取不到记录」这一侧此前没有用例走过，等于删除路径的守卫短路行为未被钉住。
-    """
-    guard_calls = []
-    monkeypatch.setattr(
-        mc_api, "assert_org_reachable", lambda *a, **kw: guard_calls.append(a)
-    )
-
-    class _Db:
-        def query(self, *args, **kwargs):
-            return self
-
-        def filter(self, *args, **kwargs):
-            return self
-
-        def first(self):
-            return None
-
-    monkeypatch.setattr(
-        MachineCodeService, "delete_organization_pass_code", lambda self, pass_code_id: False
-    )
-    with pytest.raises(HTTPException) as exc:
-        asyncio.run(
-            mc_api.delete_organization_pass_code(
-                pass_code_id=123456,
-                db=_Db(),
-                current_user=DEPT_ADMIN,
-            )
-        )
-    assert exc.value.status_code == 404
-    assert guard_calls == []
 
 
 # ---------------------------------------------------------------------------

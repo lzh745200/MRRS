@@ -78,18 +78,25 @@ def two_machines():
 
 class TestCrossMachineRoundtrip:
     def test_user_bindings_survive_different_ids(self, two_machines):
+        from app.api.v1.permission_package import _materialize_confirm_package
+        from app.core.private_tmp import remove_private_temp
+
         session_a, session_b, ids_a, ids_b = two_machines
         svc_a = PermissionPackageService(session_a())
-        exported = svc_a.export_package(description="回环测试")
+        exported = svc_a.export_package(description="回环测试", password="Str0ngPass!9")
         assert exported["success"] is True
         zip_path = exported["file_path"]
 
         db_b = session_b()
         svc_b = PermissionPackageService(db_b)
-        preview = svc_b.import_package(zip_path)
+        preview = svc_b.import_package(zip_path, password="Str0ngPass!9")
         assert preview["success"] is True, preview.get("errors")
 
-        confirmed = svc_b.confirm_import(zip_path, overwrite_existing=True)
+        work_path, temp_dir = _materialize_confirm_package(zip_path, "Str0ngPass!9")
+        try:
+            confirmed = svc_b.confirm_import(work_path, overwrite_existing=True)
+        finally:
+            remove_private_temp(temp_dir)
         assert confirmed["success"] is True, confirmed.get("errors")
         # 用户-角色与直接权限都必须按 username 成功匹配（而不是静默跳过）
         assert confirmed["user_roles_assigned"] == 1, confirmed
@@ -148,7 +155,7 @@ class TestContentChecksum:
         assert any("校验和" in e for e in preview.get("errors", []))
 
     def test_unsigned_package_rejected_when_pubkey_configured(
-        self, two_machines, monkeypatch
+        self, two_machines, monkeypatch, tmp_path
     ):
         """W27（P0-7）：本机配了 `PACKAGE_PUBKEY` 时，**未签名**包必须被拒绝。
 
@@ -164,18 +171,32 @@ class TestContentChecksum:
         src = exported["file_path"]
         assert src
 
+        # 构造真正未签名的包（当前导出默认带签名）
+        unsigned = str(tmp_path / "unsigned.zip")
+        with zipfile.ZipFile(src, "r") as zin, zipfile.ZipFile(
+            unsigned, "w", zipfile.ZIP_DEFLATED
+        ) as zout:
+            for item in zin.namelist():
+                data = zin.read(item)
+                if item == "manifest.json":
+                    manifest = json.loads(data.decode("utf-8"))
+                    manifest.pop("signature", None)
+                    data = json.dumps(manifest, ensure_ascii=False).encode("utf-8")
+                zout.writestr(item, data)
+
         _priv, pub = generate_keypair()
         monkeypatch.setattr(cfg.settings, "PACKAGE_PUBKEY", pub, raising=False)
 
-        preview = PermissionPackageService(session_b()).import_package(src)
+        preview = PermissionPackageService(session_b()).import_package(unsigned)
         assert preview["success"] is False
         assert "签名" in preview.get("message", "")
         assert any("未签名" in e for e in preview.get("errors", []))
 
-        try:
-            os.unlink(src)
-        except OSError:
-            pass
+        for p in (src, unsigned):
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
 
     def test_legacy_package_without_checksum_warns_but_passes(self, tmp_path):
         # 构造无 content_checksum 的旧版包
@@ -245,20 +266,42 @@ class TestImportApiContract:
 
 
 def _write_legacy_package(path, *, roles=None, user_legacy=None):
-    """构造最小合法权限包（1.0 格式，无 content_checksum）。"""
+    """构造受信签名且校验和完整的包（模拟 /confirm 收到已解密的明文包）。
+
+    2026-12 定稿：写入路径（merge/overwrite）必须带 manifest + content_checksum，
+    overwrite 还要求包在导出时加密（manifest.encryption.encrypted=true）且
+    平台受信签名。旧的 1.0 无校验和包只允许预览（见上方 legacy 预览用例）。
+    """
+    from app.core import permission_package_trust as _ppt
+    from app.services.permission_package_service import CURRENT_VERSION
+
+    segments = {
+        "roles": roles or [],
+        "user_roles": [],
+        "user_permissions": [],
+        "user_menus": [],
+        "user_legacy": user_legacy or [],
+        "organizations": [],
+    }
     manifest = {
-        "version": "1.0",
+        "version": CURRENT_VERSION,
         "export_time": "2026-01-01T00:00:00+00:00",
         "user_count": len(user_legacy or []),
         "role_count": len(roles or []),
+        "encryption": {"encrypted": True, "algorithm": "fernet"},
+        "content_checksum": PermissionPackageService._calculate_content_checksum(segments),
     }
+    security = _ppt.build_security_metadata(None)
+    manifest["security"] = security
+    manifest["trust_level"] = security["trust_level"]
+    manifest["signature"] = _ppt.sign_manifest(manifest)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("manifest.json", json.dumps(manifest))
-        zf.writestr("data/roles.json", json.dumps(roles or []))
+        zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False))
+        zf.writestr("data/roles.json", json.dumps(segments["roles"], ensure_ascii=False))
         zf.writestr("data/user_roles.json", "[]")
         zf.writestr("data/user_permissions.json", "[]")
         zf.writestr("data/user_menus.json", "[]")
-        zf.writestr("data/user_legacy.json", json.dumps(user_legacy or []))
+        zf.writestr("data/user_legacy.json", json.dumps(segments["user_legacy"], ensure_ascii=False))
         zf.writestr("data/organizations.json", "[]")
     return str(path)
 

@@ -117,6 +117,25 @@ GitHub Actions 工作流 `.github/workflows/build-windows.yml` 在 tag（`v*`）
 由另一条工作流 `.github/workflows/build-arm64.yml` 构建并发布到**同一个** Release。
 **32 位（x86）已放弃**（上游科学计算包不再提供 win32 cp311 wheels），CI 仅出 x64。
 
+### Linux ARM64（麒麟 V10）构建与离线重置入口（v1.19.12）
+
+Linux 版的构建入口不在本目录的 PowerShell 脚本中：由 `docker/Dockerfile.kylin-standalone`
+（独立服务 DEB）与 `.github/workflows/build-arm64.yml`（`build-electron-deb`、`standalone-deb`
+两个 job）完成，本地可用 `make build-kylin-arm64` 触发同款流程。
+
+- 两类 DEB 都必须带离线超级管理员密码重置工具：包内
+  `/opt/assistance-management-system/scripts/reset-admin-password.sh`（Electron 版在
+  `<安装目录>/scripts/reset-admin-password.sh`）以及绝对符号链接
+  `/usr/bin/assistance-reset-admin-password`。包装脚本在仓库唯一源文件为
+  `deploy/kylin/scripts/reset-admin-password.sh`，CI 与 Dockerfile 从该文件复制，禁止另写一份。
+- 构建/发布门禁：Dockerfile 校验文件与符号链接存在；workflow 在 `dpkg-deb -c` / `--fsys-tarfile`
+  输出中断言两条路径、`readlink` 目标正确，并执行 `bash -n`；`scripts/verify_deb_smoke.sh`
+  也会检查符号链接、可执行位、CRLF 与语法。
+- 独立 DEB job 的 `SHA256SUMS-standalone-deb-arm64.txt` 覆盖 `.deb` 与随 Release 附件发布的
+  `assistance-reset-admin-password`（同一份包装脚本，供快速比对/分发）；发布后
+  `scripts/verify_release_assets.py` 将 `assistance-reset-admin-password` 列为必需资产。
+- **仅 Linux 安装包**包含该工具；Windows NSIS 安装包不包含。
+
 ## electron-builder 打包方案说明
 
 本项目采用 **electron-builder** 作为 Windows 离线安装包的打包方案，基于以下架构：

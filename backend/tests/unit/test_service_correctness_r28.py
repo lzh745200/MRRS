@@ -114,7 +114,7 @@ class TestM25FundForeignKeyRemap:
 
 
 # ══════════════════════════════════════════════════════════════
-# M26：权限包导入的新建组织必须回填 parent_id / path / level
+# v1.19.12：权限包不得自动新建组织或修改组织身份字段（原 M26 行为被撤销）
 # ══════════════════════════════════════════════════════════════
 
 
@@ -129,59 +129,48 @@ class TestM26OrganizationPathBackfill:
         s.commit()
         return stats, errors
 
-    def test_parent_chain_backfilled(self, session_factory):
+    def test_missing_organizations_are_never_created(self, session_factory):
         s = session_factory()
         data = [
-            {"id": 1, "name": "省级单位", "code": "ORG-P"},
-            {"id": 2, "name": "市级单位", "code": "ORG-C", "parent_id": 1},
-            {"id": 3, "name": "县级单位", "code": "ORG-X", "parent_id": 2},
+            {"id": 1, "name": "省级单位", "code": "520000"},
+            {"id": 2, "name": "市级单位", "code": "522700", "parent_id": 1},
+            {"id": 3, "name": "县级单位", "code": "522701", "parent_id": 2},
         ]
         stats, errors = self._import(s, data)
 
-        orgs = {o.code: o for o in s.query(Organization).all()}
-        root, child, leaf = orgs["ORG-P"], orgs["ORG-C"], orgs["ORG-X"]
+        assert stats["organizations_created"] == 0
+        assert s.query(Organization).count() == 0
+        assert len(errors) == 3
+        assert all("不会自动创建组织" in error for error in errors)
 
-        assert errors == []
-        assert stats["organizations_created"] == 3
-        assert root.parent_id is None
-        assert root.path == f"/{root.id}/"
-        assert child.parent_id == root.id
-        assert child.path == f"/{root.id}/{child.id}/"
-        assert leaf.parent_id == child.id
-        assert leaf.path == f"/{root.id}/{child.id}/{leaf.id}/"
-        assert str(root.level) == "1"
-        assert str(child.level) == "2"
-        assert str(leaf.level) == "3"
-
-    def test_unresolvable_parent_falls_back_to_root(self, session_factory):
+    def test_unresolvable_parent_is_not_created(self, session_factory):
         s = session_factory()
         # parent_id=99 指向包外/不可解析的源 id → 落为根，path 仍完整
         stats, errors = self._import(
-            s, [{"id": 10, "name": "孤立单位", "code": "ORG-LONE", "parent_id": 99}]
+            s, [{"id": 10, "name": "孤立单位", "code": "520100", "parent_id": 99}]
         )
-        org = s.query(Organization).filter(Organization.code == "ORG-LONE").one()
-        assert errors == []
-        assert org.parent_id is None
-        assert org.path == f"/{org.id}/"
-        assert str(org.level) == "1"
+        assert s.query(Organization).filter(Organization.code == "520100").first() is None
+        assert len(errors) == 1
+        assert "不会自动创建组织" in errors[0]
 
     def test_existing_org_not_touched(self, session_factory):
         s = session_factory()
-        existing = Organization(name="旧名称单位", code="ORG-KEEP", path="/88/", level=1)
+        existing = Organization(name="旧名称单位", code="520200", path="/88/", level=1)
         s.add(existing)
         s.commit()
         old_path = existing.path
 
         data = [
-            {"id": 1, "name": "旧名称单位", "code": "ORG-KEEP", "parent_id": None},
+            {"id": 1, "name": "旧名称单位", "code": "520200", "parent_id": None},
         ]
         self._import(s, data)
 
         s.expire_all()
-        kept = s.query(Organization).filter(Organization.code == "ORG-KEEP").one()
+        kept = s.query(Organization).filter(Organization.code == "520200").one()
         # 既有行的层级由本机维护，导入不得改写 path/parent
         assert kept.path == old_path
         assert kept.parent_id is None
+        assert kept.code == "520200"
 
 
 # ══════════════════════════════════════════════════════════════

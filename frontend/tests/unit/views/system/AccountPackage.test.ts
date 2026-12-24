@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElAlert, ElButton, ElCheckbox, ElDialog, ElInput } from 'element-plus'
 
 const { get, post, requestGet, downloadBlob, del, ElMessage } = vi.hoisted(() => ({
   get: vi.fn(),
@@ -191,6 +191,35 @@ function defaultGet(url: string) {
 
 function mountComp() {
   return mount(AccountPackage, { global: { plugins: [ElementPlus], stubs: { teleport: true } } })
+}
+
+/**
+ * DOM 断言用：setup.ts 全局把 el-* 桩成 true（不渲染插槽），导入预览位于 el-dialog 内，
+ * 必须显式关闭相关桩才能看到真实预览内容。其余组件保持全局桩以维持测试隔离。
+ */
+function mountCompDom() {
+  return mount(AccountPackage, {
+    global: {
+      components: { ElAlert, ElButton, ElCheckbox, ElDialog, ElInput },
+      stubs: {
+        teleport: true,
+        'el-dialog': false,
+        'el-alert': false,
+        'el-button': false,
+        'el-checkbox': false,
+        'el-input': false,
+      },
+    },
+  })
+}
+
+function readBlobText(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(reader.error)
+    reader.readAsText(blob)
+  })
 }
 
 async function mountAndOpen() {
@@ -826,6 +855,11 @@ describe('AccountPackage extra', () => {
 })
 
 describe('快速授权预设', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    get.mockImplementation(defaultGet)
+  })
+
   it('一键套用预设：可写页为 edit，只读页固定为 view 并给出提示', async () => {
     const { vm } = await mountAndOpen()
     const preset = vm.authzCatalog.presets[0]
@@ -861,6 +895,168 @@ describe('快速授权预设', () => {
     await flushPromises()
     expect(vm.selectedGrantCount).toBe(0)
     expect(vm.appliedPresetLabel).toBe('')
+  })
+
+  it('下载签发单只含包标识与指纹，不含口令，并覆盖无结果分支', async () => {
+    const { vm } = await mountAndOpen()
+    vm.downloadSigningSheet()
+    expect(downloadBlob).not.toHaveBeenCalled()
+
+    vm.exportResult = {
+      package_id: 'p1',
+      signer_fingerprint: 'AAAA-BBBB-CCCC-DDDD',
+      expires_at: '2030-01-01',
+      accounts: [{ username: 'alice', one_time_password: 'OTPSECRET' }],
+    }
+    vm.downloadSigningSheet()
+    expect(downloadBlob).toHaveBeenCalledTimes(1)
+    const [blob, filename] = downloadBlob.mock.calls[0]
+    expect(blob).toBeInstanceOf(Blob)
+    expect(filename).toBe('account-package-p1-signing-sheet.txt')
+    const text = await readBlobText(blob as Blob)
+    expect(text).toContain('包 ID：p1')
+    expect(text).toContain('签发机指纹：AAAA-BBBB-CCCC-DDDD')
+    expect(text).toContain('- alice')
+    expect(text).not.toContain('OTPSECRET')
+
+    vm.exportResult = { package_id: 'p2', accounts: [{ username: 'bob' }] }
+    vm.downloadSigningSheet()
+    expect(downloadBlob).toHaveBeenCalledTimes(2)
+    expect(downloadBlob.mock.calls[1][1]).toBe('account-package-p2-signing-sheet.txt')
+    expect(await readBlobText(downloadBlob.mock.calls[1][0] as Blob)).toContain(
+      '签发机指纹：\r\n'
+    )
+
+    vm.exportResult = null
+    vm.downloadSigningSheet()
+    expect(downloadBlob).toHaveBeenCalledTimes(2)
+  })
+
+  it('未信任签发机可核对公钥并由超级管理员登记信任', async () => {
+    const publicKey = 'e'.repeat(64)
+    const fingerprint = 'EEEE-FFFF-0000-1111-2222-3333-4444-5555'
+    post.mockImplementation((url: string) => {
+      if (url === '/account-packages/preview') {
+        return Promise.resolve({
+          package_id: 'p1',
+          organization_code: '520100',
+          organization_name: '市局',
+          expires_at: '2030-01-01',
+          accounts: [],
+          organization_exists: true,
+          signer_public_key: publicKey,
+          signer_fingerprint: fingerprint,
+          signer_trusted: false,
+          trust_required: true,
+        })
+      }
+      return Promise.resolve({})
+    })
+    const wrapper = mountCompDom()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.openImportDialog()
+    await flushPromises()
+    vm.importFile = new File(['x'], 'p.apkg')
+    const passwordInput = wrapper.find(
+      'input[data-testid="import-password"], [data-testid="import-password"] input'
+    )
+    await passwordInput.setValue('passw0rd-pass')
+    expect(vm.importPassword).toBe('passw0rd-pass')
+    await vm.previewImport()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="signer-trust"]').text()).toContain('信任状态：未信任')
+    expect(wrapper.find('[data-testid="import-signer-public-key"]').text()).toContain(publicKey)
+    expect(wrapper.find('[data-testid="import-signer-fingerprint"]').text()).toContain(fingerprint)
+    expect(wrapper.find('[data-testid="import-existing-org"]').text()).toContain('目标单位已存在')
+    vm.importPreview.organization_exists = false
+    await flushPromises()
+    expect(wrapper.find('[data-testid="import-existing-org"]').exists()).toBe(false)
+    vm.importPreview.organization_exists = true
+    expect(wrapper.find('[data-testid="trust-preview-signer"]').exists()).toBe(true)
+
+    const copyButton = wrapper
+      .find('[data-testid="import-signer-public-key"]')
+      .element.parentElement?.querySelector('button') as HTMLButtonElement
+    expect(copyButton).toBeTruthy()
+    copyButton.click()
+    await flushPromises()
+    const checkbox = wrapper.find('[data-testid="ack-signer-fingerprint"] input[type="checkbox"]')
+    await checkbox.setValue(true)
+    expect(vm.importTrustAcknowledged).toBe(true)
+
+    vm.issueStatus = { ...vm.issueStatus, is_superuser: false }
+    await flushPromises()
+    expect(wrapper.find('[data-testid="trust-preview-signer"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('需超级管理员登记签发机信任')
+
+    vm.issueStatus = null
+    await flushPromises()
+    expect(wrapper.text()).toContain('需超级管理员登记签发机信任')
+    vm.issueStatus = { ...canIssue }
+    await flushPromises()
+    expect(wrapper.find('[data-testid="trust-preview-signer"]').exists()).toBe(true)
+
+    const dialog = wrapper
+      .findAllComponents(ElDialog)
+      .find((d) => d.props('title') === '导入账号开通包')
+    expect(dialog).toBeTruthy()
+    dialog!.vm.$emit('update:modelValue', false)
+    await flushPromises()
+    expect(vm.importVisible).toBe(false)
+    dialog!.vm.$emit('update:modelValue', true)
+    await flushPromises()
+
+    await vm.trustPreviewSigner()
+    await flushPromises()
+    expect(post).toHaveBeenCalledWith('/account-packages/signing-keys/trusted', {
+      public_key: publicKey,
+    })
+    expect(vm.importPreview.signer_trusted).toBe(true)
+    expect(vm.importPreview.trust_required).toBe(false)
+    expect(ElMessage.success).toHaveBeenCalledWith('已信任该签发机，请继续确认导入')
+    expect(wrapper.find('[data-testid="ack-signer-fingerprint"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="signer-trust"]').text()).toContain('信任状态：已信任')
+
+    vm.importResult = {
+      organization_code: '520100',
+      organization_created: false,
+      users: [{ user_id: 1, username: 'alice', must_change_password: true }],
+    }
+    await flushPromises()
+    expect(wrapper.find('[data-testid="close-import"]').text()).toBe('完成')
+    vm.importResult = {
+      organization_code: '520100',
+      organization_created: true,
+      users: [{ user_id: 2, username: 'bob', must_change_password: false }],
+    }
+    await flushPromises()
+    expect(wrapper.find('[data-testid="import-result"]').text()).toContain('bob')
+    expect(wrapper.find('[data-testid="import-result"]').text()).not.toContain('已向既有单位追加账号并合并授权')
+    expect(wrapper.find('[data-testid="import-result"]').text()).not.toContain('首次登录须修改密码')
+    await wrapper.find('[data-testid="close-import"]').trigger('click')
+    expect(vm.importVisible).toBe(false)
+  })
+
+  it('登记预览签发机信任：缺少或非法公钥与请求失败', async () => {
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+
+    await vm.trustPreviewSigner()
+    expect(ElMessage.warning).toHaveBeenCalledWith('缺少有效的签发机公钥')
+    expect(post).not.toHaveBeenCalled()
+
+    vm.importPreview = { signer_public_key: 'short' }
+    await vm.trustPreviewSigner()
+    expect(post).not.toHaveBeenCalled()
+
+    post.mockRejectedValueOnce({ response: { data: { detail: { message: '登记失败' } } } })
+    vm.importPreview = { signer_public_key: 'f'.repeat(64), signer_trusted: false }
+    await vm.trustPreviewSigner()
+    expect(ElMessage.error).toHaveBeenCalledWith('登记失败')
+    expect(vm.importPreview.signer_trusted).toBe(false)
   })
 })
 

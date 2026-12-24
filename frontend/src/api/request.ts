@@ -9,6 +9,12 @@ import axios, {
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { logger } from '@/utils/logger'
 import { AuthStorage } from '@/utils/authStorage'
+import {
+  clearCurrentSpace,
+  getCurrentSpaceId,
+  getTokenSpaceId,
+  setCurrentSpaceId,
+} from '@/utils/dataSpace'
 import { safeArray } from '@/composables/useSafeData'
 import { isOfflineMode, getMockResponse } from '@/utils/offlineMock'
 import {
@@ -437,12 +443,14 @@ request.interceptors.response.use(
           _isRefreshing = false
           _onRefreshFailed(new Error('refresh 已重试仍 401'))
           AuthStorage.clear()
+          clearCurrentSpace()
           return _handleSessionExpired(error)
         }
         // 系统级处理：登录过期提示 + refresh 续期 / 跳转登录（保留全局提示）
         if (!originalRequest || _isAuthEndpoint(originalRequest.url)) {
           _cachedToken = null
           AuthStorage.clear()
+          clearCurrentSpace()
           return _handleSessionExpired(error)
         }
 
@@ -452,6 +460,7 @@ request.interceptors.response.use(
           // 无 refresh_token，直接登出
           _cachedToken = null
           AuthStorage.clear()
+          clearCurrentSpace()
           return _handleSessionExpired(error)
         }
 
@@ -497,6 +506,22 @@ request.interceptors.response.use(
           if (!newAccessToken) {
             throw new Error('Refresh response missing access_token')
           }
+          // 续期不得把会话从一个数据空间带到另一个空间。JWT 声明是唯一权威；
+          // 旧令牌无声明时不凭空假设，新令牌一旦带声明则必须与当前会话一致。
+          const oldAccessToken = AuthStorage.getToken()
+          const oldSpace = getTokenSpaceId(oldAccessToken)
+          const newSpace = getTokenSpaceId(newAccessToken)
+          if (oldSpace && newSpace && oldSpace !== newSpace) {
+            throw new Error('数据空间不一致，续期已拒绝，请重新登录')
+          }
+          if (oldSpace && !newSpace) {
+            throw new Error('续期令牌缺少数据空间声明，请重新登录')
+          }
+          const currentSpace = getCurrentSpaceId()
+          if (newSpace && currentSpace && newSpace !== currentSpace) {
+            throw new Error('数据空间不一致，续期已拒绝，请重新登录')
+          }
+          if (newSpace) setCurrentSpaceId(newSpace)
 
           // 更新存储的 token
           _cachedToken = newAccessToken
@@ -527,6 +552,7 @@ request.interceptors.response.use(
           _onRefreshFailed(refreshError)
           _cachedToken = null
           AuthStorage.clear()
+          clearCurrentSpace()
           // 保留原始 refreshError 作为 rejection 原因（调用方依赖其错误消息）
           return _handleSessionExpired(refreshError)
           /* c8 ignore next -- finally 分支为 v8 计数伪影（try/catch 必定走到 finally） */

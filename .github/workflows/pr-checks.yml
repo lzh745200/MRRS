@@ -788,6 +788,10 @@ jobs:
         run: python backend/scripts/check_silent_swallow.py
       - name: Changelog freshness check
         run: python scripts/check_changelog.py
+      # 账号开通包 F1–F12 零影响冻结（v1.19.12 一期）：纯标准库 AST/JSON 快照，
+      # 只允许 F9 已登记的组织通行码白名单函数 diff；其余任何变化都失败。
+      - name: Account package freeze gate
+        run: python scripts/check_account_package_freeze.py
       # 前端 API 使用率棘轮（2026-10-31 巡检）：src/api 里「定义了但产品从不调用」的具名
       # 导出只被测试调用 —— 会让前端覆盖率虚高（覆盖 100% ≠ 已接入）。基线 70 项只许减少，
       # 新增未使用导出即红：要么接入页面，要么删除函数与对应测试。

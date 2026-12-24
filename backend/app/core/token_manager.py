@@ -14,16 +14,22 @@ logger = logging.getLogger(__name__)
 
 def _persist_revocation(jti: str, reason: str = "",
                         expires_at: Optional[datetime] = None,
-                        user_id: Optional[int] = None) -> None:
+                        user_id: Optional[int] = None,
+                        space_id: str = "default") -> None:
     """将吊销的 token JTI 持久化到数据库（后台安全操作，失败不影响主流程）。"""
     try:
-        from app.core.database import SessionLocal
         from app.core.token_blacklist import add_to_db
-        db = SessionLocal()
-        try:
-            add_to_db(jti, db, reason=reason, expires_at=expires_at, user_id=user_id)
-        finally:
-            db.close()
+        if space_id == "default":
+            from app.core.database import SessionLocal
+            db = SessionLocal()
+            try:
+                add_to_db(jti, db, reason=reason, expires_at=expires_at, user_id=user_id)
+            finally:
+                db.close()
+        else:
+            from app.core.space_registry import space_session
+            with space_session(space_id) as db:
+                add_to_db(jti, db, reason=reason, expires_at=expires_at, user_id=user_id)
     except Exception as e:
         logger.debug("持久化 token 黑名单失败（非关键）: %s", e, exc_info=True)
 
@@ -61,7 +67,7 @@ def _get_algorithm() -> str:
 # ---------------------------------------------------------------------------
 
 # JWT 保留声明：调用方通过 extra_claims 不得覆盖（见 create_token_pair）。
-_RESERVED_CLAIMS = frozenset({"sub", "jti", "type", "iat", "exp", "nbf"})
+_RESERVED_CLAIMS = frozenset({"sub", "jti", "type", "iat", "exp", "nbf", "space_id"})
 
 
 def create_token_pair(
@@ -70,6 +76,7 @@ def create_token_pair(
     extra_claims: Optional[Dict[str, Any]] = None,
     access_ttl_minutes: Optional[int] = None,
     refresh_ttl_days: Optional[int] = None,
+    space_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Create an access + refresh token pair.
 
@@ -85,6 +92,9 @@ def create_token_pair(
         A dict with keys ``access_token``, ``refresh_token``,
         ``token_type``, ``expires_in``.
     """
+    from app.core.space_context import get_current_space_id, validate_space_id
+
+    resolved_space = get_current_space_id() if space_id is None else validate_space_id(space_id)
     settings = _get_settings()
     if access_ttl_minutes is None:
         access_ttl_minutes = getattr(settings, "ACCESS_TOKEN_EXPIRE_MINUTES", 480) if settings else 480
@@ -107,6 +117,7 @@ def create_token_pair(
         "type": "access",
         "iat": now,
         "exp": now + timedelta(minutes=access_ttl_minutes),
+        "space_id": resolved_space,
     }
 
     # Refresh token
@@ -116,6 +127,7 @@ def create_token_pair(
         "type": "refresh",
         "iat": now,
         "exp": now + timedelta(days=refresh_ttl_days),
+        "space_id": resolved_space,
     }
 
     if extra_claims:
@@ -162,6 +174,7 @@ def validate_token(token: str, *, token_type: str = "access") -> Tuple[bool, Opt
 
     # Check blacklist
     from app.core.token_blacklist import is_blacklisted
+    from app.core.space_context import InvalidSpaceId, token_space_id
 
     try:
         import jwt
@@ -170,8 +183,20 @@ def validate_token(token: str, *, token_type: str = "access") -> Tuple[bool, Opt
         algorithm = _get_algorithm()
         payload = jwt.decode(token, secret, algorithms=[algorithm])
 
+        try:
+            space_id = token_space_id(payload)
+        except InvalidSpaceId:
+            return False, None, "令牌空间标识非法"
+        if space_id != "default":
+            from app.core.space_registry import get_space
+
+            space = get_space(space_id)
+            if space is None or space.status != "active":
+                return False, None, "数据空间不存在或不可用"
+
         jti = payload.get("jti")
-        if jti and is_blacklisted(jti):
+        if jti and (is_blacklisted(jti) if space_id == "default"
+                    else is_blacklisted(jti, space_id=space_id)):
             return False, None, "令牌已被吊销"
 
         # 类型声明必须"存在且相等"：原真值判断让**缺失 type** 的令牌同时通过
@@ -201,12 +226,19 @@ def revoke_token(token: str, *, reason: str = "") -> bool:
         *True* if the token was successfully revoked.
     """
     try:
+        from app.core.space_context import InvalidSpaceId, token_space_id
+
         import jwt
         secret = _get_secret_key()
         algorithm = _get_algorithm()
         # Decode without expiry check so we can blacklist it anyway
         payload = jwt.decode(token, secret, algorithms=[algorithm],
                              options={"verify_exp": False})
+        try:
+            space_id = token_space_id(payload)
+        except InvalidSpaceId:
+            logger.warning("Token 空间标识非法，无法吊销")
+            return False
         jti = payload.get("jti")
         if not jti:
             logger.warning("Token 缺少 jti 声明，无法吊销")
@@ -217,9 +249,15 @@ def revoke_token(token: str, *, reason: str = "") -> bool:
 
         from app.core.token_blacklist import add
 
-        add(jti, expires_at=expires_at)
+        if space_id == "default":
+            add(jti, expires_at=expires_at)
+        else:
+            add(jti, expires_at=expires_at, space_id=space_id)
         # 持久化到数据库，确保重启后吊销仍然有效
-        _persist_revocation(jti, reason, expires_at=expires_at)
+        if space_id == "default":
+            _persist_revocation(jti, reason, expires_at=expires_at)
+        else:
+            _persist_revocation(jti, reason, expires_at=expires_at, space_id=space_id)
         logger.info("Token 已吊销 jti=%s reason=%s", jti[:12], reason)
         return True
     except Exception as e:
@@ -260,11 +298,24 @@ def refresh_access_token(refresh_token: str) -> Tuple[bool, Optional[Dict[str, A
     # Revoke the used refresh token (rotation)
     revoke_token(refresh_token, reason="refresh_rotation")
 
-    # Issue new pair
-    if carry:
-        token_pair = create_token_pair(subject, extra_claims=carry)
-    else:
+    # Keep the token bound to its original data space on rotation.
+    from app.core.space_context import token_space_id
+
+    try:
+        space_id = token_space_id(payload)
+    except Exception:  # nosec:swallow - 非法空间声明已由返回值 (False, None, 原因) 外化
+        return False, None, "Refresh token 的空间标识非法"
+
+    # Issue new pair.  Keep the original call shape for default-space tokens
+    # so existing integrations that patch create_token_pair remain compatible.
+    if space_id == "default" and not carry:
         token_pair = create_token_pair(subject)
+    elif space_id == "default":
+        token_pair = create_token_pair(subject, extra_claims=carry)
+    elif carry:
+        token_pair = create_token_pair(subject, extra_claims=carry, space_id=space_id)
+    else:
+        token_pair = create_token_pair(subject, space_id=space_id)
     return True, token_pair, None
 
 
@@ -276,12 +327,14 @@ class TokenManager:
     """Token manager singleton for backward compatibility."""
 
     def create_token_pair(self, subject: str, extra_claims: dict = None,
-                          access_ttl_minutes: int = None, refresh_ttl_days: int = None):
+                          access_ttl_minutes: int = None, refresh_ttl_days: int = None,
+                          space_id: str = None):
         return create_token_pair(
             subject,
             extra_claims=extra_claims,
             access_ttl_minutes=access_ttl_minutes,
             refresh_ttl_days=refresh_ttl_days,
+            **({"space_id": space_id} if space_id is not None else {}),
         )
 
     def validate_token(self, token: str, token_type: str = "access"):

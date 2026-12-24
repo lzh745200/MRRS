@@ -195,19 +195,20 @@ class TestListBackups:
 
 
 class TestRestoreBackupRetired:
-    """旧 admin 直连恢复端点已下线：恒 410，且不得再有任何文件覆盖路径。
+    """旧 admin 直连恢复端点已下线：恒 403（中文说明 + 审计），且不得再有任何文件覆盖路径。
 
     下线理由：历史实现直接 ``shutil.copy2`` 覆盖数据库文件，绕过维护窗口、
     备份包完整性/schema 校验与 PII 密钥指纹闸门；前端零调用。
+    v1.19.12 起统一用 403 表达「已停用」，不再使用 410。
     """
 
-    def test_admin_gets_410(self, auth_client, mock_db):
+    def test_admin_gets_403(self, auth_client, mock_db):
         from app.core.database import get_db
         auth_client.app.dependency_overrides[get_db] = lambda: mock_db
 
         resp = auth_client.post("/api/v1/system/admin/restore?filename=backup_2024.db")
 
-        assert resp.status_code == 410
+        assert resp.status_code == 403
         detail = resp.json()["detail"]
         assert "已停用" in detail
         assert "备份管理" in detail
@@ -220,19 +221,19 @@ class TestRestoreBackupRetired:
              patch("app.api.v1.system.admin.get_backup_directory") as gbdir:
             resp = auth_client.post("/api/v1/system/admin/restore?filename=bk.db")
 
-        assert resp.status_code == 410
+        assert resp.status_code == 403
         copy2.assert_not_called()
         gdp.assert_not_called()
         gbdir.assert_not_called()
 
-    def test_hostile_filenames_also_410(self, auth_client):
-        """参数不再参与文件解析：路径遍历同样只得到 410（无文件访问）。"""
+    def test_hostile_filenames_also_403(self, auth_client):
+        """参数不再参与文件解析：路径遍历同样只得到 403（无文件访问）。"""
         for name in ("../etc/passwd", "sub/dir/file.db", "sub\\dir\\file.db", ".hidden.db"):
             resp = auth_client.post(f"/api/v1/system/admin/restore?filename={name}")
-            assert resp.status_code == 410
+            assert resp.status_code == 403
 
     def test_missing_filename_is_422(self, auth_client):
-        """参数仍为必填（保留在 OpenAPI，便于调用方得到明确的 422 而非静默 410）。"""
+        """参数仍为必填（保留在 OpenAPI，便于调用方得到明确的 422 而非静默 403）。"""
         resp = auth_client.post("/api/v1/system/admin/restore")
         assert resp.status_code == 422
 

@@ -1,0 +1,10 @@
+[Unit]
+Description=帮扶管理信息系统重置通知清理触发
+Documentation=file:///opt/assistance-management-system/README.md
+
+[Path]
+PathExists=/var/lib/assistance-management-system/reset-password.consumed
+Unit=assistance-reset-notice-cleanup.service
+
+[Install]
+WantedBy=multi-user.target

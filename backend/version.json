@@ -1,8 +1,8 @@
 {
-  "version": "1.19.11",
-  "build": "20261221",
-  "release_date": "2026-12-21",
-  "description": "年度数据模板契约、恢复可诊断性与全面质量整改",
+  "version": "1.19.12",
+  "build": "20261224",
+  "release_date": "2026-12-24",
+  "description": "多数据空间、离线恢复隔离与独立部署一期",
   "features": [
     "安装 TEMP 兜底：Helper 同目录查找 + Install-MRRS.cmd；",
     "刷新令牌统一为 30 天长期会话；",

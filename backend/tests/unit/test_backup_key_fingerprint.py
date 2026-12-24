@@ -22,7 +22,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-import app.api.v1.system.backup as backup_mod
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.services.backup_service import (
@@ -458,83 +457,3 @@ def bk_client():
     app.dependency_overrides[get_db] = lambda: MagicMock()
     yield TestClient(app, raise_server_exceptions=False)
     app.dependency_overrides = original
-
-
-class TestApiKeyMismatch:
-    def _patch_svc(self, **kwargs):
-        svc = MagicMock()
-        for name, value in kwargs.items():
-            setattr(svc, name, value)
-        return patch.object(backup_mod, "get_backup_service", return_value=svc), svc
-
-    def test_restore_409_on_mismatch(self, bk_client, tmp_path):
-        (tmp_path / "backup.zip").write_bytes(b"PK")
-        p, svc = self._patch_svc()
-        svc.restore_backup.side_effect = BackupKeyMismatchError(
-            "备份来自不同密钥的机器，恢复后敏感字段将不可读；"
-            "如确认使用旧密钥，请先导入密钥或使用强制恢复（allow_key_mismatch=true）。"
-        )
-        with patch("app.utils.paths.get_backup_path", return_value=tmp_path), p:
-            resp = bk_client.post(
-                "/api/v1/system/backup/restore", json={"filename": "backup.zip"}
-            )
-        assert resp.status_code == 409
-        assert "不同密钥" in resp.json()["detail"]
-
-    def test_restore_default_rejects_mismatch(self, bk_client, tmp_path):
-        (tmp_path / "backup.zip").write_bytes(b"PK")
-        p, svc = self._patch_svc()
-        svc.restore_backup.return_value = {"success": True}
-        with patch("app.utils.paths.get_backup_path", return_value=tmp_path), p:
-            resp = bk_client.post(
-                "/api/v1/system/backup/restore", json={"filename": "backup.zip"}
-            )
-        assert resp.status_code == 200
-        assert svc.restore_backup.call_args.kwargs["allow_key_mismatch"] is False
-
-    def test_restore_forwards_allow_key_mismatch(self, bk_client, tmp_path):
-        (tmp_path / "backup.zip").write_bytes(b"PK")
-        p, svc = self._patch_svc()
-        svc.restore_backup.return_value = {"success": True}
-        with patch("app.utils.paths.get_backup_path", return_value=tmp_path), p:
-            resp = bk_client.post(
-                "/api/v1/system/backup/restore",
-                json={"filename": "backup.zip", "allow_key_mismatch": True},
-            )
-        assert resp.status_code == 200
-        assert svc.restore_backup.call_args.kwargs["allow_key_mismatch"] is True
-
-    def test_upload_restore_409_on_mismatch(self, bk_client, tmp_path):
-        p, svc = self._patch_svc()
-        svc.restore_backup.side_effect = BackupKeyMismatchError("备份来自不同密钥的机器")
-        with patch("app.utils.paths.get_backup_path", return_value=tmp_path), p:
-            resp = bk_client.post(
-                "/api/v1/system/backup/upload-restore",
-                files={"file": ("b.zip", _valid_zip_bytes(), "application/zip")},
-            )
-        assert resp.status_code == 409
-        assert "不同密钥" in resp.json()["detail"]
-        assert list(tmp_path.glob("upload_*")) == []  # 失败也要清理临时文件
-
-    def test_upload_restore_forwards_allow_key_mismatch(self, bk_client, tmp_path):
-        p, svc = self._patch_svc()
-        svc.restore_backup.return_value = {"success": True}
-        with patch("app.utils.paths.get_backup_path", return_value=tmp_path), p:
-            resp = bk_client.post(
-                "/api/v1/system/backup/upload-restore",
-                files={"file": ("b.zip", _valid_zip_bytes(), "application/zip")},
-                data={"allow_key_mismatch": "true"},
-            )
-        assert resp.status_code == 200
-        assert svc.restore_backup.call_args.kwargs["allow_key_mismatch"] is True
-
-    def test_upload_restore_default_is_strict(self, bk_client, tmp_path):
-        p, svc = self._patch_svc()
-        svc.restore_backup.return_value = {"success": True}
-        with patch("app.utils.paths.get_backup_path", return_value=tmp_path), p:
-            resp = bk_client.post(
-                "/api/v1/system/backup/upload-restore",
-                files={"file": ("b.zip", _valid_zip_bytes(), "application/zip")},
-            )
-        assert resp.status_code == 200
-        assert svc.restore_backup.call_args.kwargs["allow_key_mismatch"] is False

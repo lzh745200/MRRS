@@ -12,7 +12,8 @@ Windows 作业先发布、ARM64 Electron deb 尚在上传时，`SHA256SUMS-elect
 这组测试把该判据与竞态场景固定下来。
 
 ## 覆盖点
-- `expected_assets`：按版本展开 8 个资产；
+- `expected_assets`：按版本展开 9 个资产（含 v1.19.12 起的
+  `assistance-reset-admin-password` 附件）；
 - `parse_sums`：标准/`*` 前缀/注释/非法行；
 - `_should_retry`：资产未齐 + 未超期 → 等；资产齐 / 超期 → 不等；
 - 竞态场景（monkeypatch `fetch_release` + `download_metadata`）：清单先到、包后到时
@@ -49,13 +50,14 @@ def _asset(name, size=1024, digest="sha256:" + "0" * 64):
 
 
 class TestExpectedAssets:
-    def test_expands_version_into_eight_assets(self, mod):
+    def test_expands_version_into_nine_assets(self, mod):
         names = mod.expected_assets(VERSION)
-        assert len(names) == 8
+        assert len(names) == 9
         assert f"MRRS-Setup-{VERSION}-x64.exe" in names
         assert f"MRRS-Setup-{VERSION}-arm64.deb" in names
         assert f"assistance-management-system_{VERSION}_arm64.deb" in names
         assert "latest.yml" in names
+        assert "assistance-reset-admin-password" in names
         assert sum(n.startswith("SHA256SUMS-") for n in names) == 3
 
     def test_version_is_substituted_not_hardcoded(self, mod):
@@ -112,6 +114,7 @@ class TestSumsArrivedBeforeArtifact:
             _asset(sums_name),
             _asset(standalone),
             _asset("SHA256SUMS-standalone-deb-arm64.txt"),
+            _asset("assistance-reset-admin-password"),
         ]
         monkeypatch.setattr(mod, "fetch_release", lambda tag: {
             "tag_name": tag, "draft": False, "prerelease": False, "assets": present,

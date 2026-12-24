@@ -81,6 +81,12 @@ fi
 if [ -f "${INSTALL_DIR}/scripts/start-kylin.sh" ]; then
     chmod 755 "${INSTALL_DIR}/scripts/start-kylin.sh"
 fi
+if [ -f "${INSTALL_DIR}/scripts/reset-admin-password.sh" ]; then
+    chmod 755 "${INSTALL_DIR}/scripts/reset-admin-password.sh"
+fi
+if [ -f "${INSTALL_DIR}/scripts/clear-reset-notice.sh" ]; then
+    chmod 755 "${INSTALL_DIR}/scripts/clear-reset-notice.sh"
+fi
 
 # ── 4. 安装 systemd 服务 ──
 echo "[4/8] 配置系统服务..."
@@ -91,6 +97,19 @@ if [ -f "${INSTALL_DIR}/systemd/${APP_NAME}.service" ]; then
     echo "  系统服务已安装并启用"
 else
     echo "  警告: systemd 服务文件不存在，跳过"
+fi
+
+# 重置通知清理 path 单元（root 最小权限；主服务保持 ProtectSystem=full）
+if [ -f "${INSTALL_DIR}/systemd/assistance-reset-notice-cleanup.path" ] && \
+   [ -f "${INSTALL_DIR}/systemd/assistance-reset-notice-cleanup.service" ]; then
+    cp "${INSTALL_DIR}/systemd/assistance-reset-notice-cleanup.path" /etc/systemd/system/assistance-reset-notice-cleanup.path
+    cp "${INSTALL_DIR}/systemd/assistance-reset-notice-cleanup.service" /etc/systemd/system/assistance-reset-notice-cleanup.service
+    systemctl daemon-reload
+    systemctl enable --now assistance-reset-notice-cleanup.path 2>/dev/null || \
+        systemctl enable assistance-reset-notice-cleanup.path 2>/dev/null || true
+    echo "  重置通知清理单元已安装并启用"
+else
+    echo "  警告: 重置通知清理单元文件不存在，跳过"
 fi
 
 # ── 5. 安装 polkit 免密规则 ──
@@ -286,6 +305,10 @@ if [ -f "${INSTALL_DIR}/scripts/start-kylin.sh" ]; then
     ln -sf "${INSTALL_DIR}/scripts/start-kylin.sh" /usr/bin/${APP_NAME}
     echo "  启动命令已安装: /usr/bin/${APP_NAME}"
 fi
+if [ -f "${INSTALL_DIR}/scripts/reset-admin-password.sh" ]; then
+    ln -sfn "${INSTALL_DIR}/scripts/reset-admin-password.sh" /usr/bin/assistance-reset-admin-password
+    echo "  离线重置命令已安装: /usr/bin/assistance-reset-admin-password"
+fi
 
 echo ""
 echo "======================================================"
@@ -302,8 +325,10 @@ echo "  数据目录: ${DATA_DIR}"
 echo "  日志目录: ${LOG_DIR}"
 echo ""
 echo "  默认管理员用户名: admin"
-echo "  首次启动时密码将自动生成并记录在日志中"
-echo "  查看密码: sudo journalctl -u ${APP_NAME} -n 30 | grep 密码"
+echo "  忘记管理员密码（自动停启服务并重置默认空间超管）:"
+echo "    sudo assistance-reset-admin-password"
+echo "  新密码仅在终端与 /opt/${APP_NAME}/reset-password.txt 中显示一次；"
+echo "  首次登录会强制修改密码，改密成功后通知文件由清理单元自动删除。"
 echo ""
 echo "  常用命令:"
 echo "    启动服务: sudo systemctl start ${APP_NAME}"

@@ -114,16 +114,18 @@ class TestImport:
         assert exc_info.value.status_code == 413
         assert not (tmp_path / "pkg.zip").exists()  # 零磁盘残留
 
-    async def test_encrypted_package_writeback(self, svc, tmp_path):
-        """覆盖 245-247 —— 加密包预览成功后内存明文写回保存路径"""
+    async def test_encrypted_package_keeps_ciphertext_on_upload_path(self, svc, tmp_path):
+        """加密包预览成功后上传路径只保留密文；不得把解密明文写回原路径。"""
         svc.import_package.return_value = {
-            "success": True, "preview": {}, "_decrypted_bytes": b"PLAINTEXT",
+            "success": True, "preview": {}, "integrity": "verified",
         }
-        file = SimpleNamespace(filename="pkg.zip", read=AsyncMock(side_effect=[b"PK", b""]))
+        file = SimpleNamespace(
+            filename="pkg.zip", read=AsyncMock(side_effect=[b"CIPHERTEXT", b""])
+        )
         with patch("app.utils.paths.get_runtime_uploads_path", return_value=tmp_path):
             resp = await pp.import_permission_package(_req(), file, _admin(), MagicMock())
         assert resp.status_code == 200
-        assert (tmp_path / "pkg.zip").read_bytes() == b"PLAINTEXT"
+        assert (tmp_path / "pkg.zip").read_bytes() == b"CIPHERTEXT"
 
     async def test_machine_code_failure_degrades(self, svc, tmp_path):
         """覆盖 230-231 —— 机器码获取失败 → 空串降级，导入继续"""

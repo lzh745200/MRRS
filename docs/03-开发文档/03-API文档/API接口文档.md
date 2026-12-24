@@ -1110,8 +1110,8 @@
 | GET | `/system/backup/download/{filename}` | 下载指定的备份文件 | 管理员/登录 |
 | GET | `/system/backup/preview/{filename}` | 读取备份 ZIP 的文件清单与元信息（backup_info.json），供前端预览弹窗使用。 | 管理员/登录 |
 | POST | `/system/backup/verify/{filename}` | 验证指定备份文件的完整性 | 管理员/登录 |
-| POST | `/system/backup/restore` | 从指定的备份文件恢复系统数据 | 管理员/登录 |
-| POST | `/system/backup/upload-restore` | 上传备份 ZIP 文件并立即用于恢复系统数据 | 管理员/登录 |
+| POST | `/system/backup/restore` | 旧覆盖恢复入口已停用（403 并审计）；请用 `/system/spaces/restore` 恢复为新数据空间 | 管理员/登录（已停用） |
+| POST | `/system/backup/upload-restore` | 旧上传覆盖恢复入口已停用（403 并审计）；请用 `/system/spaces/restore` | 管理员/登录（已停用） |
 
 ### cache.py — 缓存管理 `/system/cache`
 

@@ -3,7 +3,17 @@ import { ref, computed } from 'vue'
 import { apiRequest, _setCachedToken, prefetchCsrfToken } from '@/api/request'
 import { useMenuStore } from '@/stores/menu'
 import { getCurrentUser } from '@/api/queries/user'
+import { enterSpace } from '@/api/spaces'
 import { AuthStorage } from '@/utils/authStorage'
+import {
+  clearCurrentSpace,
+  clearPendingSpaceId,
+  getCurrentSpaceId,
+  getPendingSpaceId,
+  getTokenSpaceId,
+  resolveSessionSpaceId,
+  setPendingSpaceId,
+} from '@/utils/dataSpace'
 import { clearAllDrafts } from '@/composables/useFormDraft'
 import { ADMIN_ROLES, normalizeRole } from '@/utils/roleAccess'
 import { verifyLoginTwoFactor } from '@/api/twoFactor'
@@ -46,6 +56,7 @@ export const useAuthStore = defineStore('auth', () => {
   const refreshToken = ref(AuthStorage.getRefreshToken() || '')
   const user = ref<UserInfo | null>(AuthStorage.getUser())
   const error = ref('')
+  const currentSpaceId = ref(getCurrentSpaceId() || getTokenSpaceId(AuthStorage.getToken()) || '')
 
   const isAuthenticated = computed(() => !!token.value)
   const isAdmin = computed(
@@ -103,10 +114,11 @@ export const useAuthStore = defineStore('auth', () => {
     return result
   })
 
-  function persistAuth(t: string, u: UserInfo, rt?: string) {
+  function persistAuth(t: string, u: UserInfo, rt?: string, fallbackSpace?: string) {
     token.value = t
     refreshToken.value = rt || ''
     user.value = u
+    currentSpaceId.value = resolveSessionSpaceId(t, undefined, fallbackSpace)
     _setCachedToken(t)
     AuthStorage.setAuthData({ token: t, user: u, refreshToken: rt })
     // 首次引导：只要该用户从未完成过引导就挂起（不再只看 is_first_login）。
@@ -158,6 +170,8 @@ export const useAuthStore = defineStore('auth', () => {
     error.value = ''
     _setCachedToken(null)
     AuthStorage.clear()
+    clearCurrentSpace()
+    currentSpaceId.value = ''
     // F5：草稿含未提交 PII，必须随会话销毁（共用电脑不得让下一个使用者恢复）
     clearAllDrafts()
     try {
@@ -180,6 +194,8 @@ export const useAuthStore = defineStore('auth', () => {
     error.value = ''
     _setCachedToken(null)
     AuthStorage.clearSession()
+    clearCurrentSpace()
+    currentSpaceId.value = ''
     AuthStorage.setLocked()
   }
 
@@ -200,14 +216,14 @@ export const useAuthStore = defineStore('auth', () => {
    * - two_factor_required: 需要 2FA 验证（附带 tempToken）
    * - error: 登录失败
    */
-  async function login(username: string, password: string): Promise<LoginResult> {
+  async function login(username: string, password: string, spaceId?: string): Promise<LoginResult> {
     error.value = ''
 
     try {
       const res = await apiRequest<ApiResponse<LoginPayload>>({
         method: 'POST',
         url: '/auth/login',
-        data: { username, password },
+        data: { username, password, ...(spaceId ? { space_id: spaceId } : {}) },
         timeout: 60000, // 登录超时 60s，bcrypt 纯 Python 回退时仍需安全兜底
       })
 
@@ -221,6 +237,7 @@ export const useAuthStore = defineStore('auth', () => {
             error.value = '双因素认证挑战缺少临时令牌，请重试或联系管理员'
             return { status: 'error', message: error.value }
           }
+          if (spaceId) setPendingSpaceId(spaceId)
           return { status: 'two_factor_required', tempToken: res.temp_token as string }
         }
 
@@ -239,8 +256,14 @@ export const useAuthStore = defineStore('auth', () => {
           persistAuth(
             res.data.access_token,
             user,
-            (res as unknown as { refresh_token?: string }).refresh_token
+            (res as unknown as { refresh_token?: string }).refresh_token,
+            (res.data as any).space_id ||
+              (res as unknown as { space_id?: string }).space_id ||
+              spaceId ||
+              getPendingSpaceId() ||
+              'default'
           )
+          clearPendingSpaceId()
           // 登录后立即预加载菜单 — 避免侧边栏渲染时 loaded=false 导致闪烁或泄露
           // 使用 try-catch 防止菜单加载失败影响登录流程
           try {
@@ -293,7 +316,17 @@ export const useAuthStore = defineStore('auth', () => {
             (res.data.user as { must_change_password?: boolean })?.must_change_password ??
             false,
         } as UserInfo
-        persistAuth(res.data.access_token, user, res.refresh_token)
+        persistAuth(
+          res.data.access_token,
+          user,
+          res.refresh_token,
+          (res.data as any).space_id ||
+            (res.data.user as any)?.space_id ||
+            (res as any)?.space_id ||
+            getPendingSpaceId() ||
+            'default'
+        )
+        clearPendingSpaceId()
         useMenuStore().fetchMenus()
         // 短期项 5：2FA 登录同样要加载组织模块策略（与普通登录一致）。
         // 可选调用：部分单测把 menu store 整体 mock，缺少该方法时不得阻断登录。
@@ -328,10 +361,20 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  /** 本地超级管理员进入恢复空间：仅用服务端新签发的目标空间令牌替换会话。 */
+  async function enterDataSpace(spaceId: string): Promise<void> {
+    const res = await enterSpace(spaceId)
+    const token = res.access_token
+    const user = res.user
+    if (!token || !user) throw new Error('进入数据空间失败：响应缺少空间令牌或用户信息')
+    persistAuth(token, user, res.refresh_token || undefined, spaceId)
+  }
+
   return {
     token,
     user,
     error,
+    currentSpaceId,
     mustChangePassword,
     isAuthenticated,
     isAdmin,
@@ -342,6 +385,7 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     verifyTwoFactorLogin,
     fetchUser,
+    enterDataSpace,
     getAuthData,
   }
 })

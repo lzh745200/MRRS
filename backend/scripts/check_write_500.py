@@ -230,6 +230,14 @@ def isolated_env(scratch: Path) -> Dict[str, str]:
     env["DATA_DIR"] = str(data_dir)
     env["CACHE_DIR"] = str(cache_dir)
     env["DATABASE_URL"] = "sqlite:///" + (data_dir / "write500.db").as_posix()
+    # v1.19.12：控制面（control.db）、空间、备份/上传/导出目录默认按应用数据目录
+    # 派生（开发态 = backend/），只隔离 DATABASE_URL 会把它们写进仓库目录。
+    env["CONTROL_DATABASE_URL"] = "sqlite:///" + (scratch / "control" / "control.db").as_posix()
+    env["SPACES_DIR"] = str(scratch / "spaces")
+    env["PII_IMPORT_TMP_DIR"] = str(scratch / "control" / "import-tmp")
+    env["BACKUP_DIR"] = str(scratch / "backups")
+    env["UPLOAD_DIR"] = str(scratch / "uploads")
+    env["EXPORT_DIR"] = str(scratch / "exports")
     env["PYTHONIOENCODING"] = "utf-8"
     return env
 

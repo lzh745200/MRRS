@@ -3,9 +3,8 @@ import sys
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.staticfiles import StaticFiles
-
 from app.core.config import settings
+from app.core.space_static_files import SpaceStaticFiles
 from app.utils.paths import get_uploads_path
 
 
@@ -67,6 +66,6 @@ def setup_static_files(app: FastAPI) -> str | None:
         uploads_dir = str(get_uploads_path())
         os.makedirs(uploads_dir, exist_ok=True)
 
-    app.mount("/uploads", StaticFiles(directory=uploads_dir), name="uploads")
+    app.mount("/uploads", SpaceStaticFiles(directory=uploads_dir), name="uploads")
 
     return find_frontend_dir()

@@ -8,14 +8,13 @@ import logging
 import os
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from datetime import datetime, timedelta
 
 from app.core.database import get_db
-from app.api.v1.deps import require_confirm_password
 from app.core.async_utils import run_in_thread
 from app.core.response import ok_list, success_response
 from app.utils.upload_helper import read_zip_member
@@ -25,7 +24,6 @@ from app.core.security import get_current_user
 from app.core.permission_utils import require_admin, require_superuser
 from app.services.backup_service import (
     BackupIncompleteError,
-    BackupKeyMismatchError,
     BackupService,
     _parse_backup_info,
     get_backup_service,
@@ -838,272 +836,49 @@ async def verify_backup(
         raise HTTPException(status_code=500, detail="验证备份失败，请稍后重试或联系管理员")
 
 
-@router.post("/restore", summary="从备份恢复系统", dependencies=[Depends(require_confirm_password)])
+@router.post("/restore", summary="从备份恢复系统（已禁用，请使用恢复为新空间）")
 async def restore_backup(
-    body: RestoreBackupRequest,
+    request: Request,
+    body: dict | None = None,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    """从指定的备份文件恢复系统数据
+    """旧覆盖式恢复入口已下线：恒 403 + 中文提示 + 审计。
 
-    此操作将覆盖当前数据库和上传文件。
-    需要管理员权限。
+    v1.19.12 起恢复不再覆盖当前数据库，统一改为“恢复为新空间”。
     """
-    require_superuser(current_user, error_message="仅超级管理员可恢复备份")
+    require_superuser(current_user, error_message="仅超级管理员可访问该入口")
+    from app.core.disabled_features import (
+        FEATURE_BACKUP_RESTORE,
+        raise_feature_disabled,
+    )
 
-    try:
-        file_path = _resolve_backup_file_path(body.filename)
-
-        svc = get_backup_service(db)
-        # R19：恢复是比备份更重的同步活（zip 解压 + 覆盖数据库文件 + PRAGMA
-        # integrity_check + 上传目录 copytree），且内部 maintenance_window 会
-        # **轮询等待在途请求归零**。此前直接跑在事件循环线程上 → 在途计数由
-        # async 中间件递减，事件循环被占死时永远降不下来，于是固定空转满 10s
-        # 并打 ERROR，随后整个恢复期间全站无响应（登录/健康检查/前端轮询全挂）。
-        result = await run_in_thread(
-            svc.restore_backup,
-            file_path,
-            password=_resolve_auto_backup_password(body.password),
-            allow_key_mismatch=body.allow_key_mismatch,
-            operator=getattr(current_user, "username", "unknown"),
-        )
-
-        logger.warning(
-            "系统已从备份恢复: %s，操作人: %s",
-            body.filename, getattr(current_user, "username", "unknown"),
-        )
-        # 批次 3（危险操作强制审计）：恢复备份覆盖全库，必须留审计痕迹
-        from app.utils.audit_logger import AuditLogger
-
-        AuditLogger.log(
-            action="system_restore",
-            user_id=getattr(current_user, "id", None),
-            username=getattr(current_user, "username", "unknown"),
-            resource_type="backup",
-            resource_id=body.filename,
-            # 只记录可 JSON 序列化的白名单字段：恢复结果里可能含 datetime，
-            # 直接塞进 JSON 列会让审计写入失败（虽被兜底吞掉，但审计就丢了）
-            details={"filename": body.filename, "restored": bool(result)},
-        )
-
-        # 恢复后建议重启服务以回收 SQLite 连接池
-        logger.warning(
-            "系统已从备份恢复，建议立即重启应用以回收数据库连接池。"
-            "恢复文件: %s，操作人: %s",
-            body.filename, getattr(current_user, "username", "unknown"),
-        )
-
-        return {
-            "success": True,
-            "message": "系统恢复成功（建议重启应用以确保数据库连接正确）",
-            "data": result,
-        }
-    except BackupKeyMismatchError as e:
-        # 备份来自不同密钥的机器（跨机/重装）：默认拒绝自动恢复。
-        # 服务层已写审计（system_restore_key_mismatch），这里只负责 409 语义。
-        raise HTTPException(status_code=409, detail=e.message)
-    except ValueError as e:
-        # 原文可能带本地绝对路径 / 内部结构（2026-10-29 审计，Minor）：只进日志，
-        # 响应给固定文案；需要定位时按 traceback 查 app.log。
-        logger.warning("恢复备份参数无效: %s", e)
-        raise HTTPException(status_code=400, detail="备份包或参数无效，请重新选择备份文件")
-    except FileNotFoundError as e:
-        logger.warning("恢复备份时文件缺失: %s", e)
-        raise HTTPException(status_code=404, detail="备份文件不存在或已被移动，请重新选择")
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("恢复备份失败: %s", e)
-        raise HTTPException(status_code=500, detail="恢复备份失败，请稍后重试或联系管理员")
+    raise_feature_disabled(
+        db,
+        FEATURE_BACKUP_RESTORE,
+        "旧的覆盖式恢复入口已禁用，请使用“恢复为新空间”功能。",
+        current_user=current_user,
+        request=request,
+    )
 
 
-@router.post("/upload-restore", summary="上传备份文件并恢复系统", dependencies=[Depends(require_confirm_password)])
-async def upload_and_restore(  # noqa: C901 - 恢复流程多分支校验,拆分风险高
-    file: UploadFile = File(...),
-    password: Optional[str] = Form(None),
-    allow_key_mismatch: bool = Form(
-        False,
-        description=(
-            "备份的 PII 密钥指纹与本机不一致时是否强制恢复（默认 False，"
-            "跨机迁移时若确认使用旧密钥才置 true）"
-        ),
-    ),
+@router.post("/upload-restore", summary="上传备份文件并恢复系统（已禁用，请使用恢复为新空间）")
+async def upload_and_restore(
+    request: Request,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    """上传备份 ZIP 文件并立即用于恢复系统数据
+    """旧上传覆盖式恢复入口已下线：恒 403 + 中文提示 + 审计。"""
+    require_superuser(current_user, error_message="仅超级管理员可访问该入口")
+    from app.core.disabled_features import (
+        FEATURE_BACKUP_UPLOAD_RESTORE,
+        raise_feature_disabled,
+    )
 
-    适用于跨机器迁移场景：用户在其他机器导出备份后，通过此接口上传并恢复。
-    支持加密备份（需提供创建备份时设置的密码）。
-    上传的文件会临时保存到备份目录，恢复完成后自动删除。
-    需要管理员权限。
-    """
-    require_superuser(current_user, error_message="仅超级管理员可上传恢复备份")
-
-    # W12-T045: 上传恢复前本盘容量预检（备份目录所在盘 <500MB 拒绝，避免写出损坏文件）
-    try:
-        from app.core.database import check_disk_space
-        from app.utils.paths import get_backup_path
-
-        disk = check_disk_space(min_mb=500, path=str(get_backup_path()))
-        if not disk.get("sufficient", False):
-            raise HTTPException(
-                status_code=409,
-                detail=f"磁盘剩余空间不足（{disk.get('free_mb', -1)}MB < 500MB），"
-                "无法安全接收并恢复备份包",
-            )
-    except HTTPException:
-        raise
-    except Exception as _disk_err:  # pragma: no cover - 预检失败不阻断上传
-        logger.warning("upload-restore 磁盘预检失败: %s", _disk_err)
-
-    # 安全校验：文件名不得包含路径分隔符，防止路径遍历
-    original_name = file.filename or "uploaded_backup.zip"
-    if "/" in original_name or "\\" in original_name or ".." in original_name:
-        raise HTTPException(status_code=400, detail="非法的文件名")
-
-    # 仅允许 ZIP 文件
-    if not original_name.lower().endswith(".zip"):
-        raise HTTPException(status_code=400, detail="仅支持 ZIP 格式的备份文件")
-
-    file_path = None  # 预初始化，便于异常时清理
-    try:
-        import time
-        import zipfile
-
-        from app.utils.paths import get_backup_path
-
-        backup_dir = str(get_backup_path())
-        os.makedirs(backup_dir, exist_ok=True)
-
-        # 使用时间戳前缀避免覆盖已有备份
-        safe_name = f"upload_{int(time.time())}_{original_name}"
-        file_path = os.path.join(backup_dir, safe_name)
-
-        # 确保最终路径仍在备份目录内
-        real_path = os.path.realpath(file_path)
-        real_backup_dir = os.path.realpath(backup_dir)
-        if not (real_path == real_backup_dir or real_path.startswith(real_backup_dir + os.sep)):
-            raise HTTPException(status_code=403, detail="禁止写入备份目录外的路径")
-
-        # 分块流式落盘（避免大备份包整体读入内存导致 OOM），并施加防御性大小上限
-        _MAX_RESTORE_UPLOAD_BYTES = 10 * 1024 * 1024 * 1024  # 10GB
-        _CHUNK_SIZE = 8 * 1024 * 1024
-        total = 0
-        with open(file_path, "wb") as f:
-            while True:
-                chunk = await file.read(_CHUNK_SIZE)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > _MAX_RESTORE_UPLOAD_BYTES:
-                    raise HTTPException(status_code=413, detail="备份包超过大小限制（10GB）")
-                f.write(chunk)
-
-        logger.info(
-            "备份文件已上传: %s (%d bytes)，操作人: %s",
-            safe_name, total, getattr(current_user, "username", "unknown"),
-        )
-
-        # ── 落盘后校验：拒绝明显无效的备份包（fail fast，避免进入恢复流程） ──
-        # 1. 加密备份：必须提供密码
-        from app.services.backup_service import BackupService
-
-        with open(file_path, "rb") as _f:
-            _head = _f.read(len(BackupService._ENCRYPTED_MARKER))
-        if _head == BackupService._ENCRYPTED_MARKER:
-            if not password:
-                password = _resolve_auto_backup_password(None)
-                if not password:
-                    raise HTTPException(status_code=400, detail="备份文件已加密，请提供解密密码")
-        else:
-            # 2. 明文 ZIP：必须是有效 ZIP 且包含数据库文件
-            try:
-                with zipfile.ZipFile(file_path, "r") as _zf:
-                    _names = {n.replace("\\", "/") for n in _zf.namelist()}
-            except zipfile.BadZipFile:
-                raise HTTPException(status_code=400, detail="上传的文件不是有效的备份包（ZIP 已损坏）")
-            # 与服务层 _locate_backup_db 保持一致：历史包可能用不同库名/路径。
-            _db_members = {
-                "data/rural_revitalization.db",
-                "data/assistance.db",
-                "data/assistance_management.db",
-                "rural_revitalization.db",
-            }
-            if not (_names & _db_members) and not any(
-                n.lower().endswith((".db", ".sqlite", ".sqlite3")) for n in _names
-            ):
-                raise HTTPException(
-                    status_code=400,
-                    detail="上传的文件不是有效的备份包（缺少数据库文件）",
-                )
-
-        # 调用恢复逻辑（同 /restore：同步重活必须离开事件循环，见上方说明）
-        svc = get_backup_service(db)
-        result = await run_in_thread(
-            svc.restore_backup,
-            file_path,
-            password=password,
-            allow_key_mismatch=allow_key_mismatch,
-            operator=getattr(current_user, "username", "unknown"),
-        )
-
-        logger.warning(
-            "系统已从上传的备份恢复: %s，操作人: %s",
-            safe_name, getattr(current_user, "username", "unknown"),
-        )
-
-        # 恢复完成后删除上传的临时文件（释放磁盘空间）
-        try:
-            os.remove(file_path)
-        except OSError:
-            logger.warning("临时备份文件删除失败: %s", file_path)
-
-        return {
-            "success": True,
-            "message": "上传恢复成功（建议重启应用以确保数据库连接正确）",
-            "data": result,
-        }
-    except BackupKeyMismatchError as e:
-        # 跨机迁移：备份来自不同密钥的机器 → 409（服务层已写审计）。
-        # 仍需清理已落盘的临时包（与其它失败分支一致）。
-        # 本分支只能由下方 `svc.restore_backup(file_path, ...)` 抛错进入，
-        # 而 file_path 在那之前（落盘时）就已赋值 —— 故无需再判 None。
-        try:
-            if os.path.exists(file_path):
-                os.remove(file_path)
-        except OSError:
-            pass
-        raise HTTPException(status_code=409, detail=e.message)
-    except ValueError as e:
-        # 与通用异常一致：清理已保存的临时文件，避免磁盘泄漏
-        if file_path:
-            try:
-                if os.path.exists(file_path):
-                    os.remove(file_path)
-            except OSError:
-                pass
-        raise HTTPException(status_code=400, detail=str(e))
-    except HTTPException:
-        # 校验/大小限制/路径逃逸等拒绝分支同样清理已落盘的临时文件
-        if file_path:
-            try:
-                if os.path.exists(file_path):
-                    os.remove(file_path)
-            except OSError:
-                pass
-        raise
-    except Exception as e:
-        logger.error("上传恢复备份失败: %s", e)
-        # 清理已保存的临时文件（若存在）
-        if file_path:
-            try:
-                if os.path.exists(file_path):
-                    os.remove(file_path)
-            except OSError:
-                pass
-        # 用户上传的备份包内容损坏（解密后非 ZIP/缺文件）→ 400 而非 500
-        from app.services.backup_service import BackupRestoreError
-        if isinstance(e, BackupRestoreError):
-            raise HTTPException(status_code=400, detail=str(e))
-        raise HTTPException(status_code=500, detail="上传恢复备份失败，请稍后重试或联系管理员")
+    raise_feature_disabled(
+        db,
+        FEATURE_BACKUP_UPLOAD_RESTORE,
+        "旧的上传覆盖式恢复入口已禁用，请使用“恢复为新空间”功能。",
+        current_user=current_user,
+        request=request,
+    )

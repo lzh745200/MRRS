@@ -6,7 +6,7 @@
 - ``api/v1/map.py``：``_resolve_tiles_dir`` 优先级、``GET /map/tile-info``、
   ``POST /map/tiles/import``（管理员校验 / 上传 / 本机目录 / 错误分支）；
 - ``api/v1/offline_map.py``：``GET /offline-map/status`` 读真实目录、
-  ``POST /offline-map/download`` 显式 501。
+  ``POST /offline-map/download`` 显式 403（已停用，带中文说明与审计）。
 """
 
 import hashlib
@@ -965,7 +965,7 @@ class TestOfflineMapStatus:
 
 
 class TestOfflineDownloadUnsupported:
-    def test_download_returns_501(self, admin_client):
+    def test_download_returns_403(self, admin_client):
         resp = admin_client.post(
             f"{OFFLINE_BASE}/download",
             params={
@@ -977,12 +977,12 @@ class TestOfflineDownloadUnsupported:
                 "max_zoom": 12,
             },
         )
-        assert resp.status_code == 501
+        assert resp.status_code == 403
         assert "不支持在线抓取" in resp.json()["detail"]
         assert "import" in resp.json()["detail"]
 
-    def test_download_without_params_still_501(self, admin_client):
-        assert admin_client.post(f"{OFFLINE_BASE}/download").status_code == 501
+    def test_download_without_params_still_403(self, admin_client):
+        assert admin_client.post(f"{OFFLINE_BASE}/download").status_code == 403
 
     def test_download_anonymous_rejected(self, client):
         assert client.post(f"{OFFLINE_BASE}/download").status_code == 401

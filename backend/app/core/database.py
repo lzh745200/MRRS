@@ -255,6 +255,16 @@ def get_db() -> Generator[Session, None, None]:
 
     异常时显式 rollback，避免连接池复用时携带脏事务状态。
     """
+    from app.core.space_context import get_current_space_id
+
+    if get_current_space_id() != "default":
+        # Non-default requests use the per-space engine. Keep the legacy path
+        # below untouched so test fixtures can continue replacing SessionLocal.
+        from app.core.space_registry import space_session
+
+        with space_session() as db:
+            yield db
+        return
     db = SessionLocal()
     try:
         yield db

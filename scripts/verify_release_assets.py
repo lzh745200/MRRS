@@ -69,6 +69,8 @@ EXPECTED_ARM64_ASSETS = (
     "assistance-management-system_{version}_arm64.deb",
     "SHA256SUMS-electron-deb-arm64.txt",
     "SHA256SUMS-standalone-deb-arm64.txt",
+    # v1.19.12：随 standalone DEB 发布的离线重置包装脚本附件（不带版本号，名称固定）。
+    "assistance-reset-admin-password",
 )
 
 
@@ -302,13 +304,24 @@ def _check_local_dir(
             for path in directory.glob("*.deb")
             if path.name in set(expected)
         ]
+        # v1.19.12：standalone 清单同时覆盖随 Release 发布的离线重置包装脚本
+        # （非 .deb 的预期产物也参与「清单覆盖 + 哈希一致」核对，与 workflow 的
+        # `sha256sum *.deb assistance-reset-admin-password` 口径一致）。
+        companion = [
+            path
+            for path in directory.iterdir()
+            if path.is_file()
+            and path.name in set(expected)
+            and path.suffix != ".deb"
+            and not path.name.startswith("SHA256SUMS-")
+        ]
         problems.extend(
             _check_sums_cover(
                 [
                     directory / "SHA256SUMS-electron-deb-arm64.txt",
                     directory / "SHA256SUMS-standalone-deb-arm64.txt",
                 ],
-                debs,
+                [*debs, *companion],
             )
         )
     return problems

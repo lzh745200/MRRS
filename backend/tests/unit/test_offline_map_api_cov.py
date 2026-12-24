@@ -3,7 +3,7 @@
 覆盖 4 个端点全部分支：
 - GET /tiles/{z}/{x}/{y}：缩放非法400 / 命中200 / 未命中404 / 服务异常
 - GET /status：真实瓦片目录统计 / 异常
-- POST /download：在线抓取已下线 → 显式 501（管理员）
+- POST /download：在线抓取已下线 → 禁用特性统一 403（管理员）
 - DELETE /clear：成功 / 异常（管理员）
 """
 
@@ -87,7 +87,7 @@ class TestGetStatus:
 
 
 class TestDownloadTiles:
-    def test_download_returns_501(self, client):
+    def test_download_returns_403(self, client):
         c, _ = client
         resp = c.post(
             f"{BASE}/download",
@@ -100,13 +100,13 @@ class TestDownloadTiles:
                 "max_zoom": 12,
             },
         )
-        assert resp.status_code == 501
+        assert resp.status_code == 403
         assert "不支持在线抓取瓦片" in resp.json()["detail"]
 
-    def test_download_params_ignored_still_501(self, client):
+    def test_download_params_ignored_still_403(self, client):
         """参数不再校验：一律显式失败，避免前端误以为有抓取能力。"""
         c, _ = client
-        assert c.post(f"{BASE}/download").status_code == 501
+        assert c.post(f"{BASE}/download").status_code == 403
 
 
 class TestClearTiles:

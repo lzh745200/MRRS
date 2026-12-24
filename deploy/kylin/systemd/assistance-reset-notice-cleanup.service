@@ -1,0 +1,20 @@
+[Unit]
+Description=帮扶管理信息系统重置通知自动清理
+Documentation=file:///opt/assistance-management-system/README.md
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/opt/assistance-management-system/scripts/clear-reset-notice.sh
+# 清理只允许由 root 执行；主服务 assistance-management-system.service 保持
+# ProtectSystem=full，不放开 /opt 写权限。
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/assistance-management-system /var/lib/assistance-management-system
+
+[Install]
+WantedBy=multi-user.target

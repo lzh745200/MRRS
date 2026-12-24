@@ -13,13 +13,13 @@ from datetime import datetime
 from typing import Any, Optional, cast
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
-from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.core.constants import ADMIN_ROLES, DEFAULT_PAGE_SIZE, FACTORY_ADMIN_PASSWORD, MAX_PAGE_SIZE
 from app.core.data_permission import _get_scope_org_ids, assert_org_reachable
 from app.core.database import get_db
+from app.core.disabled_features import FEATURE_MACHINE_CODE_ORGANIZATION, raise_feature_disabled
 from app.core.response import ok_list, success_response
 from app.core.security import check_rate_limit, generate_password, get_client_ip, get_current_user, get_password_hash
 from app.models.user import User
@@ -33,7 +33,7 @@ from app.services.machine_code_permission_service import MachineCodePermissionSe
 from app.services.rbac_service import Permission, rbac_service
 from app.services.work_log_service import write_work_log
 from app.core.transaction import safe_commit
-from app.utils.pagination import clamp_offset_limit, coerce_page_param
+from app.utils.pagination import clamp_offset_limit
 
 logger = logging.getLogger(__name__)
 
@@ -719,7 +719,17 @@ async def get_machine_info(current_user=Depends(get_current_user)):
         raise HTTPException(status_code=500, detail="获取机器信息失败，请稍后重试或联系管理员")
 
 
-# ==================== 组织通行证码 API ====================
+# ==================== 组织通行证码 API（v1.19.12 已停用） ====================
+#
+# 组织通行码整组已禁用（生成校验码/生成/列表/导出/删除）：保留路由、参数签名与
+# 管理员权限检查（未登录 401、非管理员 403「需要管理员权限」），管理员调用统一
+# 由 raise_feature_disabled 写审计并返回 403 + 中文说明。
+# 机器码获取、机器码校验与机械恢复端点不受影响。
+
+_ORG_PASS_CODE_DISABLED_DETAIL = (
+    "组织通行码功能已停用：组织校验码、组织通行码的新增/查询/导出/删除均不再提供；"
+    "机器码获取、机器码校验与管理员恢复功能仍可正常使用"
+)
 
 
 @router.get("/organization/{org_id}/verification-code")
@@ -728,49 +738,16 @@ async def get_organization_verification_code(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """获取组织的校验码
-
-    管理员接口，基于组织信息生成确定性的校验码。
-
-    Args:
-        org_id: 组织ID
-    """
-    # 权限检查
+    """【已停用】获取组织的校验码（管理员调用恒 403 + 中文说明 + 审计）。"""
+    # 权限检查：未登录 401、非管理员 403「需要管理员权限」
     if not is_admin(current_user):
         raise HTTPException(status_code=403, detail="需要管理员权限")
-
-    # SEC-3：校验码可换取通行码（进而注册账号），部门级管理员只能取本组织子树内的
-    assert_org_reachable(db, current_user, org_id, action="获取校验码")
-
-    try:
-        from app.models.organization import Organization
-
-        # 查询组织
-        org = db.query(Organization).filter(Organization.id == org_id).first()
-        if not org:
-            raise HTTPException(status_code=404, detail="组织不存在")
-
-        # 生成校验码
-        service = MachineCodeService()
-        verification_code = service.generate_organization_verification_code(
-            cast(int, org.id), cast(str, org.name)
-        )
-
-        return {
-            "code": 200,
-            "success": True,
-            "data": {
-                "organization_id": org.id,
-                "organization_name": org.name,
-                "verification_code": verification_code,
-            },
-            "message": "获取成功",
-        }
-    except HTTPException:
-        raise
-    except Exception as e:  # pragma: no cover - 未知异常兜底：仅记录日志、不改变响应语义，正常路径不可达
-        logger.error(f"获取组织校验码失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="获取组织校验码失败，请稍后重试或联系管理员")
+    raise_feature_disabled(
+        db,
+        FEATURE_MACHINE_CODE_ORGANIZATION,
+        _ORG_PASS_CODE_DISABLED_DETAIL,
+        current_user=current_user,
+    )
 
 
 @router.post("/organization/create")
@@ -779,73 +756,16 @@ async def create_organization_pass_code(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """管理员输入校验码+选择组织→生成通行码
-
-    管理员接口。下级单位提供机器校验码，管理员选择对应组织并输入校验码，
-    系统生成通行码。管理员将通行码告知下级单位用于注册。
-
-    Args:
-        request: 创建请求（包含组织ID和校验码）
-    """
-    # 权限检查
+    """【已停用】管理员输入校验码生成组织通行码（管理员调用恒 403 + 中文说明 + 审计）。"""
+    # 权限检查：未登录 401、非管理员 403「需要管理员权限」
     if not is_admin(current_user):
         raise HTTPException(status_code=403, detail="需要管理员权限")
-
-    # SEC-3：无权为不可达组织生成通行码（否则等于替别单位发放入场券）
-    assert_org_reachable(
-        db, current_user, request.organization_id, action="生成通行码"
+    raise_feature_disabled(
+        db,
+        FEATURE_MACHINE_CODE_ORGANIZATION,
+        _ORG_PASS_CODE_DISABLED_DETAIL,
+        current_user=current_user,
     )
-
-    try:
-        from app.models.organization import Organization
-
-        # 查询组织
-        org = db.query(Organization).filter(Organization.id == request.organization_id).first()
-        if not org:
-            raise HTTPException(status_code=404, detail="组织不存在")
-
-        # 生成组织校验码（用于验证管理员输入的校验码是否匹配组织）
-        service = MachineCodeService(db)
-        expected_code = service.generate_organization_verification_code(
-            cast(int, org.id), cast(str, org.name)
-        )
-        if expected_code != request.verification_code:
-            raise HTTPException(status_code=400, detail="校验码不正确，请确认下级单位提供的校验码")
-
-        # 生成通行码
-        record = service.create_organization_pass_code(
-            organization_id=request.organization_id,
-            verification_code=request.verification_code,
-            allow_subordinate=request.allow_subordinate_generation,
-            created_by=cast(int, current_user.id),
-            description=request.description,
-        )
-
-        try:
-            write_work_log(db, "machine_code", "create_org_pass_code", record.id, f"生成组织通行码: org={org.name}",
-                           user_id=current_user.id, username=getattr(current_user, "username", ""))
-        except Exception:  # pragma: no cover - 纯防御兜底：工作日志写入失败按约定不阻断主流程
-            logger.debug("记录工作日志失败")
-        return {
-            "code": 200,
-            "success": True,
-            "data": {
-                "id": record.id,
-                "organization_id": record.organization_id,
-                "organization_name": org.name,
-                "pass_code": record.pass_code,
-                "verification_code": request.verification_code,
-                "allow_subordinate_generation": record.allow_subordinate_generation,
-                "created_at": (record.created_at.isoformat() if record.created_at else None),
-            },
-            "message": f"通行码已生成，请将通行码告知「{org.name}」用于注册账号",
-        }
-    except HTTPException:
-        raise
-    except Exception as e:  # pragma: no cover - 防御性回滚：仅在未预期 DB 异常路径触发，正常路径不可达
-        db.rollback()
-        logger.error(f"生成组织通行码失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="生成通行码失败，请稍后重试或联系管理员")
 
 
 @router.get("/organization/list")
@@ -857,70 +777,16 @@ async def list_organization_pass_codes(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """查询组织通行证码列表
-
-    管理员接口，支持按组织和状态筛选。
-
-    Args:
-        organization_id: 组织ID筛选（可选）
-        status: 状态筛选（pending/active/revoked）
-        page: 页码
-        page_size: 每页数量
-    """
-    # 权限检查
+    """【已停用】查询组织通行码列表（管理员调用恒 403 + 中文说明 + 审计）。"""
+    # 权限检查：未登录 401、非管理员 403「需要管理员权限」
     if not is_admin(current_user):
         raise HTTPException(status_code=403, detail="需要管理员权限")
-
-    try:
-        service = MachineCodeService(db)
-
-        # 查询列表
-        # R29 探测：page/page_size 为裸 int（无 Query(ge/le) 约束），SQLite 下
-        # limit=-1 等于不限量、负 offset 非法。用仓库统一钳制入口收敛，防止
-        # page_size=-1/超大值一次拉全表（DoS + pass_code 批量暴露面）。
-        page_size = coerce_page_param(page_size, DEFAULT_PAGE_SIZE)
-        skip, page_size = clamp_offset_limit((page - 1) * page_size, page_size)
-        if organization_id is not None:
-            assert_org_reachable(db, current_user, organization_id, action="查询通行码")
-        records, total = service.get_organization_pass_codes(
-            organization_id=organization_id,
-            status=status,
-            skip=skip,
-            limit=page_size,
-            organization_ids=_scoped_org_ids(db, current_user),
-        )
-
-        # 构建响应
-        items = []
-        for record in records:
-            # 使用预加载的组织关系，避免 N+1 查询
-            org: Any = record.organization
-
-            # 生成校验码
-            verification_code = ""
-            if org:
-                verification_code = service.generate_organization_verification_code(org.id, org.name)
-
-            items.append(
-                {
-                    "id": record.id,
-                    "organization_id": record.organization_id,
-                    "organization_name": org.name if org else None,
-                    "pass_code": record.pass_code,
-                    "verification_code": verification_code,
-                    "allow_subordinate_generation": record.allow_subordinate_generation,
-                    "status": record.status,
-                    "created_at": (record.created_at.isoformat() if record.created_at else None),
-                    "created_by": record.created_by,
-                }
-            )
-
-        return ok_list(items=items, total=total, page=page, page_size=page_size)
-    except HTTPException:
-        raise
-    except Exception as e:  # pragma: no cover - 未知异常兜底：仅记录日志、不改变响应语义，正常路径不可达
-        logger.error(f"查询组织通行证码列表失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="查询组织通行证码列表失败，请稍后重试或联系管理员")
+    raise_feature_disabled(
+        db,
+        FEATURE_MACHINE_CODE_ORGANIZATION,
+        _ORG_PASS_CODE_DISABLED_DETAIL,
+        current_user=current_user,
+    )
 
 
 @router.get("/organization/export")
@@ -930,127 +796,34 @@ async def export_organization_pass_codes(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """导出组织通行证码列表为 Excel
-
-    管理员接口，支持按组织和状态筛选。
-
-    Args:
-        organization_id: 组织ID筛选（可选）
-        status: 状态筛选（pending/active/revoked）
-    """
-    # 权限检查
+    """【已停用】导出组织通行码列表（管理员调用恒 403 + 中文说明 + 审计）。"""
+    # 权限检查：未登录 401、非管理员 403「需要管理员权限」
     if not is_admin(current_user):
         raise HTTPException(status_code=403, detail="需要管理员权限")
-
-    try:
-        from app.services.export_service import ExcelExportService
-        import io
-
-        service = MachineCodeService(db)
-
-        # 查询所有数据（不分页）
-        if organization_id is not None:
-            assert_org_reachable(db, current_user, organization_id, action="导出通行码")
-        records, _ = service.get_organization_pass_codes(
-            organization_id=organization_id,
-            status=status,
-            skip=0,
-            limit=10000,  # 导出最多 10000 条
-            organization_ids=_scoped_org_ids(db, current_user),
-        )
-
-        # 构建导出数据
-        export_data = []
-        for record in records:
-            # 使用预加载的组织关系，避免 N+1 查询
-            org: Any = record.organization
-
-            # 生成校验码
-            verification_code = ""
-            if org:
-                verification_code = service.generate_organization_verification_code(org.id, org.name)
-
-            export_data.append(
-                {
-                    "organization_name": org.name if org else "",
-                    "verification_code": verification_code,
-                    "pass_code": record.pass_code,
-                    "allow_subordinate_generation": record.allow_subordinate_generation,
-                    "status": record.status,
-                    "created_at": (record.created_at.isoformat() if record.created_at else ""),
-                }
-            )
-
-        # 导出 Excel
-        export_service = ExcelExportService()
-        _wm = (
-            f"导出人：{getattr(current_user, 'full_name', None) or getattr(current_user, 'username', '')}"
-            f"  {datetime.now().strftime('%Y-%m-%d %H:%M')}"
-        )
-        excel_bytes = export_service.export_organization_pass_codes(
-            pass_codes=export_data,
-            filename="组织通行证码列表",
-            watermark=_wm,
-        )
-
-        # 返回文件流
-        return StreamingResponse(
-            io.BytesIO(excel_bytes),
-            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            headers={"Content-Disposition": "attachment; filename=organization_pass_codes.xlsx"},
-        )
-    except HTTPException:
-        raise
-    except Exception as e:  # pragma: no cover - 未知异常兜底：仅记录日志、不改变响应语义，正常路径不可达
-        logger.error(f"导出组织通行证码列表失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="导出组织通行证码列表失败，请稍后重试或联系管理员")
+    raise_feature_disabled(
+        db,
+        FEATURE_MACHINE_CODE_ORGANIZATION,
+        _ORG_PASS_CODE_DISABLED_DETAIL,
+        current_user=current_user,
+    )
 
 
-@router.delete("/organization/{pass_code_id}", summary="删除通行码记录")
+@router.delete("/organization/{pass_code_id}", summary="删除通行码记录（已停用）")
 async def delete_organization_pass_code(
     pass_code_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """删除通行码记录
-
-    管理员可删除任意通行码记录（包括已激活和未激活的）。
-    删除后该通行码将无法用于注册。
-
-    Args:
-        pass_code_id: 通行码记录ID
-    """
+    """【已停用】删除组织通行码记录（管理员调用恒 403 + 中文说明 + 审计）。"""
+    # 权限检查：未登录 401、非管理员 403「需要管理员权限」
     if not is_admin(current_user):
         raise HTTPException(status_code=403, detail="需要管理员权限")
-
-    try:
-        service = MachineCodeService(db)
-        # SEC-3：按 id 删除前先取归属组织做可达性校验（否则可删任意组织通行码）
-        from app.models.machine_code import MachineCode as MachineCodeModel
-
-        target = db.query(MachineCodeModel).filter(MachineCodeModel.id == pass_code_id).first()
-        if target is not None and target.organization_id is not None:
-            assert_org_reachable(
-                db, current_user, target.organization_id, action="删除通行码记录"
-            )
-        success = service.delete_organization_pass_code(pass_code_id)
-
-        if not success:
-            raise HTTPException(status_code=404, detail="通行码记录不存在")
-
-        try:
-            write_work_log(db, "machine_code", "delete_org_pass_code", pass_code_id, f"删除通行码记录: id={pass_code_id}",
-                           user_id=current_user.id, username=getattr(current_user, "username", ""))
-        except Exception:  # pragma: no cover - 纯防御兜底：工作日志写入失败按约定不阻断主流程
-            logger.debug("记录工作日志失败")
-
-        return {"code": 200, "success": True, "message": "通行码记录已删除"}
-    except HTTPException:
-        raise
-    except Exception as e:  # pragma: no cover - 防御性回滚：仅在未预期 DB 异常路径触发，正常路径不可达
-        db.rollback()
-        logger.error(f"删除通行码记录失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="删除失败，请稍后重试或联系管理员")
+    raise_feature_disabled(
+        db,
+        FEATURE_MACHINE_CODE_ORGANIZATION,
+        _ORG_PASS_CODE_DISABLED_DETAIL,
+        current_user=current_user,
+    )
 
 
 # 机器码权限管理 API

@@ -25,10 +25,20 @@ logger = logging.getLogger(__name__)
 MARKER = "enc.v1:"
 _ASSOC_DATA = b"pii-field"
 _key_cache: Optional[bytes] = None
+_space_key_cache: dict[str, bytes] = {}
 
 
-def _load_key() -> bytes:
-    """加载或生成 64 字节 AESSIV 密钥（SHA-512 派生，带缓存）"""
+def _current_space_id() -> str:
+    try:
+        from app.core.space_context import get_current_space_id
+
+        return get_current_space_id()
+    except Exception:  # noqa: BLE001 - independent callers keep the legacy default  # nosec:swallow - 回退默认空间密钥
+        return "default"
+
+
+def _load_default_key() -> bytes:
+    """加载或生成默认空间的 64 字节 AESSIV 密钥（SHA-512 派生，带缓存）"""
     global _key_cache
     if _key_cache is not None:
         return _key_cache
@@ -58,9 +68,51 @@ def _load_key() -> bytes:
     return _key_cache
 
 
+def _load_key() -> bytes:
+    """Resolve the key for the active space without ever using the default key
+    as a fallback for a restored space."""
+    space_id = _current_space_id()
+    if space_id == "default":
+        return _load_default_key()
+    cached = _space_key_cache.get(space_id)
+    if cached is not None:
+        return cached
+    # A space with no pinned metadata is corrupt/unavailable, not implicitly
+    # encrypted with the default space's key.
+    from app.core.control_db import control_session
+    from app.models.control import SpacePiiKey
+    from app.utils.paths import get_space_paths
+
+    try:
+        with control_session() as db:
+            row = db.query(SpacePiiKey).filter(SpacePiiKey.space_id == space_id).first()
+        if row is None:
+            raise RuntimeError("数据空间未配置 PII 密钥")
+        path = get_space_paths(space_id).pii_key.resolve()
+        expected = get_space_paths(space_id).root.resolve()
+        path.relative_to(expected)
+        secret = path.read_text(encoding="utf-8").strip()
+        if not secret:
+            raise RuntimeError("数据空间 PII 密钥为空")
+        if _fingerprint_of(secret) != row.key_fingerprint:
+            raise RuntimeError("数据空间 PII 密钥指纹不匹配")
+    except RuntimeError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - fail closed without exposing paths
+        raise RuntimeError("数据空间 PII 密钥不可用") from exc
+    derived = hashlib.sha512(secret.encode("utf-8")).digest()
+    _space_key_cache[space_id] = derived
+    return derived
+
+
 def export_secret() -> Optional[str]:
     """返回当前生效的 PII 密钥原始 secret（供备份携带）；无法取得时返回 None。"""
+    space_id = _current_space_id()
     try:
+        if space_id != "default":
+            from app.utils.paths import get_space_paths
+
+            return get_space_paths(space_id).pii_key.read_text(encoding="utf-8").strip() or None
         from app.core.config import settings
 
         secret = (getattr(settings, "ENCRYPTION_KEY", None) or "").strip()
@@ -99,6 +151,8 @@ def adopt_secret(secret: str) -> str:
     要变**时必须先留档；留档失败宁可抛错中止（调用方按 409 处理，此时生产库尚未被
     覆盖），也不让旧密钥无声消失。
     """
+    if _current_space_id() != "default":
+        raise RuntimeError("数据空间密钥只能由恢复流程在隔离目录内配置，禁止全局接管")
     value = (secret or "").strip()
     if not value:
         raise RuntimeError("备份包携带的 PII 密钥为空")
@@ -273,6 +327,7 @@ def reset_key_cache() -> None:
     """重置密钥缓存（测试用）"""
     global _key_cache
     _key_cache = None
+    _space_key_cache.clear()
 
 
 def key_fingerprint() -> str:

@@ -200,14 +200,19 @@ class TestS4ConfirmChecksumReverify:
         assert error is not None
         assert "校验" in error
 
-    def test_legacy_package_without_manifest_remains_compatible(self, tmp_path):
-        """仅结构有效的旧包（无 manifest/content_checksum）保留兼容语义。"""
+    def test_legacy_package_without_manifest_write_rejected_preview_allowed(self, tmp_path):
+        """写库路径（confirm）缺 manifest/content_checksum 必须 fail-closed；仅只读预览允许。"""
         package = tmp_path / "legacy.zip"
         with zipfile.ZipFile(package, "w") as zf:
             zf.writestr("data/roles.json", "[]")
         svc = PermissionPackageService(MagicMock())
 
-        assert svc._verify_content_checksum(str(package), {"roles": []}) is None
+        write_error = svc._verify_content_checksum(str(package), {"roles": []})
+        assert write_error is not None
+        assert "manifest" in write_error
+        assert svc._verify_content_checksum(
+            str(package), {"roles": []}, mode="preview"
+        ) is None
 
     def test_tampered_package_rejected_in_confirm(self, tmp_path):
         """篡改包直接 confirm 必须被拒（integrity_failed），且不破坏既有数据。"""
@@ -269,21 +274,28 @@ class TestS4ConfirmChecksumReverify:
                     pass
 
     def test_untampered_package_confirm_still_passes(self, tmp_path):
-        """未篡改包 confirm 应通过校验（防误伤：S4 不得阻断合法导入）。"""
+        """未篡改的加密包（明文临时区路径）confirm 应通过校验（防误伤）。"""
+        from app.api.v1.permission_package import _materialize_confirm_package
+        from app.core.private_tmp import remove_private_temp
+
         src_session, src_eng = _make_db()
         _seed_source(src_session)
         svc_src = PermissionPackageService(src_session())
-        exported = svc_src.export_package(description="S4 正向")
+        exported = svc_src.export_package(description="S4 正向", password="Str0ngPass!9")
         src_zip = exported["file_path"]
 
         tgt_session, tgt_eng = _make_db()
         tgt_db = tgt_session()
+        temp_dir = None
         try:
+            work_path, temp_dir = _materialize_confirm_package(src_zip, "Str0ngPass!9")
             svc_tgt = PermissionPackageService(tgt_db)
-            result = svc_tgt.confirm_import(src_zip, overwrite_existing=True)
+            result = svc_tgt.confirm_import(work_path, overwrite_existing=True)
             assert result.get("integrity_failed") is not True
             assert result["success"] is True, result.get("errors")
         finally:
+            if temp_dir is not None:
+                remove_private_temp(temp_dir)
             tgt_db.close()
             tgt_eng.dispose()
             src_eng.dispose()
@@ -292,8 +304,8 @@ class TestS4ConfirmChecksumReverify:
             except OSError:
                 pass
 
-    def test_api_maps_integrity_failed_to_400(self, tmp_path):
-        """API 层：service 返回 integrity_failed → HTTP 400（区别于服务端 500）。"""
+    def test_api_maps_integrity_failed_to_422(self, tmp_path):
+        """API 层：service 返回 integrity_failed → HTTP 422（区别于服务端 500）。"""
         import app.api.v1.permission_package as pp
         from fastapi import HTTPException
 
@@ -313,7 +325,7 @@ class TestS4ConfirmChecksumReverify:
                 pp.confirm_import_permission_package(
                     "pkg.zip", body, admin, MagicMock(), req
                 )
-        assert exc_info.value.status_code == 400
+        assert exc_info.value.status_code == 422
 
     async def test_preview_failure_deletes_uploaded_file(self, tmp_path):
         """S4b：预览 success:false → 上传文件被删除（零磁盘残留）。

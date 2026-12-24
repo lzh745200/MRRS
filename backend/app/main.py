@@ -75,7 +75,23 @@ _migration_status: dict = {"at_head": None, "head": None, "error_type": None}
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator:
     """应用生命周期：启动时初始化数据库、种子数据、依赖检查"""
+    # 安装级控制面：注册默认空间后，业务 DB 仍按原路径迁移与启动。
+    from app.core.control_db import init_control_db
+
+    init_control_db()
+    # 启动最先执行恢复对账（幂等）：中断作业失败/清理暂存、activating 完成或
+    # 补偿回滚、缺失目录/库的 active 空间隔离，再继续默认业务库启动。
+    from app.core.space_lifecycle import reconcile_space_lifecycle
+
+    reconcile_space_lifecycle()
     _init_database_tables()
+    # 清理上次进程异常退出可能残留的权限包私有临时目录（超过 24 小时）。
+    from app.core.private_tmp import cleanup_stale_private_tmp
+
+    try:
+        cleanup_stale_private_tmp()
+    except Exception:  # pragma: no cover - 清理失败不阻断启动
+        logger.warning("私有临时区残留清理失败", exc_info=True)
     # PII 密钥漂移策略（默认 warn 仅告警；fail 时既有密文解不开即拒绝启动，见 startup/preflight）
     from app.startup.preflight import enforce_encryption_key_policy
 
@@ -101,6 +117,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator:
     _start_wal_checkpoint_scheduler()
     # 备份调度器（KPI 预计算/异常检测/自动备份/待办提醒/周报）
     _start_backup_scheduler()
+    # 已激活的数据空间在启动时只做只读版本核对与引擎预热；
+    # 版本不符会隔离该空间，绝不在启动时静默迁移恢复库。
+    from app.core.space_lifecycle import start_active_spaces, stop_all_spaces
+
+    start_active_spaces()
     # 本地任务队列（异步导出等后台任务执行）
     from app.services.task_queue import task_queue
 
@@ -114,6 +135,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator:
     _stop_approval_reminder()
     _stop_resource_monitoring()
     _stop_database_health_monitoring()
+    stop_all_spaces()
 
 
 app = FastAPI(
@@ -189,6 +211,11 @@ app.add_middleware(AuditMiddleware)
 
 # 3. 请求日志中间件
 app.add_middleware(RequestLoggerMiddleware)
+
+# 3.5 数据空间上下文：仅信任已签名 Bearer token 的 space_id 声明。
+# 位于请求日志/审计外层，保证下游 DB 依赖、鉴权与业务处理看到同一空间上下文。
+from app.middleware.space_context import SpaceContextMiddleware  # noqa: E402
+app.add_middleware(SpaceContextMiddleware)
 
 # 4. CSRF 保护中间件（仅在 settings.CSRF_ENABLED=True 时生效）
 # E1（架构评估 2026-09-12）：已改写为纯 ASGI 实现，不再经过 BaseHTTPMiddleware

@@ -259,36 +259,6 @@ describe('AuditManagement.vue', () => {
   })
 })
 
-// --- BackupManagement ---
-describe('BackupManagement.vue', () => {
-  it('渲染并加载备份列表', async () => {
-    const { default: Comp } = await import('@/views/system/BackupManagement.vue')
-    const w = mount(Comp)
-    await flushPromises()
-    expect(w.exists()).toBe(true)
-    expect(mockGet).toHaveBeenCalled()
-  })
-  it('创建备份', async () => {
-    const { default: Comp } = await import('@/views/system/BackupManagement.vue')
-    const w = mount(Comp)
-    await flushPromises()
-    const vm = w.vm as any
-    if (vm.handleBackup) {
-      await vm.handleBackup()
-      expect(mockPost).toHaveBeenCalled()
-    }
-  })
-  it('加载调度配置', async () => {
-    const { default: Comp } = await import('@/views/system/BackupManagement.vue')
-    const w = mount(Comp)
-    await flushPromises()
-    const vm = w.vm as any
-    if (vm.loadScheduleConfig) {
-      await vm.loadScheduleConfig()
-    }
-  })
-})
-
 // --- CacheManagement ---
 describe('CacheManagement.vue', () => {
   it('渲染并加载缓存状态', async () => {

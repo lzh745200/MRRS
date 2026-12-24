@@ -18,7 +18,7 @@
 
 import zipfile
 from datetime import datetime
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 
 class TestModelRepr:
@@ -123,109 +123,6 @@ class TestIncrementalZipFingerprint:
         with zipfile.ZipFile(target) as zf:
             info = __import__("json").loads(zf.read("backup_info.json").decode("utf-8"))
         assert info[bs.KEY_FINGERPRINT_FIELD] == "deadbeefdeadbeef"
-
-
-class TestRestoreUploadKeyMismatchCleanup:
-    """`POST /system/backup/upload-restore`：密钥不一致 → 409 **且清理临时包**。
-
-    如果不清理，每次跨机误导入都会在备份目录里留下一个 10GB 级别的残包，
-    长时间运行会把这台机器的磁盘吃满 —— 这是个"只在出错路径上发生"的泄漏，
-    正常流程测试永远发现不了。
-    """
-
-    URL = "/api/v1/system/backup/upload-restore"
-
-    @staticmethod
-    def _zip_bytes():
-        import io
-
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w") as zf:
-            zf.writestr("data/rural_revitalization.db", b"sqlite")
-        return buf.getvalue()
-
-    def _client(self):
-        from fastapi.testclient import TestClient
-
-        from app.api.v1.deps import get_current_user
-        from app.core.database import get_db
-        from app.main import app
-
-        app.dependency_overrides[get_db] = lambda: MagicMock()
-        app.dependency_overrides[get_current_user] = lambda: type(
-            "U", (), {"id": 1, "username": "admin", "role": "super_admin", "is_superuser": True}
-        )()
-        return TestClient(app, raise_server_exceptions=False), app
-
-    def test_mismatch_removes_temp_package(self):
-        from app.services.backup_service import BackupKeyMismatchError
-
-        client, app = self._client()
-        svc = MagicMock()
-        svc.restore_backup.side_effect = BackupKeyMismatchError()
-        try:
-            with (
-                patch(
-                    "app.api.v1.system.backup.get_backup_service", return_value=svc, create=True
-                ),
-                patch("app.api.v1.system.backup.os.path.exists", return_value=True),
-                patch("app.api.v1.system.backup.os.remove") as mock_remove,
-            ):
-                resp = client.post(
-                    self.URL, files={"file": ("b.zip", self._zip_bytes(), "application/zip")}
-                )
-        finally:
-            app.dependency_overrides.clear()
-
-        assert resp.status_code == 409
-        mock_remove.assert_called_once()
-
-    def test_mismatch_tolerates_remove_failure(self):
-        """删除失败（文件被占用等）不得把 409 变成 500。"""
-        from app.services.backup_service import BackupKeyMismatchError
-
-        client, app = self._client()
-        svc = MagicMock()
-        svc.restore_backup.side_effect = BackupKeyMismatchError()
-        try:
-            with (
-                patch(
-                    "app.api.v1.system.backup.get_backup_service", return_value=svc, create=True
-                ),
-                patch("app.api.v1.system.backup.os.path.exists", return_value=True),
-                patch("app.api.v1.system.backup.os.remove", side_effect=OSError("busy")),
-            ):
-                resp = client.post(
-                    self.URL, files={"file": ("b.zip", self._zip_bytes(), "application/zip")}
-                )
-        finally:
-            app.dependency_overrides.clear()
-
-        assert resp.status_code == 409
-
-    def test_mismatch_skips_remove_when_file_gone(self):
-        """落盘文件已被移除（并发/清理）→ 跳过删除，仍返回 409。"""
-        from app.services.backup_service import BackupKeyMismatchError
-
-        client, app = self._client()
-        svc = MagicMock()
-        svc.restore_backup.side_effect = BackupKeyMismatchError()
-        try:
-            with (
-                patch(
-                    "app.api.v1.system.backup.get_backup_service", return_value=svc, create=True
-                ),
-                patch("app.api.v1.system.backup.os.path.exists", return_value=False),
-                patch("app.api.v1.system.backup.os.remove") as mock_remove,
-            ):
-                resp = client.post(
-                    self.URL, files={"file": ("b.zip", self._zip_bytes(), "application/zip")}
-                )
-        finally:
-            app.dependency_overrides.clear()
-
-        assert resp.status_code == 409
-        mock_remove.assert_not_called()
 
 
 class _FakePlainModel:

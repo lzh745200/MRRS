@@ -18,7 +18,9 @@
 import logging
 import os
 import platform
+import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -26,6 +28,119 @@ logger = logging.getLogger(__name__)
 
 class PathTraversalError(ValueError):
     """路径遍历安全异常"""
+
+
+_SPACE_ID_RE = re.compile(r"^(?:default|sp_[0-9a-f]{16})$")
+
+
+@dataclass(frozen=True)
+class SpacePaths:
+    """All runtime directories belonging to one data space.
+
+    ``default`` delegates to the existing installation paths; every other space
+    lives under ``SPACES_DIR/<id>``. Callers must not derive sibling paths by
+    string concatenation: use this structure so containment checks stay in one
+    place.
+    """
+
+    space_id: str
+    root: Path
+    database: Path
+    uploads: Path
+    exports: Path
+    cache: Path
+    backups: Path
+    pii_key: Path
+
+
+def _active_space_id() -> str:
+    """Read the request context lazily to keep paths import-cycle-free."""
+    try:
+        from app.core.space_context import get_current_space_id
+
+        return get_current_space_id()
+    except Exception:  # noqa: BLE001 - 上下文仅作优化  # nosec:swallow - 回退默认空间
+        return "default"
+
+
+def _spaces_root() -> Path:
+    from app.core.config import settings
+
+    root = Path(settings.SPACES_DIR).expanduser().resolve()
+    return root
+
+
+def _non_default_root(space_id: str) -> Path:
+    if not isinstance(space_id, str) or not _SPACE_ID_RE.fullmatch(space_id):
+        raise PathTraversalError("数据空间标识非法")
+    root = _spaces_root()
+    candidate = (root / space_id).resolve()
+    try:
+        candidate.relative_to(root)
+    except ValueError as exc:
+        raise PathTraversalError("数据空间目录越界") from exc
+    if candidate == root:
+        raise PathTraversalError("数据空间目录越界")
+    return candidate
+
+
+def get_space_paths(space_id: str = "default") -> SpacePaths:
+    """Return the validated path layout for a space (without creating files)."""
+    if not isinstance(space_id, str) or not _SPACE_ID_RE.fullmatch(space_id):
+        raise PathTraversalError("数据空间标识非法")
+    if space_id == "default":
+        # Temporarily force default so callers in another space still get the
+        # installation paths, not paths of the caller's active space.
+        from app.core.space_context import current_space
+
+        with current_space("default"):
+            root = get_app_data_dir()
+            database = get_database_path()
+            uploads = get_runtime_uploads_path()
+            exports = Path(_settings_value("EXPORT_DIR", str(root / "exports")))
+            cache = get_cache_path()
+            backups = get_backup_path()
+        return SpacePaths(
+            space_id=space_id,
+            root=root,
+            database=database,
+            uploads=uploads,
+            exports=exports,
+            cache=cache,
+            backups=backups,
+            pii_key=root / "keys" / "pii.key",
+        )
+    root = _non_default_root(space_id)
+    return SpacePaths(
+        space_id=space_id,
+        root=root,
+        database=root / "database" / "rural_revitalization.db",
+        uploads=root / "uploads",
+        exports=root / "exports",
+        cache=root / "cache",
+        backups=root / "backups",
+        pii_key=root / "keys" / "pii.key",
+    )
+
+
+def _settings_value(name: str, default: str) -> str:
+    try:
+        from app.core.config import settings
+
+        return str(getattr(settings, name, default) or default)
+    except Exception:  # noqa: BLE001 - settings 导入/属性读取可能抛  # nosec:swallow - 按调用方默认值降级
+        return default
+
+
+def _non_default_base(kind: str) -> Path | None:
+    """Return a space-scoped directory only for non-default contexts."""
+    space_id = _active_space_id()
+    if space_id == "default":
+        return None
+    root = _non_default_root(space_id)
+    if kind == "database":
+        return root / "database" / "rural_revitalization.db"
+    return root / kind
 
 
 def _safe_join(base: Path, sub_path: str) -> Path:
@@ -216,6 +331,14 @@ def get_backup_path(sub_path: str = "") -> Path:
     落到 ``$HOME/.bumofu/backups``（服务用户 HOME 只读 → 备份全废）；现已收口。
     空值/纯空白 ``BACKUP_DIR`` 按未设置处理。
     """
+    scoped = _non_default_base("backups")
+    if scoped is not None:
+        if sub_path:
+            path = _safe_join(scoped, sub_path)
+            if path.parent != scoped:
+                path.parent.mkdir(parents=True, exist_ok=True)
+            return path
+        return scoped
     env_backup = (os.environ.get("BACKUP_DIR") or "").strip()
     if env_backup:
         base = Path(env_backup).expanduser()
@@ -243,6 +366,14 @@ def get_cache_path(sub_path: str = "") -> Path:
     返回:
         Path: 完整的缓存文件路径
     """
+    scoped = _non_default_base("cache")
+    if scoped is not None:
+        if sub_path:
+            path = _safe_join(scoped, sub_path)
+            if path.parent != scoped:
+                path.parent.mkdir(parents=True, exist_ok=True)
+            return path
+        return scoped
     # 缓存使用 Local 目录（不漫游）
     if is_bundled() or (is_linux() and not os.environ.get("BUMOFU_DEV_MODE")):
         if is_linux():
@@ -306,6 +437,10 @@ def get_database_path() -> Path:
     返回:
         Path: 数据库文件的完整路径
     """
+    scoped = _non_default_base("database")
+    if scoped is not None:
+        scoped.parent.mkdir(parents=True, exist_ok=True)
+        return scoped
     url = os.environ.get("DATABASE_URL", "")
     if not url:
         try:
@@ -354,6 +489,14 @@ def get_runtime_uploads_path(sub_path: str = "") -> Path:
     settings.UPLOAD_DIR（须为绝对路径）→ 传统推断 get_uploads_path()。
     备份/统计/权限包等跨模块消费方必须使用本函数，避免路径双源分叉。
     """
+    scoped = _non_default_base("uploads")
+    if scoped is not None:
+        if sub_path:
+            result = _safe_join(scoped, sub_path)
+            if result.parent != scoped:
+                result.parent.mkdir(parents=True, exist_ok=True)
+            return result
+        return scoped
     upload_dir = os.environ.get("UPLOAD_DIR", "")
     if not upload_dir:
         try:
@@ -377,6 +520,25 @@ def get_runtime_uploads_path(sub_path: str = "") -> Path:
             result.parent.mkdir(parents=True, exist_ok=True)
         return result
     return base
+
+
+def get_runtime_exports_path(sub_path: str = "") -> Path:
+    """Return the active space's export directory.
+
+    Existing callers historically read ``settings.EXPORT_DIR`` directly.  The
+    helper keeps that path for the default space and routes new spaces under
+    their own root.  Consumers that need isolation should call this helper.
+    """
+    scoped = _non_default_base("exports")
+    if scoped is None:
+        configured = _settings_value("EXPORT_DIR", "")
+        scoped = Path(configured).expanduser() if configured else get_data_path("exports")
+    if sub_path:
+        result = _safe_join(scoped, sub_path)
+        if result.parent != scoped:
+            result.parent.mkdir(parents=True, exist_ok=True)
+        return result
+    return scoped
 
 
 def get_log_path(sub_path: str = "") -> Path:

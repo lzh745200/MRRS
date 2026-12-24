@@ -123,7 +123,7 @@ def _check_vcruntime():
         print("[OK] VC++ 运行时 DLL 检查通过")
 
 
-def _check_port_available(host: str, port: int) -> bool:
+def _check_port_available(host: str, port: int) -> bool:  # noqa: C901
     """检查端口是否可用，不可用时尝试终止旧后端进程并等待释放"""
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
@@ -289,8 +289,8 @@ def _try_restore_from_backup(db_path: str):
     if os.path.exists(backup_dir):
         # 查找最近的 .db 或 .db.gz 备份文件
         backups = sorted(
-            glob.glob(os.path.join(backup_dir, "*.db")) +
-            glob.glob(os.path.join(backup_dir, "*.db.gz")),
+            glob.glob(os.path.join(backup_dir, "*.db"))
+            + glob.glob(os.path.join(backup_dir, "*.db.gz")),
             key=os.path.getmtime,
             reverse=True,
         )
@@ -636,6 +636,12 @@ def _run_import_selfcheck() -> int:
 
 
 if __name__ == "__main__":
+    # 离线密码重置 CLI：必须在 uvicorn / 服务初始化（数据库、密钥、端口检查）之前分派。
+    # 运维包装脚本 assistance-reset-admin-password 只传本标志与 --username 等非敏感参数。
+    if len(sys.argv) > 1 and sys.argv[1] == "--reset-admin-password":
+        from app.cli.reset_admin_password import main as _reset_admin_password_main
+
+        raise SystemExit(_reset_admin_password_main(sys.argv[2:]))
     # 构建流水线用 `BACKEND_IMPORT_CHECK=1` 对冻结二进制做启动前自检；
     # 普通运行不受影响。
     if os.environ.get("BACKEND_IMPORT_CHECK") == "1":

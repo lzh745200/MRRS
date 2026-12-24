@@ -5,7 +5,6 @@ Covers uncovered lines across 60 source files.
 All tests use mocks / direct function calls; no real DB required.
 """
 
-import asyncio
 import json
 import os
 from datetime import datetime, date as dt_date
@@ -455,29 +454,23 @@ class TestMachineCodeEndpoints:
             result = await generate_initial_password(req, db=db, current_user=user)
             assert result["code"] == 200
 
-    async def test_delete_org_pass_code(self):
+    async def test_delete_org_pass_code_disabled(self):
         from app.api.v1.machine_code import delete_organization_pass_code
         db = _mock_db()
         user = _make_user()
-        mock_svc = MagicMock()
-        mock_svc.delete_organization_pass_code.return_value = True
-        with patch("app.api.v1.machine_code.MachineCodeService", return_value=mock_svc), \
-             patch("app.api.v1.machine_code.is_admin", return_value=True), \
-             patch("app.api.v1.machine_code.write_work_log", side_effect=Exception("fail")):
-            result = await delete_organization_pass_code(1, db=db, current_user=user)
-            assert result["code"] == 200
+        with pytest.raises(HTTPException) as exc_info:
+            await delete_organization_pass_code(1, db=db, current_user=user)
+        assert exc_info.value.status_code == 403
+        assert "组织通行码功能已停用" in exc_info.value.detail
 
-    async def test_delete_org_pass_code_not_found(self):
+    async def test_delete_org_pass_code_not_found_is_disabled(self):
         from app.api.v1.machine_code import delete_organization_pass_code
         db = _mock_db()
         user = _make_user()
-        mock_svc = MagicMock()
-        mock_svc.delete_organization_pass_code.return_value = False
-        with patch("app.api.v1.machine_code.MachineCodeService", return_value=mock_svc), \
-             patch("app.api.v1.machine_code.is_admin", return_value=True):
-            with pytest.raises(HTTPException) as exc_info:
-                await delete_organization_pass_code(999, db=db, current_user=user)
-            assert exc_info.value.status_code == 404
+        with pytest.raises(HTTPException) as exc_info:
+            await delete_organization_pass_code(999, db=db, current_user=user)
+        assert exc_info.value.status_code == 403
+        assert "组织通行码功能已停用" in exc_info.value.detail
 
     async def test_grant_permissions_log_fail(self):
         from app.api.v1.machine_code import (
@@ -927,8 +920,6 @@ class TestDataQuality:
 # ===================================================================
 
 
-
-
 # ===================================================================
 # 9. messages.py  (8 lines)
 # ===================================================================
@@ -1325,8 +1316,6 @@ class TestAPIError:
 # ===================================================================
 
 
-
-
 # ===================================================================
 # 22. middleware/body_size_limit.py  (4 lines)
 # ===================================================================
@@ -1363,12 +1352,9 @@ class TestErrorHandler:
         assert resp["success"] is False
 
 
-
 # ===================================================================
 # 24. core/prophet_status.py  (4 lines)
 # ===================================================================
-
-
 
 
 # ===================================================================
@@ -1442,8 +1428,6 @@ class TestAuditLogger:
 # ===================================================================
 # 29. core/permissions.py  (2 lines)
 # ===================================================================
-
-
 
 
 # ===================================================================
@@ -1660,8 +1644,6 @@ class TestCSRFMiddleware:
 # ===================================================================
 
 
-
-
 # ===================================================================
 # 39. core/query_optimizer.py  (1 line)
 # ===================================================================
@@ -1808,8 +1790,6 @@ class TestReports:
 # ===================================================================
 # 47. data_scope.py  (1 line)
 # ===================================================================
-
-
 
 
 # ===================================================================

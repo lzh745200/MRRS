@@ -169,6 +169,15 @@ def test_isolated_env_points_at_throwaway_database(tmp_path):
     assert Path(db_path).name == "write500.db"
     assert Path(env["DATA_DIR"]).is_dir()
     assert Path(env["CACHE_DIR"]).is_dir()
+    # v1.19.12：控制面/空间/备份/上传/导出也必须落在 scratch 内，否则写进仓库目录
+    assert env["CONTROL_DATABASE_URL"] == (
+        "sqlite:///" + (tmp_path / "control" / "control.db").as_posix()
+    )
+    assert Path(env["SPACES_DIR"]) == tmp_path / "spaces"
+    assert Path(env["PII_IMPORT_TMP_DIR"]) == tmp_path / "control" / "import-tmp"
+    assert Path(env["BACKUP_DIR"]) == tmp_path / "backups"
+    assert Path(env["UPLOAD_DIR"]) == tmp_path / "uploads"
+    assert Path(env["EXPORT_DIR"]) == tmp_path / "exports"
 
 
 def test_database_file_roundtrips_isolated_env(tmp_path):
@@ -176,11 +185,12 @@ def test_database_file_roundtrips_isolated_env(tmp_path):
     assert gate.database_file(env) == tmp_path / "data" / "write500.db"
 
 
-def test_baseline_only_excuses_declared_explicit_501():
+def test_baseline_no_longer_excuses_offline_map_download_501():
+    """v1.19.12：offline-map/download 已改为 403（4xx 属正常拒绝），旧 501 豁免须删除。"""
     entries = json.loads(gate.BASELINE.read_text(encoding="utf-8"))
-    assert entries, "豁免清单不应为空（至少登记 offline-map 的显式 501）"
+    assert isinstance(entries, list)
     for entry in entries:
         assert set(entry) >= {"method", "path", "status", "reason"}
         assert entry["reason"].strip()
     keys = {(e["method"], e["path"], e["status"]) for e in entries}
-    assert ("POST", "/api/v1/offline-map/download", 501) in keys
+    assert ("POST", "/api/v1/offline-map/download", 501) not in keys

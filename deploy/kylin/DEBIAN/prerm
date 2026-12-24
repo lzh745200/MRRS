@@ -10,6 +10,13 @@ APP_NAME="assistance-management-system"
 echo ""
 echo "正在停止帮扶管理信息系统服务..."
 
+# 停止并禁用重置通知清理 path/service 单元（卸载前先摘除触发源；
+# 不删除 /opt 通知文件与 /var/lib 暂存/consumed 标记，保留给人工处置）
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl disable --now assistance-reset-notice-cleanup.path 2>/dev/null || true
+    systemctl stop assistance-reset-notice-cleanup.service 2>/dev/null || true
+fi
+
 # 停止 systemd 服务（如果正在运行）
 if systemctl is-active --quiet ${APP_NAME}.service 2>/dev/null; then
     systemctl stop ${APP_NAME}.service 2>/dev/null || true

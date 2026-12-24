@@ -34,6 +34,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
+from fastapi import HTTPException
 from openpyxl import Workbook
 from starlette.datastructures import Headers
 
@@ -994,21 +995,17 @@ class TestMachineCodeServiceBranches:
         assert "memory_gb" not in info
         assert "system" in info
 
-    def test_self_verify_org_pass_code_finds_existing_org_and_record(self):
-        """379->385（组织已存在）与 393->404（记录已存在）。"""
+    def test_self_verify_org_pass_code_is_disabled_before_any_lookup(self):
+        """组织通行码停用：进入服务即 403，不能再查询/复用组织或记录。"""
         db = MagicMock()
-        org = SimpleNamespace(id=3)
-        record = SimpleNamespace(id=9)
-        q_org, q_rec = MagicMock(), MagicMock()
-        q_org.filter.return_value.first.return_value = org
-        q_rec.filter.return_value.first.return_value = record
-        db.query.side_effect = [q_org, q_rec]
 
         svc = MachineCodeService(db=db)
         pass_code = MachineCodeService.generate_org_pass_code("单位A")
-        out = svc.self_verify_org_pass_code(pass_code, "单位A")
-        assert out is record
-        assert db.add.call_count == 0  # find-or-create 均命中，无新建
+        with pytest.raises(HTTPException) as exc:
+            svc.self_verify_org_pass_code(pass_code, "单位A")
+        assert exc.value.status_code == 403
+        assert db.query.call_count == 0
+        assert db.add.call_count == 0
 
 
 class TestOfflineMapServiceBranches:

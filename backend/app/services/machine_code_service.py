@@ -19,6 +19,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.disabled_features import (
+    FEATURE_MACHINE_CODE_ORGANIZATION,
+    raise_feature_disabled,
+)
 from app.models.machine_code import MachineCode
 from app.core.transaction import safe_commit
 
@@ -394,78 +398,40 @@ class MachineCodeService:
         )
 
     def self_verify_org_pass_code(self, pass_code: str, org_name: str):
-        """组织通行码跨机器自验证：凭"通行码 + 单位名称"在本机建组织与记录。
+        """组织通行码已停用：任何输入都必须拒绝，不能再 find-or-create 空码组织。
 
-        2026-09-06 新增（配合 generate_org_pass_code 确定性化）：下级单位
-        机器本地库无组织数据，level 2（DB 匹配）永远查不到管理员生成的
-        组织通行码。本方法按单位名重算确定性通行码比对——一致则在本机
-        find-or-create 组织、创建 pending 占位记录并绑定，注册流程随后
-        自动把用户绑定到该组织。
-
-        Returns:
-            Optional[MachineCode]: 匹配返回本机记录（已绑定组织），否则 None
+        v1.19.12 起，账号由管理员创建或通过账号开通包导入，不再提供组织通行码
+        自助注册。保留方法名用于旧调用链在服务层 fail-closed；不删除历史数据。
         """
         if not self.db:
             raise ValueError("数据库会话未初始化")
-        org_name_clean = (org_name or "").strip()
-        if not org_name_clean:
-            return None
-        expected = self.generate_org_pass_code(org_name_clean)
-        normalized_input = (pass_code or "").strip().replace("-", "").lower()
-        # 同 verify_pass_code_hmac：非 ASCII 输入必须按字节比较，否则 TypeError → 500
-        if not normalized_input or not hmac.compare_digest(
-            normalized_input.encode("utf-8"), expected.replace("-", "").lower().encode("utf-8")
+        raise_feature_disabled(
+            self.db,
+            FEATURE_MACHINE_CODE_ORGANIZATION,
+            "组织通行码已停用，请使用账号开通包，或由管理员创建账号。",
+        )
+
+    def _raise_organization_pass_code_disabled(self) -> None:
+        """命中组织通行码/ORG-占位记录时拒绝，不能进入改绑、激活或注册链。"""
+        raise_feature_disabled(
+            self.db,
+            FEATURE_MACHINE_CODE_ORGANIZATION,
+            "组织通行码已停用，请使用账号开通包，或由管理员创建账号。",
+        )
+
+    def _reject_organization_record(self, record: Any) -> None:
+        """组织通行码记录（organization_id 非空或 ORG- 占位机器码）一律拒绝。
+
+        独立成方法以保持 ``_verify_pass_code_impl`` 的圈复杂度（flake8 C901 ≤16）；
+        真实设备通行码记录不受影响。
+        """
+        org_id = getattr(record, "organization_id", None)
+        stored_machine_code = getattr(record, "machine_code", None)
+        if (isinstance(org_id, int) and not isinstance(org_id, bool)) or (
+            isinstance(stored_machine_code, str)
+            and stored_machine_code.strip().upper().startswith("ORG-")
         ):
-            return None
-
-        from app.models.organization import Organization
-
-        org = (
-            self.db.query(Organization)
-            .filter(Organization.name == org_name_clean)
-            .first()
-        )
-        if not org:
-            # 设计约定（2026-09-06）：组织通行码允许「find-or-create」——跨机器注册时
-            # 目标单位在本机尚不存在，凭单位名 + 管理员下发的通行码自建档。
-            # 审计 P1-5 的结构化修复：建档时补齐 path，避免产生 path=NULL 的根组织
-            # 破坏组织树可见性；level/code 仍由管理员后续维护（通行码本身不携带编码）。
-            org = Organization(name=org_name_clean, is_active=True)
-            self.db.add(org)
-            self.db.flush()
-            if not org.path:  # pragma: no branch — 新建实例必无 path，此处仅防御
-                org.path = f"/{org.id}/"
-            self.db.commit()
-            self.db.refresh(org)
-            logger.info(
-                "组织通行码自验证：本机无该单位，按 find-or-create 建立占位组织 org=%s（id=%s）",
-                org_name_clean, org.id,
-            )
-
-        record = (
-            self.db.query(MachineCode)
-            .filter(
-                MachineCode.organization_id == org.id,
-                MachineCode.status == "pending",
-            )
-            .first()
-        )
-        if not record:
-            record = MachineCode(
-                machine_code=f"ORG-{org.id}-{__import__('secrets').token_hex(8)}",
-                pass_code=expected,
-                status="pending",
-                organization_id=org.id,
-                description=f"跨机器组织注册自验证（单位: {org_name_clean}）",
-            )
-            self.db.add(record)
-            safe_commit(self.db)
-            self.db.refresh(record)
-        logger.info(
-            "组织通行码自验证成功（跨机器）: org=%s, record_id=%s",
-            org_name_clean, record.id,
-        )
-        return record
+            self._raise_organization_pass_code_disabled()
 
     def create_machine_code_record(
         self,
@@ -664,6 +630,7 @@ class MachineCodeService:
         )
 
         if record:
+            self._reject_organization_record(record)
             # 重置 active(未绑定) 为 pending
             if record.status == "active" and record.user_id is None:
                 record.status = "pending"
@@ -685,11 +652,8 @@ class MachineCodeService:
         )
 
         if record:
-            if record.status == "active" and record.user_id is None:
-                record.status = "pending"
-                safe_commit(db)
-            logger.info("组织通行码验证成功: pass_code=%s...", pass_code[:16])
-            return record
+            # 组织通行码已停用：命中任何组织记录都必须拒绝，不能激活或改绑。
+            self._raise_organization_pass_code_disabled()
 
         # 3. 最终回退：仅凭 pass_code 匹配（不要求 machine_code 一致）
         #    处理场景：wmic 输出不稳定 / 进程重启后机器码重新计算导致不一致
@@ -707,6 +671,7 @@ class MachineCodeService:
         )
 
         if record:
+            self._reject_organization_record(record)
             # F4 fail-closed：回退匹配不校验 machine_code，若记录已绑定其它机器，
             # 默认拒绝改绑；只有超管管理入口显式 allow_rebind=True 才放行。
             # ORG-/HMAC- 前缀是“不绑定设备”的占位串（组织通行码/跨机自验证），

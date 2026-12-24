@@ -3,6 +3,7 @@
 覆盖app/api/v1/map.py的所有路由
 """
 
+
 class TestMapAPI:
     """测试地图API"""
 
@@ -56,6 +57,7 @@ class TestMapAPI:
         response = client.get("/api/v1/map/reverse-geocode?lat=39.9&lng=116.4")
         assert response.status_code in [200, 401, 403, 404, 405]
 
+
 class TestOfflineMapAPI:
     """测试离线地图API"""
 
@@ -65,11 +67,11 @@ class TestOfflineMapAPI:
         assert response.status_code in [200, 401, 403, 404, 405]
 
     def test_offline_map_download(self, client_with_mocked_auth):
-        """在线抓取已下线：显式 501（不再返回假成功）。"""
+        """在线抓取已下线：显式 403 + 中文说明（不再返回假成功，也不再用 501）。"""
         response = client_with_mocked_auth.post("/api/v1/offline-map/download", json={
             "region": "beijing"
         })
-        assert response.status_code == 501
+        assert response.status_code == 403
         assert "不支持在线抓取瓦片" in response.json()["detail"]
 
     def test_offline_map_download_requires_admin(self, client):

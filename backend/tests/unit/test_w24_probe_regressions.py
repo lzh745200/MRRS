@@ -15,6 +15,9 @@
 """
 
 import asyncio
+
+import pytest
+from fastapi import HTTPException
 import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -225,35 +228,23 @@ def test_users_list_clamps_negative_page():
     assert q.limit.call_args[0][0] == 20
 
 
-# ── 5. GET /machine-code/organization/list 分页钳制 ──────────────────────
+# ── 5. GET /machine-code/organization/list 已禁用（v1.19.12 403）────────────
 
 
-def _run_machine_list(page, page_size):
+def test_machine_code_org_list_disabled_for_admin():
+    """v1.19.12：原分页钳制接口已整体禁用，管理员调用统一 403。"""
     db = MagicMock()
     admin = _user(1, role="admin", su=False)
-    service = MagicMock()
-    service.get_organization_pass_codes.return_value = ([], 0)
-    with patch.object(mc_mod, "MachineCodeService", return_value=service):
+    with pytest.raises(HTTPException) as exc_info:
         asyncio.run(
             mc_mod.list_organization_pass_codes(
-                organization_id=None, status=None, page=page,
-                page_size=page_size, db=db, current_user=admin,
+                organization_id=None, status=None, page=1,
+                page_size=-1, db=db, current_user=admin,
             )
         )
-    return service.get_organization_pass_codes.call_args
+    assert exc_info.value.status_code == 403
+    assert "组织通行码功能已停用" in exc_info.value.detail
 
-
-def test_machine_code_org_list_clamps_negative_page_size():
-    """limit=-1 在 SQLite 下等于不限量（pass_code 批量暴露面）→ 必须钳制为 1。"""
-    call = _run_machine_list(page=1, page_size=-1)
-    assert call.kwargs["skip"] == 0
-    assert call.kwargs["limit"] == 1
-
-
-def test_machine_code_org_list_clamps_oversized_page_size():
-    call = _run_machine_list(page=2, page_size=10 ** 6)
-    assert call.kwargs["limit"] == 200
-    assert call.kwargs["skip"] == 10 ** 6
 
 # ── 6. 数据包列表：未绑定组织的全局超管回退（导出可用但列表恒空）─────────
 

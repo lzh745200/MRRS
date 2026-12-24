@@ -536,291 +536,36 @@ class TestGetMachineInfo:
 
 
 # ---------------------------------------------------------------------------
-#  GET /machine-code/organization/{org_id}/verification-code
+#  v1.19.12: /machine-code/organization/* 全部禁用（403 + 中文 + 审计）
 # ---------------------------------------------------------------------------
 
-class TestGetOrgVerificationCode:
-    def test_permission_denied(self, client_regular):
-        resp = client_regular.get("/api/v1/machine-code/organization/1/verification-code")
+ORG_PASSCODE_DISABLED_REQUESTS = [
+    ("get", "/api/v1/machine-code/organization/1/verification-code", None),
+    (
+        "post",
+        "/api/v1/machine-code/organization/create",
+        {"organization_id": 1, "verification_code": "VC001"},
+    ),
+    ("get", "/api/v1/machine-code/organization/list", None),
+    ("get", "/api/v1/machine-code/organization/export", None),
+    ("delete", "/api/v1/machine-code/organization/1", None),
+]
+
+
+class TestOrganizationPassCodeGroupDisabled:
+    """v1.19.12 组织校验码/通行码路由组统一 403 + 中文 detail。"""
+
+    @pytest.mark.parametrize("method,path,body", ORG_PASSCODE_DISABLED_REQUESTS)
+    def test_admin_gets_403_chinese_detail(self, client_admin, method, path, body):
+        resp = client_admin.request(method.upper(), path, json=body)
         assert resp.status_code == 403
+        assert "组织通行码功能已停用" in resp.json()["detail"]
 
-    def test_org_not_found(self, client_admin, mock_db):
-        q = mock_db.query.return_value
-        q.first.return_value = None
-        resp = client_admin.get("/api/v1/machine-code/organization/999/verification-code")
-        assert resp.status_code == 404
-
-    def test_success(self, client_admin, mock_db):
-        org = MagicMock()
-        org.id = 1
-        org.name = "测试组织"
-        q = mock_db.query.return_value
-        q.first.return_value = org
-
-        svc = MagicMock()
-        svc.generate_organization_verification_code.return_value = "ORG_VC001"
-        with patch("app.api.v1.machine_code.MachineCodeService", return_value=svc):
-            resp = client_admin.get("/api/v1/machine-code/organization/1/verification-code")
-        assert resp.status_code == 200
-        assert resp.json()["code"] == 200
-
-    def test_exception(self, client_admin, mock_db):
-        org = MagicMock()
-        org.id = 1
-        org.name = "测试组织"
-        q = mock_db.query.return_value
-        q.first.return_value = org
-
-        svc = MagicMock()
-        svc.generate_organization_verification_code.side_effect = RuntimeError("Gen error")
-        with patch("app.api.v1.machine_code.MachineCodeService", return_value=svc):
-            resp = client_admin.get("/api/v1/machine-code/organization/1/verification-code")
-        assert resp.status_code == 500
-
-
-# ---------------------------------------------------------------------------
-#  POST /machine-code/organization/create
-# ---------------------------------------------------------------------------
-
-class TestCreateOrgPassCode:
-    def test_permission_denied(self, client_regular):
-        resp = client_regular.post("/api/v1/machine-code/organization/create", json={
-            "organization_id": 1, "verification_code": "VC001",
-        })
+    @pytest.mark.parametrize("method,path,body", ORG_PASSCODE_DISABLED_REQUESTS)
+    def test_regular_user_keeps_permission_check(self, client_regular, method, path, body):
+        resp = client_regular.request(method.upper(), path, json=body)
         assert resp.status_code == 403
-
-    def test_org_not_found(self, client_admin, mock_db):
-        q = mock_db.query.return_value
-        q.first.return_value = None
-        resp = client_admin.post("/api/v1/machine-code/organization/create", json={
-            "organization_id": 999, "verification_code": "VC001",
-        })
-        assert resp.status_code == 404
-
-    def test_verification_code_mismatch(self, client_admin, mock_db):
-        org = MagicMock()
-        org.id = 1
-        org.name = "测试组织"
-        q = mock_db.query.return_value
-        q.first.return_value = org
-
-        svc = MagicMock()
-        svc.generate_organization_verification_code.return_value = "EXPECTED"
-        with patch("app.api.v1.machine_code.MachineCodeService", return_value=svc):
-            resp = client_admin.post("/api/v1/machine-code/organization/create", json={
-                "organization_id": 1, "verification_code": "WRONG",
-            })
-        assert resp.status_code == 400
-
-    def test_success(self, client_admin, mock_db):
-        org = MagicMock()
-        org.id = 1
-        org.name = "测试组织"
-        q = mock_db.query.return_value
-        q.first.return_value = org
-
-        record = MagicMock()
-        record.id = 1
-        record.organization_id = 1
-        record.pass_code = "PASS001"
-        record.allow_subordinate_generation = True
-        record.created_at = None
-
-        svc = MagicMock()
-        svc.generate_organization_verification_code.return_value = "VC001"
-        svc.create_organization_pass_code.return_value = record
-        with patch("app.api.v1.machine_code.MachineCodeService", return_value=svc):
-            resp = client_admin.post("/api/v1/machine-code/organization/create", json={
-                "organization_id": 1, "verification_code": "VC001",
-                "allow_subordinate_generation": True,
-                "description": "test",
-            })
-        assert resp.status_code == 200
-        assert resp.json()["code"] == 200
-
-    def test_exception(self, client_admin, mock_db):
-        org = MagicMock()
-        org.id = 1
-        org.name = "测试组织"
-        q = mock_db.query.return_value
-        q.first.return_value = org
-
-        svc = MagicMock()
-        svc.generate_organization_verification_code.return_value = "VC001"
-        svc.create_organization_pass_code.side_effect = RuntimeError("Create error")
-        with patch("app.api.v1.machine_code.MachineCodeService", return_value=svc):
-            resp = client_admin.post("/api/v1/machine-code/organization/create", json={
-                "organization_id": 1, "verification_code": "VC001",
-            })
-        assert resp.status_code == 500
-
-
-# ---------------------------------------------------------------------------
-#  GET /machine-code/organization/list
-# ---------------------------------------------------------------------------
-
-class TestListOrgPassCodes:
-    def test_permission_denied(self, client_regular):
-        resp = client_regular.get("/api/v1/machine-code/organization/list")
-        assert resp.status_code == 403
-
-    def test_success(self, client_admin, mock_db):
-        record = MagicMock()
-        record.id = 1
-        record.organization_id = 1
-        record.pass_code = "PASS001"
-        record.allow_subordinate_generation = False
-        record.status = "active"
-        record.created_at = None
-        record.created_by = 1
-        record.organization = MagicMock()
-        record.organization.id = 1
-        record.organization.name = "测试组织"
-
-        svc = MagicMock()
-        svc.get_organization_pass_codes.return_value = ([record], 1)
-        with patch("app.api.v1.machine_code.MachineCodeService", return_value=svc):
-            resp = client_admin.get("/api/v1/machine-code/organization/list")
-        assert resp.status_code == 200
-        assert resp.json()["code"] == 200
-
-    def test_no_org(self, client_admin, mock_db):
-        record = MagicMock()
-        record.id = 1
-        record.organization_id = 0
-        record.pass_code = "PASS001"
-        record.allow_subordinate_generation = False
-        record.status = "active"
-        record.created_at = None
-        record.created_by = 1
-        record.organization = None
-
-        svc = MagicMock()
-        svc.get_organization_pass_codes.return_value = ([record], 1)
-        with patch("app.api.v1.machine_code.MachineCodeService", return_value=svc):
-            resp = client_admin.get("/api/v1/machine-code/organization/list")
-        assert resp.status_code == 200
-        assert resp.json()["data"]["items"][0]["organization_name"] is None
-        assert resp.json()["data"]["items"][0]["verification_code"] == ""
-
-    def test_exception(self, client_admin, mock_db):
-        svc = MagicMock()
-        svc.get_organization_pass_codes.side_effect = RuntimeError("List error")
-        with patch("app.api.v1.machine_code.MachineCodeService", return_value=svc):
-            resp = client_admin.get("/api/v1/machine-code/organization/list")
-        assert resp.status_code == 500
-
-    def test_http_exception_re_raised(self, client_admin, mock_db):
-        from fastapi import HTTPException as FastAPIHTTPException
-        svc = MagicMock()
-        svc.get_organization_pass_codes.side_effect = FastAPIHTTPException(400, "custom")
-        with patch("app.api.v1.machine_code.MachineCodeService", return_value=svc):
-            resp = client_admin.get("/api/v1/machine-code/organization/list")
-        assert resp.status_code == 400
-
-
-# ---------------------------------------------------------------------------
-#  GET /machine-code/organization/export
-# ---------------------------------------------------------------------------
-#  GET /machine-code/organization/export
-# ---------------------------------------------------------------------------
-
-class TestExportOrgPassCodes:
-    def test_permission_denied(self, client_regular):
-        resp = client_regular.get("/api/v1/machine-code/organization/export")
-        assert resp.status_code == 403
-
-    def test_success(self, client_admin, mock_db):
-        record = MagicMock()
-        record.id = 1
-        record.organization_id = 1
-        record.pass_code = "PASS001"
-        record.allow_subordinate_generation = False
-        record.status = "active"
-        record.created_at = None
-        record.organization = MagicMock()
-        record.organization.id = 1
-        record.organization.name = "测试组织"
-
-        svc = MagicMock()
-        svc.get_organization_pass_codes.return_value = ([record], 1)
-        svc.generate_organization_verification_code.return_value = "VC001"
-
-        export_svc = MagicMock()
-        export_svc.export_organization_pass_codes.return_value = b"excel data"
-
-        with patch("app.api.v1.machine_code.MachineCodeService", return_value=svc):
-            with patch("app.services.export_service.ExcelExportService", return_value=export_svc):
-                resp = client_admin.get("/api/v1/machine-code/organization/export")
-        assert resp.status_code == 200
-        assert "application/vnd.openxmlformats" in resp.headers.get("content-type", "")
-
-    def test_no_org(self, client_admin, mock_db):
-        record = MagicMock()
-        record.id = 1
-        record.organization_id = 0
-        record.pass_code = "PASS001"
-        record.allow_subordinate_generation = False
-        record.status = "active"
-        record.created_at = None
-        record.organization = None
-
-        svc = MagicMock()
-        svc.get_organization_pass_codes.return_value = ([record], 1)
-
-        export_svc = MagicMock()
-        export_svc.export_organization_pass_codes.return_value = b"excel data"
-
-        with patch("app.api.v1.machine_code.MachineCodeService", return_value=svc):
-            with patch("app.services.export_service.ExcelExportService", return_value=export_svc):
-                resp = client_admin.get("/api/v1/machine-code/organization/export")
-        assert resp.status_code == 200
-
-    def test_exception(self, client_admin, mock_db):
-        svc = MagicMock()
-        svc.get_organization_pass_codes.side_effect = RuntimeError("Export error")
-        with patch("app.api.v1.machine_code.MachineCodeService", return_value=svc):
-            resp = client_admin.get("/api/v1/machine-code/organization/export")
-        assert resp.status_code == 500
-
-    def test_export_http_exception_re_raised(self, client_admin, mock_db):
-        from fastapi import HTTPException as FastAPIHTTPException
-        svc = MagicMock()
-        svc.get_organization_pass_codes.side_effect = FastAPIHTTPException(400, "custom")
-        with patch("app.api.v1.machine_code.MachineCodeService", return_value=svc):
-            resp = client_admin.get("/api/v1/machine-code/organization/export")
-        assert resp.status_code == 400
-
-    def test_with_organization_id_checks_reachability(self, client_admin, mock_db):
-        """带 organization_id 导出必须先做组织可达性校验（SEC-2 越权导出防线）。"""
-        svc = MagicMock()
-        svc.get_organization_pass_codes.return_value = ([], 0)
-        export_svc = MagicMock()
-        export_svc.export_organization_pass_codes.return_value = b"excel data"
-
-        with patch("app.api.v1.machine_code.MachineCodeService", return_value=svc), \
-                patch("app.services.export_service.ExcelExportService", return_value=export_svc), \
-                patch("app.api.v1.machine_code.assert_org_reachable") as reachable:
-            resp = client_admin.get("/api/v1/machine-code/organization/export?organization_id=2")
-
-        assert resp.status_code == 200
-        reachable.assert_called_once()
-        assert reachable.call_args[0][2] == 2
-
-
-class TestDeleteOrgPassCode:
-    """DELETE /machine-code/organization/{id}：不存在时 404，且不触发越权校验。"""
-
-    def test_missing_record_returns_404_without_reachability(self, client_admin, mock_db):
-        svc = MagicMock()
-        svc.delete_organization_pass_code.return_value = False
-
-        with patch("app.api.v1.machine_code.MachineCodeService", return_value=svc), \
-                patch("app.api.v1.machine_code.assert_org_reachable") as reachable:
-            resp = client_admin.delete("/api/v1/machine-code/organization/999")
-
-        assert resp.status_code == 404
-        reachable.assert_not_called()
+        assert resp.json()["detail"] == "需要管理员权限"
 
 
 # ---------------------------------------------------------------------------

@@ -11,10 +11,9 @@
 """
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, mock_open, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 import app.api.v1.system.backup as backup_mod
@@ -199,67 +198,3 @@ class TestSetBackupTargetError:
             resp = client.put("/api/v1/system/backup/target", json={"target_dir": ""})
         assert resp.status_code == 500
         assert "设置备份目标失败" in resp.json()["detail"]
-
-
-# ==================== upload-restore: 磁盘预检 409 ====================
-
-
-class TestUploadDiskPrecheck:
-    def test_insufficient_disk_409(self, client2):
-        # 覆盖 backup.py:729-735 —— 备份目录所在盘 <500MB → 409
-        client, _ = client2
-        with patch(
-            "app.core.database.check_disk_space",
-            return_value={"sufficient": False, "free_mb": 100},
-        ):
-            resp = client.post(
-                "/api/v1/system/backup/upload-restore",
-                files={"file": ("data.zip", b"PK", "application/zip")},
-            )
-        assert resp.status_code == 409
-        assert "磁盘剩余空间不足" in resp.json()["detail"]
-
-
-# ==================== upload-restore: 超限 413 ====================
-
-
-class TestUploadOversize:
-    async def test_oversize_stream_413(self, tmp_path):
-        # 覆盖 backup.py:779 —— 分块流式上传超过 10GB 上限 → 413
-        # mock open 避免真实落盘 10GB；read 无限返回 8MB 块直至触发上限
-        chunk = b"x" * (8 * 1024 * 1024)
-        fake_file = SimpleNamespace(
-            filename="big.zip", read=AsyncMock(side_effect=lambda _size=None: chunk)
-        )
-        with (
-            patch("app.utils.paths.get_backup_path", return_value=tmp_path),
-            patch("builtins.open", mock_open()),
-        ):
-            with pytest.raises(HTTPException) as exc_info:
-                await backup_mod.upload_and_restore(
-                    file=fake_file, password=None,
-                    db=MagicMock(), current_user=_admin(),
-                )
-        assert exc_info.value.status_code == 413
-        assert "10GB" in exc_info.value.detail
-
-
-# ==================== upload-restore: 清理 OSError 降级 ====================
-
-
-class TestUploadCleanupOSError:
-    def test_http_exception_cleanup_oserror_degrades(self, client2, tmp_path):
-        # 覆盖 backup.py:846-847 —— HTTPException 清理临时文件 OSError → 静默仍 400
-        client, _ = client2
-        marker = b"MRRMS_BACKUP_ENCRYPTED_V1"
-        with (
-            patch("app.utils.paths.get_backup_path", return_value=tmp_path),
-            patch.object(backup_mod, "_resolve_auto_backup_password", return_value=None),
-            patch.object(backup_mod.os, "remove", side_effect=OSError("locked")),
-        ):
-            resp = client.post(
-                "/api/v1/system/backup/upload-restore",
-                files={"file": ("enc.zip", marker + b"junk", "application/zip")},
-            )
-        assert resp.status_code == 400
-        assert "密码" in resp.json()["detail"]

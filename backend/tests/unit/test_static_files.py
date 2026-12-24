@@ -52,7 +52,7 @@ class TestSetupStaticFiles:
         ), patch("os.makedirs"), patch(
             "app.core.static_files.find_frontend_dir", return_value="/tmp/frontend"
         ), patch(
-            "app.core.static_files.StaticFiles", return_value=MagicMock()
+            "app.core.static_files.SpaceStaticFiles", return_value=MagicMock()
         ):
             mock_settings.UPLOAD_DIR = "/tmp/uploads"
             from app.core.static_files import setup_static_files
@@ -71,7 +71,7 @@ class TestSetupStaticFiles:
         ), patch(
             "app.core.static_files.find_frontend_dir", return_value=None
         ), patch(
-            "app.core.static_files.StaticFiles", return_value=MagicMock()
+            "app.core.static_files.SpaceStaticFiles", return_value=MagicMock()
         ):
             mock_settings.UPLOAD_DIR = "/restricted/dir"
             from app.core.static_files import setup_static_files
@@ -88,7 +88,7 @@ class TestSetupStaticFiles:
         ), patch("os.makedirs"), patch(
             "app.core.static_files.find_frontend_dir", return_value="/app/frontend"
         ), patch(
-            "app.core.static_files.StaticFiles", return_value=MagicMock()
+            "app.core.static_files.SpaceStaticFiles", return_value=MagicMock()
         ):
             mock_settings.UPLOAD_DIR = "relative/path"
             from app.core.static_files import setup_static_files

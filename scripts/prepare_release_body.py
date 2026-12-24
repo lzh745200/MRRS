@@ -100,6 +100,10 @@ sha256sum -c SHA256SUMS-*.txt
 
 > 每个 Release 另附 `SHA256SUMS-windows-x64.txt`、`SHA256SUMS-electron-deb-arm64.txt`、
 > `SHA256SUMS-standalone-deb-arm64.txt` 三份校验和，内容与 GitHub API 的 asset digest 一致。
+>
+> v1.19.12 起 Release 另附麒麟离线重置包装脚本 `assistance-reset-admin-password`
+>（与独立 DEB 包内 `/opt/assistance-management-system/scripts/reset-admin-password.sh` 同源），
+> 其校验和列入 `SHA256SUMS-standalone-deb-arm64.txt`。
 """
 
 

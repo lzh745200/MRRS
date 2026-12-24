@@ -10,6 +10,8 @@
 本文件用真实 sqlite（:memory: + StaticPool）验证 SQL 语义，Mock 链无法
 证明 func.lower 的比较行为。
 """
+import pytest
+from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -97,8 +99,8 @@ class TestPassCodeCaseInsensitive:
         finally:
             db.close()
 
-    def test_mixed_case_org_passcode_matches(self):
-        """组织通行码（不绑定机器码）同样接受大写输入。"""
+    def test_mixed_case_org_passcode_is_disabled(self):
+        """组织通行码（ORG- 占位记录）已停用，大小写归一化不得放行。"""
         db = _session()
         try:
             db.add(MachineCode(
@@ -107,7 +109,8 @@ class TestPassCodeCaseInsensitive:
             ))
             db.commit()
             svc = MachineCodeService(db)
-            record = svc.verify_pass_code("CAFE-0000-1111-2222", "ANY-MACHINE")
-            assert record is not None
+            with pytest.raises(HTTPException) as exc:
+                svc.verify_pass_code("CAFE-0000-1111-2222", "ANY-MACHINE")
+            assert exc.value.status_code == 403
         finally:
             db.close()

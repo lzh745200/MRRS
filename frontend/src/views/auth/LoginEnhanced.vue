@@ -93,6 +93,46 @@
           <!-- 正常登录模式 -->
           <template v-else>
             <div class="form-group">
+              <label for="login-space">数据空间</label>
+              <div class="input-wrapper">
+                <el-icon class="input-icon"><OfficeBuilding /></el-icon>
+                <select
+                  id="login-space"
+                  v-model="selectedSpaceId"
+                  class="custom-input space-select"
+                  :disabled="loading"
+                  @change="onSpaceChange"
+                >
+                  <option
+                    v-for="space in availableSpaces"
+                    :key="space.id"
+                    :value="space.id"
+                    :disabled="
+                      !!space.status && !['active', 'enabled', 'default'].includes(space.status)
+                    "
+                  >
+                    {{ space.display_name }}
+                    {{ space.is_default ? '（默认）' : '' }}
+                    <!-- 状态字段只在后端实际返回时展示，不臆造 -->
+                    {{ space.status ? ` · ${space.status}` : '' }}
+                  </option>
+                </select>
+              </div>
+              <p class="field-hint" data-testid="space-hint">
+                登录到所选数据空间；各空间的账号与凭据相互隔离，本标签页内记住选择。
+                <button
+                  v-if="availableSpaces.length > 1"
+                  type="button"
+                  class="space-default-link"
+                  data-testid="restore-default-space"
+                  @click.prevent="restoreDefaultSpace"
+                >
+                  恢复默认空间
+                </button>
+              </p>
+            </div>
+
+            <div class="form-group">
               <label for="login-username">账号</label>
               <div class="input-wrapper">
                 <el-icon class="input-icon"><User /></el-icon>
@@ -161,52 +201,13 @@
                 @click.prevent="goToAccountPackageImport"
                 >导入账号开通包</a
               >
-              <a href="#" class="text-link" @click.prevent="openPermissionImport">导入权限包</a>
             </div>
+            <p class="login-import-guide">
+              已有账号：请先正常登录，在「系统管理 → 用户与系统角色」导入权限配置包。<br />
+              全新机器且无账号：使用上方「导入账号开通包」。已有账号不会经开通包重复开户。
+            </p>
           </template>
         </form>
-
-        <!-- 权限包导入对话框 -->
-        <el-dialog
-          v-model="permissionImportVisible"
-          append-to-body
-          title="导入权限配置包"
-          :width="DIALOG_SM"
-          :close-on-click-modal="false"
-        >
-          <el-alert type="info" :closable="false" show-icon style="margin-bottom: 16px">
-            选择管理员导出的权限配置包(.zip),导入后即可获得管理员配置的
-            页面访问权限。导入仅需本机操作,无需登录。
-          </el-alert>
-          <div class="permission-import-drop">
-            <el-upload
-              drag
-              :auto-upload="false"
-              :limit="1"
-              accept=".zip"
-              :on-change="onPermissionFileChange"
-              :on-remove="onPermissionFileRemove"
-              :file-list="permissionFileList"
-            >
-              <el-icon class="el-icon--upload"><UploadFilled /></el-icon>
-              <div class="el-upload__text">将权限包拖到此处，或<em>点击选择</em></div>
-              <template #tip>
-                <div class="el-upload__tip">仅支持 .zip 格式的权限配置包文件</div>
-              </template>
-            </el-upload>
-          </div>
-          <template #footer>
-            <el-button @click="permissionImportVisible = false">取消</el-button>
-            <el-button
-              type="primary"
-              :loading="permissionImporting"
-              :disabled="!permissionFile"
-              @click="handlePermissionImport"
-            >
-              导入并应用
-            </el-button>
-          </template>
-        </el-dialog>
 
         <div class="card-footer">
           <p class="copyright">© 2026 V{{ systemVersion }} {{ copyrightOwner }}版权所有</p>
@@ -217,18 +218,17 @@
 </template>
 
 <script setup lang="ts">
-import { DIALOG_SM } from '@/config/dialog'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useRouterSafe } from '@/composables/useRouterSafe'
 import { useAuthStore } from '@/stores/auth'
-import { ElMessage, ElMessageBox } from 'element-plus'
 import { SYSTEM_VERSION, COPYRIGHT_OWNER } from '@/config/constants'
-import { User, Lock, Key, View, Hide, UploadFilled } from '@element-plus/icons-vue'
+import { User, Lock, Key, View, Hide, OfficeBuilding } from '@element-plus/icons-vue'
 import { AuthStorage } from '@/utils/authStorage'
 import { logger } from '@/utils/logger'
-import type { UploadFile, UploadUserFile } from 'element-plus'
-import { get, post } from '@/api/request'
+import { get } from '@/api/request'
+import { getSelectedSpaceId, setSelectedSpaceId, clearPendingSpaceId } from '@/utils/dataSpace'
+import type { SpaceItem } from '@/api/spaces'
 
 const router = useRouter()
 const { pushSafe } = useRouterSafe()
@@ -243,6 +243,7 @@ const RATE_LIMIT_COOLDOWN_SECONDS = 60
 interface PublicConfig {
   lockout_minutes: number
   max_failed_attempts: number
+  spaces: SpaceItem[]
 }
 
 /**
@@ -254,9 +255,32 @@ interface PublicConfig {
 const DEFAULT_PUBLIC_CONFIG: PublicConfig = {
   lockout_minutes: 0,
   max_failed_attempts: 0,
+  spaces: [],
 }
 
 const publicConfig = ref<PublicConfig>({ ...DEFAULT_PUBLIC_CONFIG })
+const availableSpaces = computed<SpaceItem[]>(() =>
+  publicConfig.value.spaces.length > 0
+    ? publicConfig.value.spaces
+    : [{ id: 'default', display_name: '默认数据空间', is_default: true }]
+)
+const selectedSpaceId = ref(getSelectedSpaceId() || '')
+
+function selectedSpaceIsValid(): boolean {
+  return availableSpaces.value.some((space) => space.id === selectedSpaceId.value)
+}
+
+function restoreDefaultSpace() {
+  const def = availableSpaces.value.find((space) => space.is_default) || availableSpaces.value[0]
+  selectedSpaceId.value = def.id
+  setSelectedSpaceId(selectedSpaceId.value)
+  clearPendingSpaceId()
+}
+
+function onSpaceChange() {
+  setSelectedSpaceId(selectedSpaceId.value)
+  clearPendingSpaceId()
+}
 
 /** 机器码只用于设备绑定/换机重置；账号由管理员开通。 */
 
@@ -365,6 +389,7 @@ type LoginFailureKind =
   | 'rate-limited'
   | 'inactive'
   | 'machine-unauthorized'
+  | 'space-forbidden'
   | 'auth'
   | 'system'
 
@@ -384,6 +409,7 @@ function classifyLoginFailure(
   if (status === 429 || message.includes('频繁')) return 'rate-limited'
   if (message.includes('未激活')) return 'inactive'
   if (message.includes('未授权')) return 'machine-unauthorized'
+  if (status === 403) return 'space-forbidden'
   if (status === 401 || message) return 'auth'
   return 'system'
 }
@@ -394,6 +420,8 @@ const FAILURE_DEFAULT_TEXT: Record<LoginFailureKind, string> = {
   'rate-limited': '登录尝试过于频繁，请稍后再试',
   inactive: '账户尚未激活，请联系管理员',
   'machine-unauthorized': '本机未授权登录，请先获取机器码并联系管理员',
+  'space-forbidden':
+    '无权登录该数据空间：账号未在本空间开通、已停用或尚未通过复核，请联系该空间管理员',
   auth: '用户名或密码错误',
   system: '登录失败',
 }
@@ -436,114 +464,42 @@ async function loadPublicConfig() {
   try {
     const res: any = await get('/auth/public-config')
     const data: any = res?.data ?? res ?? {}
+    const spaces = Array.isArray(data.spaces)
+      ? data.spaces
+          .filter(
+            (space: any) =>
+              space &&
+              typeof space.id === 'string' &&
+              space.id.trim() &&
+              typeof space.display_name === 'string'
+          )
+          .map((space: any) => ({
+            id: space.id,
+            display_name: space.display_name,
+            is_default: space.is_default === true,
+            ...(typeof space.status === 'string' ? { status: space.status } : {}),
+            ...(typeof space.created_at === 'string' ? { created_at: space.created_at } : {}),
+          }))
+      : []
     publicConfig.value = {
       lockout_minutes: Number(data.lockout_minutes) || 0,
       max_failed_attempts: Number(data.max_failed_attempts) || 0,
+      spaces,
     }
+    if (!selectedSpaceIsValid()) {
+      const def =
+        availableSpaces.value.find((space) => space.is_default) || availableSpaces.value[0]
+      selectedSpaceId.value = def.id
+    }
+    // 恢复/默认入口明确：无历史选择时明确落在默认数据空间；
+    // 已保存的选择只在本次 sessionStorage 中有效，退出登录不会把它带入其他账号。
+    setSelectedSpaceId(selectedSpaceId.value)
   } catch (err) {
     logger.warn('[Login] 拉取登录页公开配置失败，按最保守策略降级', err)
-    publicConfig.value = { ...DEFAULT_PUBLIC_CONFIG }
-  }
-}
-
-// 权限包导入状态
-const permissionImportVisible = ref(false)
-const permissionImporting = ref(false)
-const permissionFileList = ref<UploadUserFile[]>([])
-const permissionFile = ref<File | null>(null)
-
-function openPermissionImport() {
-  permissionImportVisible.value = true
-}
-
-function onPermissionFileChange(file: UploadFile) {
-  const raw = file.raw
-  if (!raw) return
-  if (!(raw.name || '').toLowerCase().endsWith('.zip')) {
-    ElMessage.error('仅支持 .zip 格式的权限配置包')
-    permissionFileList.value = []
-    permissionFile.value = null
-    return
-  }
-  permissionFile.value = raw
-}
-
-function onPermissionFileRemove() {
-  permissionFile.value = null
-}
-
-async function handlePermissionImport() {
-  if (!permissionFile.value) return
-  permissionImporting.value = true
-  try {
-    const formData = new FormData()
-    formData.append('file', permissionFile.value)
-    // 使用 post() 封装（内部会为 FormData 正确处理 multipart boundary；
-    // 直接 apiRequest + 手动 Content-Type 会导致 boundary 缺失）
-    const res: any = await post('/permission-packages/import', formData)
-    const body: any = res || {}
-    // Phase E：加密包重试
-    let _body = body
-    if (
-      (body.success === false || body.code !== 200) &&
-      /加密/.test(body.message || body.detail || '')
-    ) {
-      try {
-        const { value } = await ElMessageBox.prompt(
-          '该权限包已加密，请输入导出时设置的密码：',
-          '解密密码',
-          { inputType: 'password', inputValidator: (v: string) => (v ? true : '密码不能为空') }
-        )
-        const fd2 = new FormData()
-        fd2.append('file', permissionFile.value)
-        fd2.append('password', value || '')
-        const r2: any = await post('/permission-packages/import', fd2)
-        _body = r2 || {}
-      } catch {
-        ElMessage.error('已取消导入')
-        return
-      }
+    publicConfig.value = { ...DEFAULT_PUBLIC_CONFIG, spaces: [] }
+    if (!selectedSpaceIsValid()) {
+      selectedSpaceId.value = 'default'
     }
-    const success2 = _body.success === true || _body.code === 200
-    const savedFileName =
-      _body.saved_file_name || _body.file_name || permissionFile.value?.name || ''
-    if (success2 && savedFileName) {
-      // 预览验证通过 → 确认导入
-      const confirmRes: any = await post(
-        `/permission-packages/confirm/${encodeURIComponent(savedFileName)}`,
-        { overwrite_existing: true }
-      )
-      const confirmBody: any = confirmRes || {}
-      if (confirmBody.success === true || confirmBody.code === 200) {
-        if (Array.isArray(confirmBody.warnings) && confirmBody.warnings.length > 0) {
-          ElMessage.warning(confirmBody.warnings.join('；'))
-        } else {
-          ElMessage.success('权限包已导入,请重新登录查看权限')
-        }
-        permissionImportVisible.value = false
-        permissionFileList.value = []
-        permissionFile.value = null
-      } else {
-        ElMessage.error(confirmBody.message || confirmBody.detail || '权限包应用失败')
-      }
-    } else {
-      // 读 _body（加密包重传后的响应）而非首次 body：重传失败（如密码错误）时
-      // 应展示重传返回的真实错误，而不是首次那句「该权限包已加密」误导排查。
-      // 非加密路径下 _body === body（初始化），行为完全不变。
-      ElMessage.error(_body.message || _body.detail || '权限包验证失败')
-    }
-  } catch (err: any) {
-    logger.error('[Login] 导入权限包失败', err)
-    const detail = err?.response?.data?.detail || err?.message || ''
-    if (/系统已存在账号|已存在账号/.test(String(detail))) {
-      ElMessage.error(
-        '本机已有账号，权限包需由管理员登录后导入；请让管理员在「系统管理 → 组织与权限 → 用户与系统角色」中先为您创建账号。'
-      )
-    } else {
-      ElMessage.error(detail || '导入权限包失败,请检查文件')
-    }
-  } finally {
-    permissionImporting.value = false
   }
 }
 
@@ -623,12 +579,16 @@ const handleLogin = async () => {
     else passwordInput.value?.focus?.()
     return
   }
+  if (!selectedSpaceIsValid()) {
+    setAlert({ type: 'warn', text: '请选择有效的数据空间' })
+    return
+  }
 
   loading.value = true
   setAlert(null)
 
   try {
-    const result = await authStore.login(username.value, password.value)
+    const result = await authStore.login(username.value, password.value, selectedSpaceId.value)
 
     if (result.status === 'two_factor_required') {
       // 切换到 2FA 验证模式
@@ -1049,6 +1009,34 @@ const goToMachineCode = () => {
 
 .field-hint--warn {
   color: var(--color-warning-light-5);
+}
+
+.space-select {
+  padding-right: 34px;
+  cursor: pointer;
+}
+
+.space-select option {
+  color: var(--el-text-color-primary);
+  background: var(--el-bg-color-overlay);
+}
+
+.space-default-link {
+  margin-left: 8px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--military-gold-light);
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.login-import-guide {
+  margin: 10px 0 0;
+  color: var(--color-white-60);
+  font-size: 12px;
+  line-height: 1.6;
 }
 
 .login-btn {

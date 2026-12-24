@@ -279,6 +279,7 @@ describe('AccountPackageImport.vue', () => {
       organization_code: '520100',
       organization_name: '市局',
       expires_at: null,
+      signer_public_key: 'e'.repeat(64),
       signer_fingerprint: 'AAAA-BBBB-CCCC',
       signer_trusted: false,
       trust_required: true,
@@ -291,6 +292,10 @@ describe('AccountPackageImport.vue', () => {
     }
     await nextTick()
     expect(w.text()).toContain('AAAA-BBBB-CCCC')
+    expect(w.text()).toContain('信任状态：未信任')
+    expect(w.find('[data-testid="import-signer-public-key"]').text()).toContain('e'.repeat(64))
+    expect(w.find('[data-testid="import-signer-fingerprint"]').text()).toContain('AAAA-BBBB-CCCC')
+    expect(w.text()).toContain('需由超级管理员在「账号开通包」登记签发机信任')
     expect(w.text()).toContain('授权范围')
     expect(w.text()).toContain('alice')
     await w.find('[data-testid="ack-signer-fingerprint"] input').setValue(true)
@@ -313,6 +318,8 @@ describe('AccountPackageImport.vue', () => {
     }
     await nextTick()
     expect(w.text()).toContain('签发机已在本机信任列表中')
+    expect(w.text()).toContain('信任状态：已信任')
+    expect(w.find('[data-testid="import-signer-public-key"]').exists()).toBe(false)
     expect(w.find('[data-testid="ack-signer-fingerprint"]').exists()).toBe(false)
     expect(w.text()).toContain('长期有效')
   })

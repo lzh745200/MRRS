@@ -78,7 +78,9 @@ def expected_assets(version: str) -> list[str]:
     """按版本推导「一次完整发布」应有的资产清单。
 
     与本仓两条构建流水线的实际产物一致（见 .github/workflows/build-*.yml）：
-    Windows NSIS 包 + blockmap + latest.yml + 校验和，ARM64 两个 DEB + 各自校验和。
+    Windows NSIS 包 + blockmap + latest.yml + 校验和，ARM64 两个 DEB + 各自校验和，
+    以及随 standalone DEB 发布的离线重置包装脚本 `assistance-reset-admin-password`
+    （v1.19.12 起；同一份 `deploy/kylin/scripts/reset-admin-password.sh` 附件）。
     """
     return [
         f"MRRS-Setup-{version}-x64.exe",
@@ -89,6 +91,7 @@ def expected_assets(version: str) -> list[str]:
         f"assistance-management-system_{version}_arm64.deb",
         "SHA256SUMS-electron-deb-arm64.txt",
         "SHA256SUMS-standalone-deb-arm64.txt",
+        "assistance-reset-admin-password",
     ]
 
 

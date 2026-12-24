@@ -27,12 +27,47 @@ from app.core.security import enforce_credential_not_expired
 from app.core.security import get_current_user as _get_current_user
 from app.core.security import is_local_request
 from app.core.security import verify_password
+from app.core.space_context import (
+    DEFAULT_SPACE_ID,
+    InvalidSpaceId,
+    current_space,
+    token_space_id,
+    validate_space_id,
+)
 from app.core.token_manager import token_manager
 from app.schemas.auth import LoginData, LoginRequest, LoginResponse, TwoFactorLoginVerifyRequest, UserInfo
 from app.services.user_service import UserService
 from app.utils.audit_logger import AuditLogger
 
 logger = logging.getLogger(__name__)
+
+
+def _login_space(space_id: Optional[str]) -> str:
+    """Validate a public-login space selector without leaking directory state."""
+    try:
+        selected = validate_space_id(space_id or DEFAULT_SPACE_ID)
+    except InvalidSpaceId:
+        raise HTTPException(status_code=400, detail="数据空间标识非法")
+    if selected == DEFAULT_SPACE_ID:
+        return selected
+    from app.core.space_registry import get_space
+
+    space = get_space(selected)
+    if space is None:
+        raise HTTPException(status_code=404, detail="数据空间不存在")
+    if space.status != "active":
+        raise HTTPException(status_code=403, detail="数据空间当前不可用")
+    return selected
+
+
+def _token_space(payload: Optional[dict]) -> str:
+    """Resolve the signed token's space for public flows (2FA/refresh)."""
+    if payload is None:
+        return DEFAULT_SPACE_ID
+    try:
+        return token_space_id(payload)
+    except InvalidSpaceId:
+        return DEFAULT_SPACE_ID
 
 
 def _user_info_is_superuser(user) -> bool:
@@ -132,6 +167,22 @@ async def login(
     login_request: LoginRequest,
     request: Request,
     db: Session = Depends(get_db),
+) -> Any:
+    """Select the requested active space and authenticate inside that space."""
+    selected = _login_space(login_request.space_id)
+    if selected == DEFAULT_SPACE_ID:
+        return await _login_in_space(login_request, request, db)
+    from app.core.space_registry import space_session
+
+    with current_space(selected):
+        with space_session(selected) as space_db:
+            return await _login_in_space(login_request, request, space_db)
+
+
+async def _login_in_space(
+    login_request: LoginRequest,
+    request: Request,
+    db: Session,
 ) -> Any:
     """用户登录
 
@@ -334,6 +385,32 @@ async def two_factor_verify_login(
     verify_request: TwoFactorLoginVerifyRequest,
     request: Request,
     db: Session = Depends(get_db),
+) -> Any:
+    """Route 2FA by the signed temporary token's space before any DB lookup."""
+    try:
+        payload = token_manager.decode_token(verify_request.temp_token)
+    except Exception:  # invalid tokens are handled by the normal failure path  # nosec:swallow - 交由下方统一失败路径
+        payload = None
+    selected = _token_space(payload)
+    if selected == DEFAULT_SPACE_ID:
+        return await _two_factor_verify_login_in_space(verify_request, request, db)
+    from app.core.space_registry import get_space, space_session
+
+    space = get_space(selected)
+    if space is None or space.status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="临时令牌无效或已过期，请重新登录",
+        )
+    with current_space(selected):
+        with space_session(selected) as space_db:
+            return await _two_factor_verify_login_in_space(verify_request, request, space_db)
+
+
+async def _two_factor_verify_login_in_space(
+    verify_request: TwoFactorLoginVerifyRequest,
+    request: Request,
+    db: Session,
 ) -> Any:
     """双因素认证登录验证
 
@@ -669,7 +746,34 @@ async def logout(
 
 
 @router.post("/refresh", response_model=LoginResponse)
-async def refresh_token(request: Request, token: str = Body(..., embed=True), db: Session = Depends(get_db)) -> Any:
+async def refresh_token(
+    request: Request,
+    token: str = Body(..., embed=True),
+    db: Session = Depends(get_db),
+) -> Any:
+    """Route refresh by the signed refresh token's space."""
+    try:
+        payload = token_manager.decode_token(token, expected_type="refresh")
+    except Exception:  # nosec:swallow - 非法刷新令牌交由下方统一失败路径
+        payload = None
+    selected = _token_space(payload)
+    if selected == DEFAULT_SPACE_ID:
+        return await _refresh_token_in_space(request, token, db)
+    from app.core.space_registry import get_space, space_session
+
+    space = get_space(selected)
+    if space is None or space.status != "active":
+        raise HTTPException(status_code=401, detail="无效的刷新令牌，请使用 refresh_token")
+    with current_space(selected):
+        with space_session(selected) as space_db:
+            return await _refresh_token_in_space(request, token, space_db)
+
+
+async def _refresh_token_in_space(
+    request: Request,
+    token: str,
+    db: Session,
+) -> Any:
     """刷新访问令牌
 
     仅接受 refresh_token，返回新的 access_token + refresh_token 对。
@@ -872,7 +976,25 @@ async def public_config() -> Any:
     * 全局"是否强制 2FA" —— 本系统 2FA 是**按用户**开启（``users.two_factor_enabled``），
       不存在全局开关；硬造一个恒为 false 的字段只会误导调用方。
     """
+    spaces = [{
+        "id": DEFAULT_SPACE_ID,
+        "display_name": "默认数据空间",
+        "is_default": True,
+    }]
+    try:
+        from app.core.space_registry import list_spaces
+
+        rows = list_spaces(active_only=True)
+        if rows:
+            spaces = [
+                {"id": row.id, "display_name": row.display_name, "is_default": bool(row.is_default)}
+                for row in rows
+            ]
+    except Exception:  # control-plane failure must not make the login page unusable
+        logger.warning("读取登录数据空间列表失败，保留默认空间", exc_info=True)
+
     return success_response(data={
         "lockout_minutes": int(_LOCKOUT_MINUTES),
         "max_failed_attempts": int(_MAX_FAILED_ATTEMPTS),
+        "spaces": spaces,
     })

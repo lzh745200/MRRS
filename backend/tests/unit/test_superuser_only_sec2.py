@@ -161,6 +161,7 @@ def test_backup_restore_rejects_department_admin():
 
     _assert_403_async(
         restore_backup,
+        request=None,
         body=SimpleNamespace(filename="backup.zip"),
         db=None,
         current_user=DEPT_ADMIN,

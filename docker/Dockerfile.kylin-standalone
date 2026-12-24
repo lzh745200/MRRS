@@ -275,7 +275,7 @@ RUN apt-get update -o Acquire::Check-Valid-Until=false && apt-get install -y --n
     fakeroot \
     && rm -rf /var/lib/apt/lists/*
 
-ARG VERSION=1.19.11
+ARG VERSION=1.19.12
 WORKDIR /package
 
 # 创建目录结构
@@ -305,7 +305,11 @@ COPY --from=backend-builder /build/dist/assistance-management-backend/ ./opt/ass
 # 复制部署配置
 COPY deploy/kylin/config/kylin.env ./opt/assistance-management-system/config/
 COPY deploy/kylin/scripts/start-kylin.sh ./opt/assistance-management-system/scripts/
+COPY deploy/kylin/scripts/reset-admin-password.sh ./opt/assistance-management-system/scripts/
+COPY deploy/kylin/scripts/clear-reset-notice.sh ./opt/assistance-management-system/scripts/
 COPY deploy/kylin/systemd/assistance-management-system.service ./opt/assistance-management-system/systemd/
+COPY deploy/kylin/systemd/assistance-reset-notice-cleanup.path ./opt/assistance-management-system/systemd/
+COPY deploy/kylin/systemd/assistance-reset-notice-cleanup.service ./opt/assistance-management-system/systemd/
 COPY deploy/kylin/desktop/assistance-management-system.desktop ./opt/assistance-management-system/desktop/
 COPY deploy/kylin/polkit/49-assistance-management-system.rules ./opt/assistance-management-system/polkit/
 
@@ -328,8 +332,21 @@ RUN find DEBIAN opt/assistance-management-system/scripts opt/assistance-manageme
         opt/assistance-management-system/polkit -type f \
         -exec sed -i 's/\r$//' {} + && \
     chmod 755 DEBIAN/postinst DEBIAN/prerm DEBIAN/postrm && \
-    chmod 755 opt/assistance-management-system/scripts/start-kylin.sh && \
+    chmod 755 opt/assistance-management-system/scripts/start-kylin.sh \
+              opt/assistance-management-system/scripts/reset-admin-password.sh \
+              opt/assistance-management-system/scripts/clear-reset-notice.sh && \
     chmod 755 opt/assistance-management-system/backend/assistance-management-backend 2>/dev/null || true
+
+# v1.19.12：单机离线超级管理员密码重置入口。
+# 包装脚本留在 /opt/.../scripts（与 start-kylin.sh 同布局），/usr/bin 给稳定命令名
+# `sudo assistance-reset-admin-password`（symlink 指向包内绝对路径）。
+# root 包装会加载 kylin.env、记录并临时停止/恢复服务，再以服务用户降权执行
+# 后端 --reset-admin-password（只操作默认空间），并安装通知与 meta；
+# 改密成功后由 root path 单元严格校验 matching 后清理 /opt 通知。
+RUN mkdir -p usr/bin && \
+    ln -snf /opt/assistance-management-system/scripts/reset-admin-password.sh usr/bin/assistance-reset-admin-password && \
+    test -x opt/assistance-management-system/scripts/reset-admin-password.sh && \
+    test -L usr/bin/assistance-reset-admin-password
 
 # 生成 DEBIAN/control — 无外部依赖（完全自包含）
 # v1.16.0（E 区 · ARM64 离线 OCR）复核结论：**仍然零外部依赖**，不要把 OCR 变成
@@ -363,7 +380,10 @@ RUN mkdir -p /output && \
     echo "=== 验证 DEB 包结构 ===" && \
     dpkg-deb -I /output/assistance-management-system_${VERSION}_arm64.deb && \
     echo "=== 验证关键文件存在 ===" && \
-    dpkg-deb -c /output/assistance-management-system_${VERSION}_arm64.deb | grep -E "assistance-management-backend$|start-kylin.sh|\.desktop|\.service|kylin.env|polkit" | head -10 && \
+    dpkg-deb -c /output/assistance-management-system_${VERSION}_arm64.deb | grep -E "assistance-management-backend$|start-kylin.sh|reset-admin-password.sh|clear-reset-notice.sh|assistance-reset-notice-cleanup\.(path|service)|assistance-reset-admin-password|\.desktop|\.service|kylin.env|polkit" | head -20 && \
+    dpkg-deb -c /output/assistance-management-system_${VERSION}_arm64.deb | grep -q "clear-reset-notice.sh" && \
+    dpkg-deb -c /output/assistance-management-system_${VERSION}_arm64.deb | grep -q "assistance-reset-notice-cleanup.path" && \
+    dpkg-deb -c /output/assistance-management-system_${VERSION}_arm64.deb | grep -q "assistance-reset-notice-cleanup.service" && \
     echo "=== 验证图标与桌面快捷方式 ===" && \
     dpkg-deb -c /output/assistance-management-system_${VERSION}_arm64.deb | grep -E "icons/app-circle-256.png|usr/share/pixmaps/assistance|usr/share/icons/hicolor/512x512/apps/assistance" && \
     echo "=== DEB 包验证通过 ==="

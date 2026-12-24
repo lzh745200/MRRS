@@ -4,7 +4,7 @@
 - ``GET /offline-map/tiles/{z}/{x}/{y}``：读历史瓦片缓存目录（``data/offline_tiles``）；
 - ``GET /offline-map/status``：读取**真实**瓦片仓（安装包预置 / 导入后的
   ``resources/map-tiles``）统计，不再返回内存假数据；
-- ``POST /offline-map/download``：单机离线版**不支持**在线抓取，显式 501；
+- ``POST /offline-map/download``：单机离线版**不支持**在线抓取，显式 403 + 审计；
 - ``DELETE /offline-map/clear``：清理缓存目录（管理员）。
 
 新的瓦片导入入口为 ``POST /api/v1/map/tiles/import``（管理员，见 map.py）。
@@ -12,10 +12,11 @@
 
 # security-audit: exempt work_log — 管理员运维端点（地图瓦片缓存清理/导入），无业务实体变更
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 
 from app.api.v1.map import TILES_DIR
+from app.core.disabled_features import FEATURE_OFFLINE_MAP_DOWNLOAD, raise_feature_disabled
 from app.core.exceptions import BusinessError
 from app.core.response import success_response
 from app.core.security import require_admin
@@ -92,19 +93,21 @@ async def download_tiles(
     max_zoom: int = 12,
     current_user=Depends(require_admin()),
 ):
-    """在线抓取瓦片（已下线）：单机离线部署无外网，显式 501 而非假成功。
+    """在线抓取瓦片（已禁用）：单机离线部署无外网，返回 403 + 中文说明并写审计。
 
     历史实现在此返回 ``success=True`` 只把区域写进内存列表，前端据此弹出
     "下载完成"（假成功）。现改为明确失败，并指向正确流程：
     运维在联网机器用 ``scripts/tiles/fetch_tiles.py`` / ``slice_tiles.py``
     生成瓦片包 → U 盘拷入 → ``POST /map/tiles/import`` 导入。
     """
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail=(
+    raise_feature_disabled(
+        None,
+        FEATURE_OFFLINE_MAP_DOWNLOAD,
+        (
             "单机离线版不支持在线抓取瓦片；请由运维生成瓦片包后使用「导入瓦片包」"
             "（POST /api/v1/map/tiles/import）"
         ),
+        current_user=current_user,
     )
 
 

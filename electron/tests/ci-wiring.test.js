@@ -88,3 +88,24 @@ test('两个构建工作流的发布门禁等待预算 ≥ 60 分钟', () => {
     }
   }
 });
+
+test('Linux 离线密码重置入口安装与校验接线（v1.19.12）', () => {
+  const yml = read(BUILD_ARM64);
+  const dockerfile = read(path.join(REPO_ROOT, 'docker', 'Dockerfile.kylin-standalone'));
+  const wrapper = read(path.join(REPO_ROOT, 'deploy', 'kylin', 'scripts', 'reset-admin-password.sh'));
+  const smoke = read(path.join(REPO_ROOT, 'scripts', 'verify_deb_smoke.sh'));
+
+  assert.ok(wrapper.includes('--reset-admin-password'), '包装脚本必须调用后端的离线重置分支');
+  assert.ok(!wrapper.includes('--password'), '包装脚本不得接受命令行明文密码参数（只能在 TTY 输入或自动生成）');
+  // 独立 DEB（Dockerfile）与 Electron DEB（workflow 重打包）都必须装同一个 wrapper + /usr/bin symlink。
+  for (const [label, text] of [['Dockerfile', dockerfile], ['build-arm64.yml', yml]]) {
+    assert.ok(text.includes('reset-admin-password.sh'), `${label} 未包含重置包装脚本`);
+    assert.ok(text.includes('usr/bin/assistance-reset-admin-password'), `${label} 未包含 /usr/bin 符号链接`);
+  }
+  assert.ok(yml.includes('bash -n "$RESET_REAL"'), '独立 DEB 校验步骤缺少重置脚本 bash -n');
+  assert.ok(yml.includes('sha256sum *.deb assistance-reset-admin-password'), '独立版 SHA256SUMS 未覆盖重置脚本附件');
+  assert.ok(smoke.includes('$RESET_LINK') && smoke.includes('assistance-reset-admin-password'),
+    'verify_deb_smoke.sh 未校验离线重置入口');
+  // Windows NSIS 安装包不能携带此 Linux shell 工具/命令入口。
+  assert.ok(!read(BUILD_WINDOWS).includes('reset-admin-password'), 'build-windows.yml 不应包含 Linux 重置入口');
+});

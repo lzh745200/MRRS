@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.core.async_utils import run_in_thread
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.disabled_features import FEATURE_ADMIN_RESTORE, raise_feature_disabled
 from app.core.permission_utils import require_admin, require_superuser
 from app.core.response import ok_list, success_response
 from app.core.security import get_current_user
@@ -42,7 +43,10 @@ def _assert_can_manage_target(db: Session, current_user, target_user, *, action:
       无组织归属账号 fail-closed（仅超管可管理）。
     """
     from app.api.v1.auth.users import _assert_can_manage_super_admin, _assert_user_org_reachable
+    from app.core.space_admin_guard import assert_not_shadow_local_admin
+    from app.core.space_context import get_current_space_id
 
+    assert_not_shadow_local_admin(get_current_space_id(), current_user, target_user, action)
     _assert_can_manage_super_admin(current_user, target=target_user)
     _assert_user_org_reachable(db, current_user, target_user, action=action)
 
@@ -199,7 +203,7 @@ async def restore_backup(
     filename: str = Query(..., description="备份文件名（该端点已停用，仅保留参数以给出明确错误）"),
     current_user=Depends(get_current_user),
 ):
-    """【已停用，恒返回 410 Gone】旧的管理员直连恢复端点。
+    """【已停用，恒返回 403 + 中文说明并写审计】旧的管理员直连恢复端点。
 
     历史实现直接 ``shutil.copy2(backup_path, db_path)`` 覆盖数据库文件，绕过：
 
@@ -217,14 +221,11 @@ async def restore_backup(
     """
     require_admin(current_user, error_message="需要管理员权限")
 
-    logger.warning(
-        "已下线的旧恢复端点被调用（filename=%s，操作人=%s），已拒绝",
-        filename,
-        getattr(current_user, "username", "unknown"),
-    )
-    raise HTTPException(
-        status_code=410,
-        detail="该端点已停用，请使用 备份管理 → 恢复备份（带维护窗口/完整性/密钥指纹校验）",
+    raise_feature_disabled(
+        None,
+        FEATURE_ADMIN_RESTORE,
+        "该端点已停用，请使用 备份管理 → 恢复备份（带维护窗口/完整性/密钥指纹校验）",
+        current_user=current_user,
     )
 
 

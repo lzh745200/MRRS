@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fastapi import HTTPException
 
 from app.services.machine_code_service import MachineCodeService
 
@@ -41,27 +42,29 @@ class TestVerifyPassCode:
         assert record.status == "pending"
         mock_commit.assert_called_once_with(db)
 
-    def test_org_pass_code_fallback_active_unbound_reset(self):
-        # 机器特定未命中 → 组织通行码回退命中，active 未绑定 → 重置（434-436）并返回（437-438）
+    def test_org_pass_code_fallback_active_is_rejected_without_mutation(self):
+        # 机器特定未命中 → 组织通行码回退命中 → 停用拒绝；不得把记录重置为 pending。
         record = SimpleNamespace(status="active", user_id=None)
         svc, db = _svc_with_first([None, record])
 
         with patch(f"{_MOD}.safe_commit") as mock_commit:
-            result = svc.verify_pass_code("P" * 40, "M" * 40)
+            with pytest.raises(HTTPException) as exc:
+                svc.verify_pass_code("P" * 40, "M" * 40)
 
-        assert result is record
-        assert record.status == "pending"
-        mock_commit.assert_called_once_with(db)
+        assert exc.value.status_code == 403
+        assert record.status == "active"
+        mock_commit.assert_not_called()
 
-    def test_org_pass_code_fallback_pending_returned_as_is(self):
-        # 回退命中 pending 记录：不触发重置，直接返回（434 条件为假分支）
+    def test_org_pass_code_fallback_pending_is_rejected(self):
+        # 回退命中待激活记录也必须拒绝，不能返回给注册链。
         record = SimpleNamespace(status="pending", user_id=None)
         svc, db = _svc_with_first([None, record])
 
         with patch(f"{_MOD}.safe_commit") as mock_commit:
-            result = svc.verify_pass_code("P" * 40, "M" * 40)
+            with pytest.raises(HTTPException) as exc:
+                svc.verify_pass_code("P" * 40, "M" * 40)
 
-        assert result is record
+        assert exc.value.status_code == 403
         assert record.status == "pending"
         mock_commit.assert_not_called()
 

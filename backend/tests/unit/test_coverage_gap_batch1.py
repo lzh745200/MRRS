@@ -367,8 +367,9 @@ class TestPermissionPackageServiceImport:
             path = self._make_zip(tmpdir, files)
             db.query.return_value.filter.return_value.all.return_value = []
             result = svc.import_package(path)
-            assert result["success"] is True
-            assert any("不匹配" in w for w in result["preview"]["warnings"])
+            # v1.19.12 起未知/未来版本缺少受信安全元数据，按降级风险拒绝。
+            assert result["success"] is False
+            assert result["error_code"] == "downgrade_rejected"
 
     def test_import_with_missing_users(self):
         svc, db = self._make()
@@ -474,8 +475,7 @@ class TestPermissionPackageServiceImport:
         try:
             result = svc.import_package(path, password="secret")
             assert result["success"] is True
-            assert "_decrypted_bytes" in result
-            assert result["_decrypted_bytes"][:2] == b"PK"
+            assert result["integrity"] == "legacy_unverified"
             # M3 安全红线：明文未落盘，磁盘文件仍是密文
             from app.utils.package_crypto import looks_encrypted
             with open(path, "rb") as f:
@@ -525,6 +525,20 @@ class TestPermissionPackageServiceConfirm:
             "data/user_menus.json": [],
             "data/user_legacy.json": [],
         }
+        # 确认阶段会强校验内容校验和；旧测试构造的包需要补上真实摘要，
+        # 才能进入角色/用户/权限写入分支的断言。
+        manifest = files.get("manifest.json")
+        if isinstance(manifest, dict) and "content_checksum" not in manifest:
+            segments = {
+                key: files.get(f"data/{key}.json", [])
+                for key in (
+                    "roles", "user_roles", "user_permissions",
+                    "user_menus", "user_legacy", "organizations",
+                )
+            }
+            manifest["content_checksum"] = (
+                PermissionPackageService._calculate_content_checksum(segments)
+            )
         path = os.path.join(tmpdir, "test.zip")
         with zipfile.ZipFile(path, "w") as zf:
             for name, content in files.items():
@@ -557,7 +571,7 @@ class TestPermissionPackageServiceConfirm:
                 return q
 
             db.query.side_effect = side_effect
-            result = svc.confirm_import(path)
+            result = svc.confirm_import(path, mode="merge")
             assert result["success"] is True
             assert result["roles_created"] >= 1
 
@@ -588,7 +602,7 @@ class TestPermissionPackageServiceConfirm:
                 return q
 
             db.query.side_effect = side_effect
-            result = svc.confirm_import(path)
+            result = svc.confirm_import(path, mode="merge")
             assert result["success"] is True
             assert result["roles_updated"] >= 1
 
@@ -628,7 +642,7 @@ class TestPermissionPackageServiceConfirm:
                 return q
 
             db.query.side_effect = side_effect
-            result = svc.confirm_import(path)
+            result = svc.confirm_import(path, mode="merge")
             assert result["success"] is True
             assert result["user_roles_assigned"] >= 1
             assert result["user_permissions_assigned"] >= 1
@@ -667,7 +681,7 @@ class TestPermissionPackageServiceConfirm:
                 return q
 
             db.query.side_effect = side_effect
-            result = svc.confirm_import(path)
+            result = svc.confirm_import(path, mode="merge")
             assert result["success"] is True
 
     def test_confirm_user_not_found_skipped(self):
@@ -694,7 +708,7 @@ class TestPermissionPackageServiceConfirm:
                 return q
 
             db.query.side_effect = side_effect
-            result = svc.confirm_import(path)
+            result = svc.confirm_import(path, mode="merge")
             assert result["success"] is True
 
     def test_confirm_general_exception_rollback(self):
@@ -707,7 +721,7 @@ class TestPermissionPackageServiceConfirm:
         with tempfile.TemporaryDirectory() as tmpdir:
             path = self._make_zip(tmpdir)
             db.query.side_effect = Exception("db error")
-            result = svc.confirm_import(path)
+            result = svc.confirm_import(path, mode="merge")
             assert result["success"] is False
             assert result["message"] == "导入失败，请稍后重试或联系管理员"
             # 不泄露内部异常文本（安全红线）
@@ -737,7 +751,7 @@ class TestPermissionPackageServiceConfirm:
 
             db.query.side_effect = side_effect
             db.add.side_effect = Exception("add failed")
-            result = svc.confirm_import(path)
+            result = svc.confirm_import(path, mode="merge")
             assert result["success"] is True
 
     def test_confirm_import_without_optional_files(self):
@@ -781,7 +795,7 @@ class TestPermissionPackageServiceConfirm:
             db.execute.assert_not_called()
 
     def test_confirm_without_manifest_skips_checksum(self):
-        """无 manifest.json 的包：_verify_content_checksum 直接放行（覆盖 969）。"""
+        """无 manifest.json 的包：写库前强校验拒绝，不再放行。"""
         svc, db = self._make()
         with tempfile.TemporaryDirectory() as tmpdir:
             files = {
@@ -791,7 +805,8 @@ class TestPermissionPackageServiceConfirm:
             path = self._make_zip(tmpdir, files)
             db.query.side_effect = _query_side_effect_models()
             result = svc.confirm_import(path, overwrite_existing=False)
-            assert result["success"] is True
+            assert result["success"] is False
+            assert result["integrity_failed"] is True
 
 
 # ---------------------------------------------------------------------------

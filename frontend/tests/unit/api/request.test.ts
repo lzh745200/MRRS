@@ -1396,3 +1396,70 @@ describe('api/request — MODE=development 分支', () => {
     expect(mockInst.request).not.toHaveBeenCalled()
   })
 })
+
+describe('api/request — refresh 续期的数据空间一致性守卫（v1.19.12）', () => {
+  const b64url = (obj: unknown) =>
+    btoa(JSON.stringify(obj)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  const jwtWithSpace = (space: string) => `header.${b64url({ space_id: space })}.sig`
+  const jwtWithoutSpace = `header.${b64url({ sub: 'u' })}.sig`
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    authState.token = 'test-jwt-token'
+    authState.refreshToken = 'refresh-1'
+    offlineState.offline = false
+    capturedCancels.length = 0
+    _setCachedToken(null)
+    unfreezeRequests()
+    cancelAllRequests()
+    sessionStorage.clear()
+  })
+
+  it('旧/新 access token 声明空间不同 → 拒绝续期并清理会话', async () => {
+    authState.token = jwtWithSpace('space-a')
+    mockAxiosPost.mockResolvedValueOnce({
+      data: { data: { access_token: jwtWithSpace('space-b') } },
+    })
+    const error = { response: { status: 401, data: {} }, config: makeConfig({ url: '/data-a' }) }
+    await expect(handlers.responseR(error)).rejects.toThrow(
+      '数据空间不一致，续期已拒绝，请重新登录'
+    )
+    expect(mockAuthStorage.setToken).not.toHaveBeenCalled()
+    expect(mockAuthStorage.clear).toHaveBeenCalled()
+    expect(mockInst.request).not.toHaveBeenCalled()
+  })
+
+  it('旧令牌有空间声明但新令牌缺失 → 拒绝续期（不得空降默认空间）', async () => {
+    authState.token = jwtWithSpace('space-a')
+    mockAxiosPost.mockResolvedValueOnce({ data: { data: { access_token: jwtWithoutSpace } } })
+    const error = { response: { status: 401, data: {} }, config: makeConfig({ url: '/data-b' }) }
+    await expect(handlers.responseR(error)).rejects.toThrow('续期令牌缺少数据空间声明，请重新登录')
+    expect(mockAuthStorage.clear).toHaveBeenCalled()
+    expect(mockInst.request).not.toHaveBeenCalled()
+  })
+
+  it('新令牌声明的空间与当前会话空间不一致 → 拒绝续期', async () => {
+    authState.token = jwtWithSpace('space-b')
+    sessionStorage.setItem('mrrs:current-space', 'space-a')
+    mockAxiosPost.mockResolvedValueOnce({
+      data: { data: { access_token: jwtWithSpace('space-b') } },
+    })
+    const error = { response: { status: 401, data: {} }, config: makeConfig({ url: '/data-c' }) }
+    await expect(handlers.responseR(error)).rejects.toThrow(
+      '数据空间不一致，续期已拒绝，请重新登录'
+    )
+    expect(mockAuthStorage.clear).toHaveBeenCalled()
+    // 失败路径 clearCurrentSpace 清掉当前空间记录
+    expect(sessionStorage.getItem('mrrs:current-space')).toBeNull()
+  })
+
+  it('续期令牌带空间声明（旧令牌无声明、当前空间为空）→ 成功并同步当前空间', async () => {
+    const newToken = jwtWithSpace('space-new')
+    mockAxiosPost.mockResolvedValueOnce({ data: { data: { access_token: newToken } } })
+    mockInst.request.mockResolvedValueOnce('retry-ok')
+    const error = { response: { status: 401, data: {} }, config: makeConfig({ url: '/data-d' }) }
+    await expect(handlers.responseR(error)).resolves.toBe('retry-ok')
+    expect(mockAuthStorage.setToken).toHaveBeenCalledWith(newToken)
+    expect(sessionStorage.getItem('mrrs:current-space')).toBe('space-new')
+  })
+})

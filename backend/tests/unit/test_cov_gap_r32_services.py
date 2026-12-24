@@ -195,8 +195,8 @@ class TestPermissionPackageRoleNameCache:
         assert svc._resolve_role_id(ur, {}) == 99  # 缓存命中
         assert db.query.call_count == 1
 
-    def test_import_organizations_rebuilds_parent_paths(self, real_db_session):
-        """组织导入：源 id 建映射（722）、按父链回填 path（736-741）、路径记忆化（732）。"""
+    def test_import_organizations_never_creates_missing_orgs(self, real_db_session):
+        """v1.19.12：权限包不自动建组织，不按包内容回填组织路径。"""
         from app.models.organization import Organization
         from app.services.permission_package_service import PermissionPackageService
 
@@ -213,14 +213,12 @@ class TestPermissionPackageRoleNameCache:
             errors,
         )
 
-        assert errors == []
-        assert stats["organizations_created"] == 2
-        root = real_db_session.query(Organization).filter_by(code="R32ROOT").one()
-        child = real_db_session.query(Organization).filter_by(code="R32CHILD").one()
-        assert child.parent_id == root.id
-        assert child.path == f"{root.path}{child.id}/"
-        # level 列是字符串型（历史兼容 "level_N" 与深度数字两种形态），SQLite 回读为 str
-        assert str(child.level) == "2"
+        assert stats["organizations_created"] == 0
+        assert len(errors) == 2
+        assert all("不会自动创建组织" in error for error in errors)
+        assert real_db_session.query(Organization).filter(
+            Organization.code.in_(["R32ROOT", "R32CHILD"])
+        ).count() == 0
 
 
 # ══════════════════════════════════════════════════════════════════

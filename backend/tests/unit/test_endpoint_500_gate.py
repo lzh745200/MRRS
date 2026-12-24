@@ -105,6 +105,15 @@ def test_isolated_env_points_at_absolute_sqlite_url(tmp_path):
     assert db_path.parent == tmp_path / "data"
     assert Path(env["DATA_DIR"]) == tmp_path / "data"
     assert Path(env["CACHE_DIR"]) == tmp_path / "cache"
+    # v1.19.12：控制面/空间/备份/上传/导出也必须落在 scratch 内，否则写进仓库目录
+    assert env["CONTROL_DATABASE_URL"] == (
+        "sqlite:///" + (tmp_path / "control" / "control.db").as_posix()
+    )
+    assert Path(env["SPACES_DIR"]) == tmp_path / "spaces"
+    assert Path(env["PII_IMPORT_TMP_DIR"]) == tmp_path / "control" / "import-tmp"
+    assert Path(env["BACKUP_DIR"]) == tmp_path / "backups"
+    assert Path(env["UPLOAD_DIR"]) == tmp_path / "uploads"
+    assert Path(env["EXPORT_DIR"]) == tmp_path / "exports"
 
 
 def test_collect_get_paths_skips_parametrized_routes():

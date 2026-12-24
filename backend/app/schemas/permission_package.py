@@ -32,7 +32,11 @@ class PermissionPackageManifest(BaseModel):
     role_count: int = Field(0, description="包含的 RBAC 角色数")
     description: Optional[str] = Field(None, description="导出说明")
     checksum: Optional[str] = Field(None, description="SHA-256 校验和")
+    content_checksum: Optional[str] = Field(None, description="数据段内容校验和")
     encryption: Optional[Dict[str, Any]] = Field(None, description="加密信息")
+    security: Optional[Dict[str, Any]] = Field(None, description="签名信任分级与来源元数据")
+    signature: Optional[str] = Field(None, description="manifest 的 Ed25519 签名")
+    trust_level: Optional[Literal["standard", "trusted"]] = Field(None, description="声明的信任等级")
 
 
 class PermissionPackageExportResult(BaseModel):
@@ -45,6 +49,9 @@ class PermissionPackageExportResult(BaseModel):
     user_count: int = 0
     role_count: int = 0
     message: Optional[str] = None
+    trust_level: Optional[Literal["standard", "trusted"]] = None
+    package_id: Optional[str] = None
+    signed: bool = False
 
 
 # ══════════════════════════════════════════════════════════════
@@ -55,6 +62,7 @@ class PermissionPackagePreview(BaseModel):
     """导入预览数据"""
     version: str = ""
     export_time: Optional[str] = None
+    integrity: Optional[str] = Field(None, description="完整性状态：verified / legacy_unverified")
     roles: List[Dict[str, Any]] = Field(default_factory=list, description="角色预览列表")
     role_count: int = 0
     user_role_count: int = 0
@@ -62,15 +70,30 @@ class PermissionPackagePreview(BaseModel):
     user_menu_count: int = 0
     user_legacy_count: int = 0
     warnings: List[str] = Field(default_factory=list, description="导入前警告")
+    trust_level: Optional[Literal["standard", "trusted"]] = None
+    package_id: Optional[str] = None
+    trusted: bool = False
+    signed: bool = False
+    source_space_id: Optional[str] = None
+    source_username: Optional[str] = None
+    requires_merge: bool = False
 
 
 class PermissionPackageImportResult(BaseModel):
     """导入验证结果"""
     success: bool = True
-    package_id: Optional[int] = None
+    package_id: Optional[str] = None
     preview: Optional[PermissionPackagePreview] = None
+    integrity: Optional[str] = Field(None, description="完整性状态：verified / legacy_unverified")
     errors: List[str] = Field(default_factory=list)
     message: Optional[str] = None
+    trust_level: Optional[Literal["standard", "trusted"]] = None
+    trusted: bool = False
+    signed: bool = False
+    requires_merge: bool = False
+    status_code: Optional[int] = None
+    error_code: Optional[str] = None
+    warnings: List[str] = Field(default_factory=list)
     # 服务端保存的文件名，供前端两步导入（import → confirm/{file_name}）使用
     saved_file_name: Optional[str] = None
     file_name: Optional[str] = None
@@ -83,6 +106,9 @@ class PermissionPackageConfirmRequest(BaseModel):
     # "非 merge"，静默走破坏性 mirror 清空路径（深审 LIVE）。非法值现在直接 422。
     mode: Optional[Literal["overwrite", "merge"]] = Field(
         None, description="导入模式：overwrite=完全替换（默认），merge=合并（保留目标机既有配置）"
+    )
+    password: Optional[str] = Field(
+        None, description="加密权限配置包口令（确认导入时需重新提供）"
     )
 
 
@@ -97,5 +123,15 @@ class PermissionPackageConfirmResult(BaseModel):
     user_permissions_skipped: int = 0
     user_menus_updated: int = 0
     user_legacy_updated: int = 0
+    legacy_privileges_skipped: int = 0
     errors: List[str] = Field(default_factory=list)
     message: Optional[str] = None
+    trust_level: Optional[Literal["standard", "trusted"]] = None
+    package_id: Optional[str] = None
+    trusted: bool = False
+    signed: bool = False
+    source_space_id: Optional[str] = None
+    source_username: Optional[str] = None
+    warnings: List[str] = Field(default_factory=list)
+    status_code: Optional[int] = None
+    error_code: Optional[str] = None

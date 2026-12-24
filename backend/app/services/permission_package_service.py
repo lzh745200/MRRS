@@ -21,8 +21,9 @@ ZIP 结构:
 `apply_legacy_privileges=True` 才恢复 1.0 的全量恢复行为；跳过数量经
 `stats['legacy_privileges_skipped']`、响应字段与 warnings 一并回传。
 
-版本：manifest `version` 当前为 1.1（`CURRENT_VERSION`）。1.0 包继续兼容导入，
-仅对不在 `SUPPORTED_IMPORT_VERSIONS` 内的版本告警。
+版本：manifest `version` 当前为 1.2（`CURRENT_VERSION`）。1.0/1.1 旧包继续兼容
+导入但按普通信任处理（仅 merge、禁止提权）；1.2 起必须带 security + Ed25519
+来源签名，只有本机默认数据空间签发的受信签名才允许 overwrite。
 """
 
 import hashlib
@@ -33,7 +34,7 @@ import re
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional, Set, cast
+from typing import Any, Dict, Optional
 
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
@@ -52,8 +53,8 @@ logger = logging.getLogger(__name__)
 # 权限包 manifest 版本（2026-11-28 由 1.0 升至 1.1）：
 #   1.1 起 user_legacy 的角色/数据范围/权限默认不落库（需 apply_legacy_privileges=true），
 #   角色导入补齐非空 code。1.0 包仍按兼容模式导入。
-CURRENT_VERSION = "1.1"
-SUPPORTED_IMPORT_VERSIONS = ("1.0", CURRENT_VERSION)
+CURRENT_VERSION = "1.2"
+SUPPORTED_IMPORT_VERSIONS = ("1.0", "1.1", CURRENT_VERSION)
 
 # 系统内置角色名 — 导入时不删除/不覆盖
 SYSTEM_ROLE_NAMES = {"super_admin", "admin", "user", "viewer"}
@@ -83,6 +84,7 @@ class PermissionPackageService:
         description: Optional[str] = None,
         role_names: Optional[list] = None,
         bind_machine_code: bool = False,
+        exporter: Any = None,
     ) -> Dict[str, Any]:
         """
         导出权限配置包
@@ -91,6 +93,7 @@ class PermissionPackageService:
             password: 可选的加密密码
             description: 导出说明
             role_names: 选择性导出——仅包含指定角色及其用户绑定；None/空 导出全部
+            exporter: 导出者（用于记录来源身份与有效权限快照，签名覆盖该元数据）
 
         Returns:
             PermissionPackageExportResult 字典
@@ -255,6 +258,10 @@ class PermissionPackageService:
         if selected_roles:
             manifest["scope"] = "partial"
             manifest["selected_roles"] = sorted(selected_roles)
+        manifest["encryption"] = {
+            "encrypted": bool(password),
+            "algorithm": "fernet" if password else "none",
+        }
 
         # 机器码绑定（可选）：仅允许在指定机器导入
         if bind_machine_code:
@@ -272,6 +279,29 @@ class PermissionPackageService:
                 logger.warning("获取本机机器码失败，跳过绑定", exc_info=True)
             if code:
                 manifest["machine_codes"] = [code]
+
+        # v1.19.12：来源签名 / 信任分级。签名覆盖整个 manifest（含 security、
+        # content_checksum、encryption、machine_codes）。失败时降级为 v1.1
+        # 无签名普通信任包（仅 merge），绝不产出“伪受信”包。
+        trust_level = "standard"
+        package_id = None
+        try:
+            from app.core import permission_package_trust as _ppt
+
+            security = _ppt.build_security_metadata(self.db, exporter)
+            manifest["security"] = security
+            manifest["trust_level"] = security["trust_level"]
+            manifest["signature"] = _ppt.sign_manifest(manifest)
+            trust_level = security["trust_level"]
+            package_id = security["package_id"]
+        except Exception:  # noqa: BLE001 - 签发失败不能阻断兼容导出，但必须留痕并降级
+            logger.warning("权限包签名失败，降级导出为无签名普通信任包（仅 merge）", exc_info=True)
+            for key in ("security", "signature", "trust_level"):
+                manifest.pop(key, None)
+            manifest["version"] = "1.1"
+            manifest["trust_level"] = "standard"
+            trust_level = "standard"
+            package_id = None
 
         # 生成 ZIP
         # 必须用 get_runtime_uploads_path：download/import/confirm 三个端点都用它解析目录，
@@ -322,6 +352,9 @@ class PermissionPackageService:
             "checksum": checksum,
             "user_count": len(user_legacy_data),
             "role_count": len(roles_data),
+            "trust_level": trust_level,
+            "package_id": package_id,
+            "signed": trust_level == "trusted",
             "message": f"导出完成: {len(roles_data)} 个角色, {len(user_legacy_data)} 个用户, {len(organizations_data)} 个组织",
         }
 
@@ -359,11 +392,9 @@ class PermissionPackageService:
 
         from app.utils.package_crypto import looks_encrypted, decrypt_bytes
 
-        # M3：解密全程在内存进行，绝不将明文写回磁盘（避免预览失败后明文残留）。
-        # 预览成功且为加密包时，明文经 _decrypted_bytes 交回 API 层，由其在成功
-        # 路径持久化供 /confirm 复用；任何失败路径 API 直接删文件，零磁盘残留。
+        # M3：解密全程在内存进行，绝不将明文写回磁盘或上传路径；预览成功且为
+        # 加密包时上传目录仍保留密文，/confirm 需重新提供口令并解密到私有临时区。
         working = _raw
-        was_encrypted = False
         if looks_encrypted(_raw):
             if not password:
                 return {
@@ -373,7 +404,6 @@ class PermissionPackageService:
                 }
             try:
                 working = decrypt_bytes(_raw, password)
-                was_encrypted = True
             except Exception:
                 return {"success": False, "errors": ["密码错误或包已损坏"], "message": "密码错误"}
         errors = []
@@ -390,8 +420,9 @@ class PermissionPackageService:
                 ensure_zip_within_limit(zf)
                 names = zf.namelist()
 
-                # 验证必要文件
-                required = ["manifest.json", "data/roles.json", "data/user_legacy.json"]
+                # 验证必要文件（manifest 可为旧包缺失：预览只读允许并标注 legacy_unverified，
+                # 写库阶段 confirm 会因缺 manifest/校验和 fail-closed 拒绝）
+                required = ["data/roles.json", "data/user_legacy.json"]
                 for req in required:
                     if req not in names:
                         errors.append(f"缺少必要文件: {req}")
@@ -399,9 +430,20 @@ class PermissionPackageService:
                 if errors:
                     return {"success": False, "errors": errors, "message": "包结构不完整"}
 
-                # 读取清单
-                manifest = json.loads(read_zip_member(zf, "manifest.json").decode("utf-8"))
-                version = manifest.get("version", "unknown")
+                # 读取清单（旧包可能没有 manifest.json）
+                manifest_present = "manifest.json" in names
+                if manifest_present:
+                    manifest = json.loads(read_zip_member(zf, "manifest.json").decode("utf-8"))
+                    if not isinstance(manifest, dict):
+                        return {
+                            "success": False,
+                            "errors": ["manifest.json 格式错误"],
+                            "message": "文件内容格式错误",
+                        }
+                else:
+                    manifest = {}
+                    warnings.append("该权限包为旧版格式（缺少 manifest.json），仅允许预览，不能直接写入")
+                version = manifest.get("version", "unknown") if manifest_present else "1.0"
                 if version not in SUPPORTED_IMPORT_VERSIONS:
                     warnings.append(
                         f"配置包版本 {version} 与支持范围 {SUPPORTED_IMPORT_VERSIONS} 不匹配，"
@@ -444,6 +486,7 @@ class PermissionPackageService:
                     "organizations": _read_json("data/organizations.json"),
                 }
                 expected_checksum = manifest.get("content_checksum")
+                integrity = "legacy_unverified"
                 if expected_checksum:
                     actual_checksum = self._calculate_content_checksum(segments)
                     if actual_checksum != expected_checksum:
@@ -455,6 +498,7 @@ class PermissionPackageService:
                             "errors": errors,
                             "message": "内容校验失败，请重新导出权限包",
                         }
+                    integrity = "verified"
                 else:
                     warnings.append("配置包缺少内容校验和（旧版本导出），已跳过完整性校验")
 
@@ -468,6 +512,26 @@ class PermissionPackageService:
                         "errors": errors,
                         "message": "权限包签名校验失败，已拒绝导入",
                     }
+
+                # v1.19.12：平台信任分级（来源签名/空间/有效期/版本降级）。
+                from app.core import permission_package_trust as _ppt
+
+                trust_result = _ppt.evaluate_manifest_trust(
+                    manifest if manifest_present else {"version": "1.0"}
+                )
+                if trust_result["errors"]:
+                    return {
+                        "success": False,
+                        "errors": trust_result["errors"],
+                        "message": trust_result["errors"][0],
+                        "error_code": trust_result.get("error_code"),
+                        "status_code": trust_result.get("status_code", 400),
+                        "trust_level": trust_result.get("trust_level", "standard"),
+                        "package_id": trust_result.get("package_id"),
+                    }
+                # 预览为只读阶段：授予边界（提权角色/权限）留到 confirm 写库前校验，
+                # 避免旧版含系统角色（如 admin）的兼容包连预览都被拒绝；旧包只提示未校验。
+                warnings.extend(trust_result.get("warnings", []))
 
                 export_usernames = {u["username"] for u in user_legacy_data}
 
@@ -489,6 +553,14 @@ class PermissionPackageService:
                 preview = {
                     "version": version,
                     "export_time": manifest.get("export_time"),
+                    "integrity": integrity,
+                    "trust_level": trust_result.get("trust_level", "standard"),
+                    "package_id": trust_result.get("package_id"),
+                    "trusted": bool(trust_result.get("trusted")),
+                    "signed": bool(trust_result.get("signed")),
+                    "source_space_id": (trust_result.get("source") or {}).get("space_id"),
+                    "requires_merge": not bool(trust_result.get("trusted")),
+                    "source_username": (trust_result.get("source") or {}).get("username"),
                     "roles": roles_data[:20],  # 预览前 20 个角色
                     "role_count": len(roles_data),
                     "user_role_count": (
@@ -510,12 +582,15 @@ class PermissionPackageService:
             result = {
                 "success": True,
                 "preview": preview,
+                "integrity": integrity,
                 "errors": [],
+                "trust_level": trust_result.get("trust_level", "standard"),
+                "package_id": trust_result.get("package_id"),
+                "trusted": bool(trust_result.get("trusted")),
+                "requires_merge": not bool(trust_result.get("trusted")),
+                "warnings": warnings,
                 "message": f"验证通过。将导入 {len(roles_data)} 个角色，更新 {len(existing_usernames)} 个用户权限",
             }
-            if was_encrypted:
-                # M3：交回明文供 API 层在成功路径持久化（service 不落明文盘）
-                result["_decrypted_bytes"] = working
             return result
 
         except json.JSONDecodeError:
@@ -530,6 +605,102 @@ class PermissionPackageService:
     # ================================================================
     # 导入 — 确认阶段
     # ================================================================
+
+    @staticmethod
+    def _verify_overwrite_requirements(
+        manifest: Any,
+        allow_privileged: bool,
+        trust_result: Dict[str, Any],
+    ) -> Optional[Dict[str, Any]]:
+        base = {
+            "trust_level": trust_result.get("trust_level", "standard"),
+            "package_id": trust_result.get("package_id"),
+        }
+        if not allow_privileged:
+            return {
+                "success": False,
+                "errors": ["仅超级管理员可执行完全替换导入，请改用「合并模式」"],
+                "message": "仅超级管理员可执行完全替换导入，请改用「合并模式」",
+                "error_code": "super_admin_required",
+                "status_code": 403,
+                **base,
+            }
+        encryption = manifest.get("encryption") if isinstance(manifest, dict) else None
+        encrypted = bool(encryption.get("encrypted")) if isinstance(encryption, dict) else False
+        if not encrypted:
+            return {
+                "success": False,
+                "errors": ["整库替换导入必须使用加密的权限配置包；请在导出时设置加密口令后重试（或改用合并模式）"],
+                "message": "整库替换导入必须使用加密的权限配置包，已拒绝导入",
+                "error_code": "encrypted_trusted_required",
+                "status_code": 400,
+                **base,
+            }
+        return None
+
+    def _verify_confirm_trust(
+        self,
+        *,
+        file_path: str,
+        merge_mode: bool,
+        allow_privileged: bool,
+        apply_legacy_privileges: bool,
+        roles_data: Any,
+        user_roles_data: Any,
+        user_permissions_data: Any,
+        user_legacy_data: Any,
+    ) -> tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+        """确认导入前复验信任/签名/覆盖条件/授予边界；返回 (trust_result, error)。"""
+        from app.core import permission_package_trust as _ppt
+
+        manifest = self._load_manifest(file_path)
+        trust_result = _ppt.evaluate_manifest_trust(manifest)
+        if trust_result["errors"]:
+            return trust_result, {
+                "success": False,
+                "errors": trust_result["errors"],
+                "message": trust_result["errors"][0],
+                "error_code": trust_result.get("error_code"),
+                "status_code": trust_result.get("status_code", 400),
+                "trust_level": trust_result.get("trust_level", "standard"),
+                "package_id": trust_result.get("package_id"),
+            }
+        if not merge_mode:
+            overwrite_error = self._verify_overwrite_requirements(
+                manifest, allow_privileged, trust_result
+            )
+            if overwrite_error is not None:
+                return trust_result, overwrite_error
+            if not trust_result.get("trusted"):
+                return trust_result, {
+                    "success": False,
+                    "errors": ["该权限包为普通信任（未签名/非本机默认空间受信签名），仅允许以合并模式（mode=merge）导入；如需完全替换，请使用平台受信签名并加密的权限包"],
+                    "message": "普通信任权限包仅允许合并导入（mode=merge），已拒绝覆盖式导入",
+                    "error_code": "trusted_required_for_overwrite",
+                    "status_code": 403,
+                    "trust_level": trust_result.get("trust_level", "standard"),
+                    "package_id": trust_result.get("package_id"),
+                }
+        grant_check = _ppt.validate_grant_boundaries(
+            trust_result=trust_result,
+            roles_data=roles_data,
+            user_roles_data=user_roles_data,
+            user_permissions_data=user_permissions_data,
+            user_legacy_data=user_legacy_data,
+            allow_privileged=bool(allow_privileged and bool(trust_result.get("trusted"))),
+            apply_legacy_privileges=bool(apply_legacy_privileges),
+        )
+        if grant_check.errors:
+            return trust_result, {
+                "success": False,
+                "errors": list(grant_check.errors),
+                "message": _ppt.source_permission_denied_message(list(grant_check.errors)),
+                "error_code": "grant_boundary_violation",
+                "status_code": 403,
+                "trust_level": trust_result.get("trust_level", "standard"),
+                "package_id": trust_result.get("package_id"),
+            }
+        return trust_result, None
 
     def confirm_import(
         self,
@@ -599,12 +770,29 @@ class PermissionPackageService:
                 "errors": [integrity_error],
                 "message": "内容校验失败，权限包已损坏或被篡改，拒绝导入",
                 "integrity_failed": True,
+                "status_code": 422,
             }
 
         errors: list[Any] = []
         stats = self._init_import_stats()
 
         try:
+            # v1.19.12：确认阶段独立复验信任/签名（不能只信预览结果，防绕过
+            # /import 直接 POST /confirm 或预览后替换上传文件）。所有写库之前完成。
+            trust_result, trust_error = self._verify_confirm_trust(
+                file_path=file_path,
+                merge_mode=merge_mode,
+                allow_privileged=allow_privileged,
+                apply_legacy_privileges=apply_legacy_privileges,
+                roles_data=roles_data,
+                user_roles_data=user_roles_data,
+                user_permissions_data=user_permissions_data,
+                user_legacy_data=user_legacy_data,
+            )
+            if trust_error is not None:
+                return trust_error
+            trusted = bool(trust_result.get("trusted"))
+
             if not merge_mode:
                 self._clear_existing_data()
 
@@ -663,13 +851,35 @@ class PermissionPackageService:
                     "permissions）：权限包默认不修改账号角色与数据范围；如需按 1.0 "
                     "行为恢复，请由管理员显式传 apply_legacy_privileges=true"
                 )
-            return self._build_import_response(stats, errors, warnings=warnings)
+            response = self._build_import_response(stats, errors, warnings=warnings)
+            response.update({
+                "trust_level": trust_result.get("trust_level", "standard"),
+                "package_id": trust_result.get("package_id"),
+                "trusted": trusted,
+                "source_space_id": (trust_result.get("source") or {}).get("space_id"),
+                "source_username": (trust_result.get("source") or {}).get("username"),
+            })
+            return response
         except Exception:
             self.db.rollback()
             # 安全：异常原文经 API 层 result.get("message") 直达 HTTPException detail，
             # 会泄露 SQLAlchemy 错误/表名/服务器路径，故只回泛化文案（W1 不变量 #6）
             logger.error("权限配置包导入失败", exc_info=True)
             return {"success": False, "errors": ["导入失败"], "message": "导入失败，请稍后重试或联系管理员"}
+
+    @staticmethod
+    def _load_manifest(file_path: str) -> Optional[Dict[str, Any]]:
+        """读取 ZIP 内 manifest.json；任何异常返回 None（由调用方 fail-closed）。"""
+        try:
+            with zipfile.ZipFile(file_path, "r") as zf:
+                ensure_zip_within_limit(zf)
+                if "manifest.json" not in zf.namelist():
+                    return None
+                manifest = json.loads(read_zip_member(zf, "manifest.json").decode("utf-8"))
+            return manifest if isinstance(manifest, dict) else None
+        except Exception:  # noqa: BLE001 - 损坏包按无法验证处理
+            logger.warning("读取权限包 manifest 失败，按验证失败处理", exc_info=True)
+            return None
 
     def _parse_import_zip(self, file_path: str):
         """解析 ZIP 导入包，返回各数据段。"""
@@ -733,24 +943,26 @@ class PermissionPackageService:
         self.db.flush()
 
     def _import_organizations(self, organizations_data, stats, errors):
-        """导入组织信息。按 code 匹配，不存在则创建。
+        """匹配本机既有组织并更新非身份元数据（v1.19.12 收口）。
 
-        M26（R27 排查）：新建组织必须回填 parent_id / path / level —— 组织级
-        数据权限完全依赖 path 前缀匹配，旧实现三者都不写，导入的组织在权限
-        链路上等于隐形。分两阶段：先 upsert 并记录「源 id → 本机行」，再对
-        新建行按父链生成 path（与 organization_service 口径一致：
-        ``path = 父.path + 本机id + "/"``，根为 ``/{id}/``；父不可解析时落为
-        根）。既有行不动（其层级由本机维护）。
+        权限包不是组织开通渠道：
+        * 本机不存在的组织**绝不自动创建**——组织树只由管理员或上级授权包建立；
+        * 组织的 ``code`` 是跨机唯一身份键，**绝不由权限包改写或补齐**；
+        * ``level`` 由本机组织树（``path``）推导，不信任包内层级字段。
+
+        旧实现会按包内容新建组织并回写 code/level，既能让普通权限包在目标机
+        悄悄造出组织，也能篡改既有组织编码。现在匹配不到/编码不一致的条目
+        收集到 ``errors``（可操作提示）并跳过，其余字段的兼容更新保持原样。
         """
         from app.models.organization import Organization
 
         source_map: Dict[Any, Organization] = {}
-        created: Dict[int, Organization] = {}
-        pending_parent: Dict[int, Any] = {}
 
         for org_data in organizations_data:
             try:
-                code = org_data.get("code")
+                if not isinstance(org_data, dict):
+                    continue
+                code = str(org_data.get("code") or "").strip()
                 name = org_data.get("name", "")
                 if not name:
                     continue
@@ -771,30 +983,33 @@ class PermissionPackageService:
                     )
 
                 if existing:
-                    # 更新现有组织
-                    if code:
-                        existing.code = code
+                    # 组织编码不可由权限包修改（含把空值“补齐”）；只允许管理员
+                    # 走组织管理接口按权威行政区划规则维护。
+                    existing_code = str(getattr(existing, "code", "") or "").strip()
+                    if code and existing_code and existing_code != code:
+                        errors.append(
+                            f"组织「{name}」编码（{existing_code}）与权限包内编码（{code}）不一致；"
+                            "组织编码不可修改，已跳过该组织，请在目标机组织管理中核对"
+                        )
+                        continue
+                    if code and not existing_code:
+                        errors.append(
+                            f"组织「{name}」在本机缺少组织编码；权限包不能修改组织编码，"
+                            "请管理员在组织管理中按 6 位行政区划代码补齐"
+                        )
+                        continue
+                    # 兼容更新：仅非身份元数据；level 由本机组织树决定，不覆盖。
                     existing.org_type = org_data.get("org_type", existing.org_type)
-                    existing.level = org_data.get("level", existing.level)
                     existing.is_active = org_data.get("is_active", True)
                     existing.sort_order = org_data.get("sort_order", existing.sort_order or 0)
                     stats["organizations_updated"] += 1
                     target = existing
                 else:
-                    # 创建新组织（path/level 在第二阶段按父链回填）
-                    target = Organization(
-                        name=name,
-                        code=code,
-                        org_type=org_data.get("org_type"),
-                        level=org_data.get("level"),
-                        is_active=org_data.get("is_active", True),
-                        sort_order=org_data.get("sort_order", 0),
+                    errors.append(
+                        f"组织「{name}」{('（编码 ' + code + '）') if code else ''}在本机不存在；"
+                        "权限包不会自动创建组织或账号，请先由管理员在组织管理中创建后重试"
                     )
-                    self.db.add(target)
-                    self.db.flush()
-                    stats["organizations_created"] += 1
-                    created[target.id] = target
-                    pending_parent[target.id] = org_data.get("parent_id")
+                    continue
 
                 source_id = org_data.get("id")
                 if source_id is not None:
@@ -802,38 +1017,6 @@ class PermissionPackageService:
             except Exception as e:  # pragma: no cover - 权限包内容异常兜底：逐条收集错误、不中断整包导入
                 logger.warning('_import_organizations 兜底失败（已降级）: %s', e, exc_info=True)
                 errors.append(f"组织「{org_data.get('name', '未知')}」导入失败: {e}")
-
-        # 第二阶段（M26）：新建行按父链回填 parent_id/path/level。
-        # 源 id 只有在本次映射中可解析时才建立父子关系，否则落为根节点。
-        resolved: Dict[int, str] = {}
-
-        def _resolve_path(org: Organization, chain: Set[int]) -> str:
-            org_id = cast(int, org.id)
-            if org_id in resolved:
-                return resolved[org_id]
-            chain.add(org_id)
-            parent_source_id = pending_parent.get(org_id)
-            parent = source_map.get(parent_source_id) if parent_source_id is not None else None
-            if parent is not None and parent.id != org_id and parent.id not in chain:
-                parent_path = (
-                    _resolve_path(parent, chain)
-                    if parent.id in created
-                    else (parent.path or "")
-                )
-                org.parent_id = parent.id
-            else:
-                parent = None
-                parent_path = ""
-            path = f"{parent_path}{org_id}/" if parent is not None and parent_path else f"/{org_id}/"
-            org.path = path
-            org.level = cast(Any, len([seg for seg in path.split("/") if seg]))
-            resolved[org_id] = path
-            return path
-
-        for org in created.values():
-            _resolve_path(org, set())
-        if created:
-            self.db.flush()
 
         return stats, errors
 
@@ -1330,19 +1513,31 @@ class PermissionPackageService:
         canonical = json.dumps(segments, ensure_ascii=False, sort_keys=True, default=str)
         return f"sha256:{hashlib.sha256(canonical.encode('utf-8')).hexdigest()}"
 
-    def _verify_content_checksum(self, file_path: str, segments: Dict[str, Any]) -> Optional[str]:
-        """S4：复验包内容校验和（与预览阶段同一算法）。
+    def _verify_content_checksum(
+        self,
+        file_path: str,
+        segments: Dict[str, Any],
+        *,
+        mode: str = "write",
+    ) -> Optional[str]:
+        """复验包内容校验和（与预览阶段同一算法）。
+
+        Args:
+            mode: ``"write"``（默认，确认导入写库）要求 manifest 与
+                ``content_checksum`` 必须存在且匹配；``"preview"`` 允许旧包
+                缺少 manifest/校验和（只读预览）。
 
         Returns:
-            * ``None``  -- 校验通过，或旧版包无 ``content_checksum``（跳过完整性校验，
-              与预览阶段一致，不阻断导入）；
-            * ``str``   -- 校验和不匹配时返回错误描述（调用方据此拒绝落库）。
+            * ``None``  -- 校验通过（或 preview 模式下的旧包兼容放行）；
+            * ``str``   -- 拒绝原因（调用方据此拒绝落库）。
         """
+        require_checksum = mode != "preview"
         try:
             with zipfile.ZipFile(file_path, "r") as zf:
                 ensure_zip_within_limit(zf)  # R2 第三层：校验和比对前先卡总量
                 if "manifest.json" not in zf.namelist():
-                    # 真正的旧版包（结构有效但无 manifest）保持兼容；损坏包走下方异常路径。
+                    if require_checksum:
+                        return "内容校验失败：权限包缺少 manifest.json，拒绝导入"
                     return None
                 manifest = json.loads(read_zip_member(zf, "manifest.json").decode("utf-8"))
         except Exception as exc:
@@ -1354,6 +1549,8 @@ class PermissionPackageService:
             return "内容校验失败：manifest 结构非法"
         expected = manifest.get("content_checksum")
         if not expected:
+            if require_checksum:
+                return "内容校验失败：权限包缺少内容校验和（content_checksum），拒绝导入"
             return None
         actual = self._calculate_content_checksum(segments)
         if actual != expected:

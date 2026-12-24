@@ -244,4 +244,12 @@ except Exception as exc:
 router.include_router(zero_trust_router)
 logger.debug("已加载路由: system.zero_trust")
 
+# ---- 数据空间（恢复为新空间 / 预授权 / 复核） ----
+try:
+    from app.api.v1.system.spaces import router as spaces_router
+except Exception as exc:
+    raise RuntimeError(f"加载 system.spaces 路由失败: {exc}") from exc
+router.include_router(spaces_router)
+logger.debug("已加载路由: system.spaces")
+
 __all__ = ["router"]

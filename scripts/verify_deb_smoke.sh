@@ -93,6 +93,86 @@ else
   echo "WARN: control 归档解包失败，跳过 CRLF 检查"
 fi
 
+echo "=== 5. 离线超级管理员密码重置入口（v1.19.12）==="
+# 两类 Linux 安装包（独立 DEB 与 Electron DEB）都必须带同一份包装脚本：
+# /usr/bin/assistance-reset-admin-password 为绝对符号链接，指向包内 scripts/ 下的脚本。
+RESET_LINK="root/usr/bin/assistance-reset-admin-password"
+if [ -L "$RESET_LINK" ]; then
+  RESET_TARGET=$(readlink "$RESET_LINK")
+  RESET_REAL="root${RESET_TARGET}"
+  echo "重置入口: $RESET_LINK -> $RESET_TARGET"
+  if [ -x "$RESET_REAL" ]; then
+    echo "重置包装脚本可执行 OK"
+  else
+    echo "FAIL: 重置包装脚本不存在或不可执行（经符号链接解析）: $RESET_TARGET"
+    FAIL=1
+  fi
+  if [ -f "$RESET_REAL" ] && grep -q $'\r' "$RESET_REAL"; then
+    echo "FAIL: 重置包装脚本含 CRLF 行尾（Linux 下无法 bash -n / 执行）"
+    FAIL=1
+  fi
+  if [ -f "$RESET_REAL" ] && bash -n "$RESET_REAL"; then
+    echo "重置包装脚本 bash -n OK"
+  else
+    echo "FAIL: 重置包装脚本语法检查失败"
+    FAIL=1
+  fi
+else
+  echo "FAIL: 缺少 /usr/bin/assistance-reset-admin-password 符号链接（离线管理员重置入口）"
+  FAIL=1
+fi
+
+echo "=== 6. 重置通知自动清理载荷（独立服务版）==="
+if [ -f "root/opt/assistance-management-system/backend/assistance-management-backend" ]; then
+  CLEAR_SCRIPT="root/opt/assistance-management-system/scripts/clear-reset-notice.sh"
+  if [ -x "$CLEAR_SCRIPT" ]; then
+    echo "清理脚本可执行 OK"
+  else
+    echo "FAIL: 清理脚本不存在或不可执行: $CLEAR_SCRIPT"
+    FAIL=1
+  fi
+  if [ -f "$CLEAR_SCRIPT" ] && grep -q $'\r' "$CLEAR_SCRIPT"; then
+    echo "FAIL: 清理脚本含 CRLF 行尾"
+    FAIL=1
+  fi
+  if [ -f "$CLEAR_SCRIPT" ] && bash -n "$CLEAR_SCRIPT"; then
+    echo "清理脚本 bash -n OK"
+  else
+    echo "FAIL: 清理脚本语法检查失败"
+    FAIL=1
+  fi
+  CLEANUP_PATH="root/opt/assistance-management-system/systemd/assistance-reset-notice-cleanup.path"
+  CLEANUP_SERVICE="root/opt/assistance-management-system/systemd/assistance-reset-notice-cleanup.service"
+  if [ -f "$CLEANUP_PATH" ] && grep -q "PathExists=/var/lib/assistance-management-system/reset-password.consumed" "$CLEANUP_PATH"; then
+    echo "清理 path 单元 OK"
+  else
+    echo "FAIL: 缺少或非法的重置通知清理 path 单元"
+    FAIL=1
+  fi
+  if [ -f "$CLEANUP_SERVICE" ] && grep -q "clear-reset-notice.sh" "$CLEANUP_SERVICE"; then
+    echo "清理 service 单元 OK"
+  else
+    echo "FAIL: 缺少或非法的重置通知清理 service 单元"
+    FAIL=1
+  fi
+  MAIN_SERVICE="root/opt/assistance-management-system/systemd/assistance-management-system.service"
+  if [ -f "$MAIN_SERVICE" ] && grep -q "^ProtectSystem=full$" "$MAIN_SERVICE" && ! grep -q "^ProtectSystem=strict$" "$MAIN_SERVICE"; then
+    echo "主服务 ProtectSystem=full 保持 OK"
+  else
+    echo "FAIL: 主服务必须保持 ProtectSystem=full（不得放开 /opt 写权限）"
+    FAIL=1
+  fi
+  KYLIN_ENV="root/opt/assistance-management-system/config/kylin.env"
+  if [ -f "$KYLIN_ENV" ] && grep -q "CONTROL_DATABASE_URL" "$KYLIN_ENV" && grep -q "RESET_PASSWORD_STAGING_FILE" "$KYLIN_ENV"; then
+    echo "kylin.env 控制面/重置路径配置 OK"
+  else
+    echo "FAIL: kylin.env 缺少控制面或重置通知配置"
+    FAIL=1
+  fi
+else
+  echo "WARN: 非独立服务版 DEB，跳过清理单元载荷检查"
+fi
+
 echo "=== 结论 ==="
 if [ "$FAIL" -eq 0 ]; then
   echo "SMOKE PASS"

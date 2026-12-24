@@ -211,67 +211,33 @@ class TestVerifyBackup:
         assert resp.status_code == 500
 
 
-# ==================== restore_backup 补充分支 ====================
+# ==================== 旧覆盖式恢复入口已下线 ====================
 
 
-class TestRestoreBackupExtra:
-    def test_file_not_found_error_404(self, bk_client, tmp_path):
-        """恢复过程中文件消失 → FileNotFoundError → 404（覆盖 454 行）"""
-        (tmp_path / "exists.zip").write_bytes(b"PK")
+class TestRestoreEndpointsDisabled:
+    def test_restore_endpoint_returns_403_without_touching_backup(self, bk_client):
         p, svc = _svc_patch()
-        svc.restore_backup.side_effect = FileNotFoundError("gone")
-        with patch("app.utils.paths.get_backup_path", return_value=tmp_path), p:
-            resp = bk_client.post("/api/v1/system/backup/restore", json={"filename": "exists.zip"})
-        assert resp.status_code == 404
-
-
-# ==================== upload_and_restore ====================
-
-
-class TestUploadAndRestore:
-    def test_illegal_filename_400(self, bk_client):
-        resp = bk_client.post(
-            "/api/v1/system/backup/upload-restore",
-            files={"file": ("a/b.zip", b"x", "application/zip")},
-        )
-        assert resp.status_code == 400
-
-    def test_dotdot_filename_400(self, bk_client):
-        resp = bk_client.post(
-            "/api/v1/system/backup/upload-restore",
-            files={"file": ("evil..zip", b"x", "application/zip")},
-        )
-        assert resp.status_code == 400
-
-    def test_non_zip_400(self, bk_client):
-        resp = bk_client.post(
-            "/api/v1/system/backup/upload-restore",
-            files={"file": ("data.txt", b"x", "text/plain")},
-        )
-        assert resp.status_code == 400
-
-    def test_path_escape_403(self, bk_client, tmp_path):
-        with patch("app.utils.paths.get_backup_path", return_value=tmp_path), _force_realpath_escape():
+        with p:
             resp = bk_client.post(
-                "/api/v1/system/backup/upload-restore",
-                files={"file": ("evil.zip", _valid_zip_bytes(), "application/zip")},
+                "/api/v1/system/backup/restore", json={"filename": "backup.zip"}
             )
         assert resp.status_code == 403
+        assert resp.json()["detail"] == "旧的覆盖式恢复入口已禁用，请使用“恢复为新空间”功能。"
+        svc.restore_backup.assert_not_called()
 
-    def test_success_and_temp_cleanup(self, bk_client, tmp_path):
+    def test_upload_restore_endpoint_returns_403_without_reading_upload(self, bk_client):
         p, svc = _svc_patch()
-        svc.restore_backup.return_value = {"restored": True}
-        with patch("app.utils.paths.get_backup_path", return_value=tmp_path), p:
+        with p:
             resp = bk_client.post(
                 "/api/v1/system/backup/upload-restore",
-                files={"file": ("data.zip", _valid_zip_bytes(), "application/zip")},
+                files={"file": ("backup.zip", b"not-a-zip", "application/zip")},
             )
-        assert resp.status_code == 200
-        assert resp.json()["data"] == {"restored": True}
-        svc.restore_backup.assert_called_once()
-        assert svc.restore_backup.call_args.kwargs.get("password") is None  # 未提供密码
-        assert list(tmp_path.glob("upload_*")) == []  # 临时文件已清理
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == "旧的上传覆盖式恢复入口已禁用，请使用“恢复为新空间”功能。"
+        svc.restore_backup.assert_not_called()
 
+
+class TestBackupListEncryption:
     def test_list_reports_is_encrypted(self, bk_client, tmp_path, monkeypatch):
         """备份列表返回 is_encrypted（加密/明文/读取失败三态）"""
         monkeypatch.setenv("INTERNAL_BACKUP_KEY", "secret123")
@@ -309,114 +275,6 @@ class TestUploadAndRestore:
         assert resp.status_code == 200
         by_name = {it["file_name"]: it["is_encrypted"] for it in resp.json()["data"]["items"]}
         assert by_name == {"enc.zip": True, "plain.zip": False, "missing.zip": False}
-
-    def test_encrypted_requires_password_400(self, bk_client, tmp_path):
-        """加密备份未提供密码且自动备份密钥不可用 → 400（覆盖预校验分支），磁盘零残留"""
-        p, svc = _svc_patch()
-        with patch("app.utils.paths.get_backup_path", return_value=tmp_path), \
-             patch("app.utils.runtime_secrets.get_or_create_secret", side_effect=RuntimeError("no secrets")), p:
-            resp = bk_client.post(
-                "/api/v1/system/backup/upload-restore",
-                files={"file": ("enc.zip", _encrypted_zip_bytes("pwd123"), "application/zip")},
-            )
-        assert resp.status_code == 400
-        assert "password" in resp.json()["detail"] or "密码" in resp.json()["detail"]
-        svc.restore_backup.assert_not_called()
-        assert list(tmp_path.glob("upload_*")) == []
-
-    def test_encrypted_auto_key_fallback_success(self, bk_client, tmp_path):
-        """加密备份未提供密码但本机存在自动备份密钥 → 自动兜底解密并恢复"""
-        p, svc = _svc_patch()
-        svc.restore_backup.return_value = {"restored": True}
-        with patch("app.utils.paths.get_backup_path", return_value=tmp_path), \
-             patch("app.utils.runtime_secrets.get_or_create_secret", return_value="auto-backup-secret"), p:
-            resp = bk_client.post(
-                "/api/v1/system/backup/upload-restore",
-                files={"file": ("enc.zip", _encrypted_zip_bytes("pwd123"), "application/zip")},
-            )
-        assert resp.status_code == 200
-        svc.restore_backup.assert_called_once()
-        assert svc.restore_backup.call_args.kwargs.get("password") == "auto-backup-secret"
-        assert list(tmp_path.glob("upload_*")) == []
-
-    def test_encrypted_with_password_success(self, bk_client, tmp_path):
-        """加密备份提供密码 → 200 且密码透传给恢复服务"""
-        p, svc = _svc_patch()
-        svc.restore_backup.return_value = {"restored": True}
-        with patch("app.utils.paths.get_backup_path", return_value=tmp_path), p:
-            resp = bk_client.post(
-                "/api/v1/system/backup/upload-restore",
-                files={"file": ("enc.zip", _encrypted_zip_bytes("pwd123"), "application/zip")},
-                data={"password": "pwd123"},
-            )
-        assert resp.status_code == 200
-        svc.restore_backup.assert_called_once()
-        assert svc.restore_backup.call_args.kwargs.get("password") == "pwd123"
-
-    def test_corrupted_zip_400(self, bk_client, tmp_path):
-        """损坏的 ZIP → 400 不进入恢复流程"""
-        p, svc = _svc_patch()
-        with patch("app.utils.paths.get_backup_path", return_value=tmp_path), p:
-            resp = bk_client.post(
-                "/api/v1/system/backup/upload-restore",
-                files={"file": ("bad.zip", b"not-a-zip", "application/zip")},
-            )
-        assert resp.status_code == 400
-        assert "ZIP" in resp.json()["detail"]
-        svc.restore_backup.assert_not_called()
-        assert list(tmp_path.glob("upload_*")) == []
-
-    def test_zip_without_db_400(self, bk_client, tmp_path):
-        """ZIP 内缺少数据库文件 → 400"""
-        import io
-
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w") as zf:
-            zf.writestr("uploads/f.txt", "x")
-        p, svc = _svc_patch()
-        with patch("app.utils.paths.get_backup_path", return_value=tmp_path), p:
-            resp = bk_client.post(
-                "/api/v1/system/backup/upload-restore",
-                files={"file": ("nodb.zip", buf.getvalue(), "application/zip")},
-            )
-        assert resp.status_code == 400
-        assert "数据库" in resp.json()["detail"]
-        svc.restore_backup.assert_not_called()
-
-    def test_cleanup_failure_degrades(self, bk_client, tmp_path):
-        """恢复成功后临时文件删除失败 → 仅告警不影响结果（覆盖 524-526）"""
-        p, svc = _svc_patch()
-        svc.restore_backup.return_value = {"restored": True}
-        with patch("app.utils.paths.get_backup_path", return_value=tmp_path), p, patch.object(
-            backup_mod.os, "remove", side_effect=OSError("locked")
-        ):
-            resp = bk_client.post(
-                "/api/v1/system/backup/upload-restore",
-                files={"file": ("data.zip", _valid_zip_bytes(), "application/zip")},
-            )
-        assert resp.status_code == 200
-
-    def test_value_error_400_and_cleanup(self, bk_client, tmp_path):
-        p, svc = _svc_patch()
-        svc.restore_backup.side_effect = ValueError("备份损坏")
-        with patch("app.utils.paths.get_backup_path", return_value=tmp_path), p:
-            resp = bk_client.post(
-                "/api/v1/system/backup/upload-restore",
-                files={"file": ("data.zip", _valid_zip_bytes(), "application/zip")},
-            )
-        assert resp.status_code == 400
-        assert list(tmp_path.glob("upload_*")) == []
-
-    def test_generic_error_500_and_cleanup(self, bk_client, tmp_path):
-        p, svc = _svc_patch()
-        svc.restore_backup.side_effect = RuntimeError("boom")
-        with patch("app.utils.paths.get_backup_path", return_value=tmp_path), p:
-            resp = bk_client.post(
-                "/api/v1/system/backup/upload-restore",
-                files={"file": ("data.zip", _valid_zip_bytes(), "application/zip")},
-            )
-        assert resp.status_code == 500
-        assert list(tmp_path.glob("upload_*")) == []
 
 
 # ==================== 补盲：401 与清理降级 ====================
@@ -486,32 +344,6 @@ class TestBackupAuthAndCleanupEdge:
         assert [it["file_name"] for it in resp_list.json()["data"]["items"]] == ["backup_old.zip"]
         assert resp_del.status_code == 200
         svc.delete_backup.assert_called_once_with(7)
-
-    def test_generic_error_cleanup_oserror_degrades(self, bk_client, tmp_path):
-        """通用异常清理临时文件时 OSError → 静默跳过仍 500（覆盖 544-545 行）"""
-        p, svc = _svc_patch()
-        svc.restore_backup.side_effect = RuntimeError("boom")
-        with patch("app.utils.paths.get_backup_path", return_value=tmp_path), p, patch.object(
-            backup_mod.os, "remove", side_effect=OSError("locked")
-        ):
-            resp = bk_client.post(
-                "/api/v1/system/backup/upload-restore",
-                files={"file": ("data.zip", _valid_zip_bytes(), "application/zip")},
-            )
-        assert resp.status_code == 500
-
-    def test_value_error_cleanup_oserror_degrades(self, bk_client, tmp_path):
-        """ValueError 路径清理临时文件时 OSError → 静默跳过仍 400（覆盖 539-540 行）"""
-        p, svc = _svc_patch()
-        svc.restore_backup.side_effect = ValueError("备份损坏")
-        with patch("app.utils.paths.get_backup_path", return_value=tmp_path), p, patch.object(
-            backup_mod.os, "remove", side_effect=OSError("locked")
-        ):
-            resp = bk_client.post(
-                "/api/v1/system/backup/upload-restore",
-                files={"file": ("data.zip", _valid_zip_bytes(), "application/zip")},
-            )
-        assert resp.status_code == 400
 
 
 # ==================== _next_daily_2am 双分支确定性（CI 时钟依赖黑洞修复）====================

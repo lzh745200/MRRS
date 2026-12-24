@@ -344,7 +344,8 @@ class TestRestoreBackup:
                 f"{BASE}/restore",
                 json={"filename": "missing.zip"},
             )
-            assert resp.status_code == 404
+            assert resp.status_code == 403
+            assert "已禁用" in resp.json()["detail"]
 
     def test_value_error(self, client_with_mocked_auth):
         with patch("app.api.v1.system.backup.os.path.exists", return_value=True):
@@ -358,7 +359,7 @@ class TestRestoreBackup:
                         f"{BASE}/restore",
                         json={"filename": "bad.zip"},
                     )
-                    assert resp.status_code == 400
+                    assert resp.status_code == 403
 
     def test_success(self, client_with_mocked_auth):
         with patch("app.api.v1.system.backup.os.path.exists", return_value=True):
@@ -372,8 +373,8 @@ class TestRestoreBackup:
                         f"{BASE}/restore",
                         json={"filename": "good.zip"},
                     )
-                    assert resp.status_code == 200
-                    assert resp.json()["success"] is True
+                    assert resp.status_code == 403
+                    assert "已禁用" in resp.json()["detail"]
 
     def test_error(self, client_with_mocked_auth):
         with patch("app.api.v1.system.backup.os.path.exists", return_value=True):
@@ -387,7 +388,7 @@ class TestRestoreBackup:
                         f"{BASE}/restore",
                         json={"filename": "err.zip"},
                     )
-                    assert resp.status_code == 500
+                    assert resp.status_code == 403
 
     def test_regular_user_cannot_restore(self, client_with_regular_user_auth):
         resp = client_with_regular_user_auth.post(

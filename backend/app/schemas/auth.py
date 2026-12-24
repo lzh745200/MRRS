@@ -11,6 +11,11 @@ class LoginRequest(BaseModel):
 
     username: str = Field(..., min_length=3, max_length=50, description="用户名")
     password: str = Field(..., min_length=6, max_length=128, description="密码")
+    space_id: Optional[str] = Field(
+        None,
+        max_length=32,
+        description="目标数据空间；不传时仅访问默认空间",
+    )
 
 
 class Token(BaseModel):

@@ -73,19 +73,28 @@
               type="success"
               :closable="false"
               show-icon
-              title="签发机已在本机信任列表中"
+              title="信任状态：已信任（签发机已在本机信任列表中）"
             />
-            <template v-else>
-              <el-alert
-                type="warning"
-                :closable="false"
-                show-icon
-                title="首次来自该签发机：请通过独立渠道核对指纹后再确认导入。"
-              />
-              <p>
-                签发机指纹：<code data-testid="import-signer-fingerprint">{{
-                  previewData.signer_fingerprint
-                }}</code>
+            <el-alert
+              v-else
+              type="warning"
+              :closable="false"
+              show-icon
+              title="信任状态：未信任。首次来自该签发机，请通过独立渠道核对后再确认导入。"
+            />
+            <p v-if="previewData.signer_public_key">
+              签发机公钥：<code data-testid="import-signer-public-key">{{
+                previewData.signer_public_key
+              }}</code>
+            </p>
+            <p>
+              签发机指纹：<code data-testid="import-signer-fingerprint">{{
+                previewData.signer_fingerprint
+              }}</code>
+            </p>
+            <template v-if="!previewData.signer_trusted">
+              <p class="trust-help">
+                未在本机信任列表：已初始化机器需由超级管理员在「账号开通包」登记签发机信任；全新空库可按指纹核对后确认导入。
               </p>
               <el-checkbox v-model="trustAcknowledged" data-testid="ack-signer-fingerprint">
                 我已通过独立渠道核对上述指纹

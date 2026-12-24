@@ -223,6 +223,14 @@ def _assert_user_org_reachable(db: Session, current_user, target_user, *, action
     assert_org_reachable(db, current_user, target_org_id, action=action)
 
 
+def _assert_not_shadow_target(current_user, target_user, action: str) -> None:
+    """统一拒绝通过用户管理入口操作系统预留的影子本地超级管理员。"""
+    from app.core.space_admin_guard import assert_not_shadow_local_admin
+    from app.core.space_context import get_current_space_id
+
+    assert_not_shadow_local_admin(get_current_space_id(), current_user, target_user, action)
+
+
 def _require_admin_user(current_user=Depends(get_current_user)):  # noqa: B008 - FastAPI 依赖
     """路由级管理员校验依赖（供带缓存装饰器的静态选项端点使用）。
 
@@ -401,6 +409,16 @@ async def list_users(
         for mc in mc_records:
             machine_codes[mc.user_id] = mc.machine_code
 
+    # 恢复出来的数据空间会带一个保留的本地超级管理员代理行。列表接口只读地
+    # 暴露该标记，让前端能标识并隐藏其管理入口；服务端各写入口已有统一守卫，
+    # 此字段不授予任何权限，也不能被客户端提交。
+    from app.core.space_admin_guard import is_shadow_local_admin
+    from app.core.space_context import get_current_space_id
+
+    shadow_admin_ids = {
+        u.id for u in users if is_shadow_local_admin(get_current_space_id(), u)
+    }
+
     return ok_list(
         items=[
             {
@@ -424,6 +442,7 @@ async def list_users(
                 "created_at": u.created_at.isoformat() if u.created_at else None,
                 "machine_code": machine_codes.get(u.id),
                 "permission_pack_id": u.permission_pack_id,
+                "is_shadow_local_admin": u.id in shadow_admin_ids,
             }
             for u in users
         ],
@@ -593,6 +612,7 @@ async def get_user(user_id: int, current_user=Depends(get_current_user), db: Ses
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise NotFoundException("用户不存在")
+    _assert_not_shadow_target(current_user, user, "查看该用户详情")
     # H4 补口（跨组织越权读取）：非本人查看详情时目标用户须在自身组织子树内
     # （与 update/delete/permissions/reset-password 同口径）。原实现只查角色级
     # admin，部门级 admin 可通过遍历 id 读取他组织用户详情（手机号/邮箱/组织）。
@@ -765,6 +785,7 @@ async def update_user(
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise NotFoundException("用户不存在")
+    _assert_not_shadow_target(current_user, user, "修改该用户")
 
     update_fields = data.model_dump(exclude_unset=True)
 
@@ -846,6 +867,7 @@ async def delete_user(user_id: int, current_user=Depends(get_current_user), db: 
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise NotFoundException("用户不存在")
+    _assert_not_shadow_target(current_user, user, "删除该用户")
 
     # 提权收敛：仅 super_admin 可删除 super_admin 账号
     _assert_can_manage_super_admin(current_user, target=user)
@@ -891,6 +913,7 @@ async def update_user_permissions(
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise NotFoundException("用户不存在")
+    _assert_not_shadow_target(current_user, user, "管理该用户权限")
 
     # 不能修改自己的权限（避免误操作导致失去管理权限）
     if user.id == current_user.id and data.role and data.role not in ["admin", "super_admin"]:
@@ -1013,13 +1036,35 @@ async def admin_reset_password(
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise NotFoundException("用户不存在")
+    _assert_not_shadow_target(current_user, user, "重置该用户密码")
 
-    # 提权收敛：仅 super_admin 可重置 super_admin 账号的密码，
-    # 否则部门级管理员可直接接管超级管理员账号（改密 + 吊销其全部令牌）
-    _assert_can_manage_super_admin(current_user, target=user)
+    # v1.19.12：管理员重置密码只服务普通账号，不能重置任何超级管理员
+    # （即便是 super_admin 调用者）；跨组织一律拒绝，按组织 ID 精确相等判断，
+    # 无组织安装场景允许 NULL == NULL，但绝不放行 NULL 与其他组织比较。
+    from app.utils.audit_logger import AuditLogger
 
-    # H4：跨组织越权守卫（重置他组织用户密码属越权接管）
-    _assert_user_org_reachable(db, current_user, user, action="重置该用户密码")
+    target_org = getattr(user, "organization_id", None)
+    actor_org = getattr(current_user, "organization_id", None)
+    deny_reason = None
+    if _is_super_admin_account(user):
+        deny_reason = "不允许重置超级管理员密码"
+    elif target_org != actor_org:
+        deny_reason = "仅允许重置本组织用户的密码"
+    if deny_reason is not None:
+        AuditLogger.log(
+            action="admin_reset_password_denied",
+            user_id=getattr(current_user, "id", None),
+            username=getattr(current_user, "username", ""),
+            resource_type="user",
+            resource_id=user_id,
+            details={
+                "target_username": getattr(user, "username", ""),
+                "target_organization_id": target_org,
+                "actor_organization_id": actor_org,
+                "reason": deny_reason,
+            },
+        )
+        raise HTTPException(status_code=403, detail=deny_reason)
 
     from app.core.security import PasswordPolicy
 
@@ -1033,6 +1078,10 @@ async def admin_reset_password(
     user.hashed_password = get_password_hash(data.new_password)
     user.revoke_all_tokens()
     user.must_change_password = True
+    # 复用唯一锁定管理入口：清失败计数、锁定截止与相关缓存。
+    from app.services.lockout_service import get_lockout_service
+
+    get_lockout_service().clear(user, db)
     # 2026-11-21 修复（审计 P0）：重置即"新凭据"，必须清掉初始凭据有效期。
     # 另外 expire_provisioned_credentials 会把"过期且仍待改密"的账号停用；
     # 若只清有效期不恢复 is_active，用户重置后仍被登录口拦下（403/停用），
@@ -1045,10 +1094,13 @@ async def admin_reset_password(
     if _expired and not user.is_active:
         user.is_active = True
     safe_commit(db)
+    # 正常管理员重置成功后仍尝试消费离线重置通知；仅默认空间同 id/用户名/
+    # nonce 匹配才会写 consumed，任何写失败都不影响已经提交的密码修改。
+    from app.services.reset_notice import notify_password_changed
+
+    notify_password_changed(user)
 
     # 批次 3（危险操作强制审计）：管理员重置他人密码 = 账号接管级操作
-    from app.utils.audit_logger import AuditLogger
-
     AuditLogger.log(
         action="admin_reset_password",
         user_id=getattr(current_user, "id", None),
@@ -1057,7 +1109,6 @@ async def admin_reset_password(
         resource_id=user_id,
         details={"target_username": user.username, "forced_change": True},
     )
-
     return {"code": 200, "message": "密码重置成功"}
 
 
@@ -1077,6 +1128,7 @@ async def unlock_user(
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise NotFoundException("用户不存在")
+    _assert_not_shadow_target(current_user, user, "解锁该用户账号")
 
     # 提权收敛 + 跨组织守卫：解锁属可中断他人在途登录流程的写操作，
     # 部门级管理员不得解锁 super_admin 或他组织用户（与重置密码同口径）。
@@ -1108,6 +1160,7 @@ async def change_password(
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise NotFoundException("用户不存在")
+    _assert_not_shadow_target(current_user, user, "修改该用户密码")
 
     if not current_user.is_superuser and user_id != current_user.id:
         raise AuthenticationException("无权修改其他用户密码")
@@ -1139,7 +1192,9 @@ async def change_password(
     # 且用户已改过密码也无从自救（改密/重置都不清该字段的旧实现见审计 P0）。
     user.credential_expires_at = None
     safe_commit(db)
+    from app.services.reset_notice import notify_password_changed
 
+    notify_password_changed(user)
     # 清理自动生成的管理员密码临时文件（admin_pwd_*.txt）
     if user.username == "admin":
         try:
@@ -1193,6 +1248,7 @@ async def upload_avatar(
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise NotFoundException("用户不存在")
+    _assert_not_shadow_target(current_user, user, "修改该用户头像")
 
     # 校验文件类型 — 必须有 Content-Type 且为允许的图片格式
     allowed_types = {"image/jpeg", "image/png", "image/gif", "image/webp"}

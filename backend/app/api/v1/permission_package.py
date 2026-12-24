@@ -8,7 +8,8 @@
 
 import logging
 import os
-from typing import Optional
+from pathlib import Path
+from typing import Optional, cast
 
 from fastapi import APIRouter, Form, Depends, File, Header, HTTPException, Request, UploadFile, Body
 from fastapi.responses import FileResponse, JSONResponse
@@ -89,7 +90,7 @@ def _resolve_local_machine_code() -> str:
         return ""
 
 
-def _client_is_loopback(request: Request) -> bool:
+def _client_is_loopback(request: Optional[Request]) -> bool:
     """判断请求是否来自本机回环地址（基于 TCP 对端地址，不信任可伪造头）。"""
     client = getattr(request, "client", None)
     host = getattr(client, "host", None) if client else None
@@ -119,6 +120,74 @@ def _resolve_package_upload_path(file_name: str) -> str:
     return file_path
 
 
+def _audit_package_confirm(
+    current_user: Optional[User],
+    request: Optional[Request],
+    *,
+    success: bool,
+    reason: str,
+    file_name: str,
+    mode: Optional[str],
+) -> None:
+    """记录权限包确认导入审计（仅记录文件名/模式/结果码，不记录路径或口令）。"""
+    try:
+        from app.utils.audit_logger import AuditAction, AuditLevel, AuditLogger
+
+        ip_address = None
+        client = getattr(request, "client", None) if request is not None else None
+        host = getattr(client, "host", None) if client is not None else None
+        if isinstance(host, str) and host:
+            ip_address = host
+        AuditLogger.log_safely(
+            AuditAction.PACKAGE_IMPORT,
+            user_id=getattr(current_user, "id", None),
+            username=getattr(current_user, "username", None),
+            resource_type="permission_package",
+            resource_id=(file_name or "")[:100],
+            details={
+                "success": bool(success),
+                "reason": reason,
+                "mode": mode or "overwrite",
+            },
+            level=AuditLevel.INFO if success else AuditLevel.WARNING,
+            ip_address=ip_address,
+        )
+    except Exception:  # pragma: no cover - 审计失败不影响响应
+        logger.warning("记录权限包确认审计失败", exc_info=True)
+
+
+def _materialize_confirm_package(
+    file_path: str, password: Optional[str]
+) -> tuple[str, Optional[Path]]:
+    """确认导入前准备可读包路径：明文直接用；加密包需口令并解密到私有临时区。
+
+    预览阶段上传路径只保留密文，因此 confirm 必须再次提供口令。临时目录
+    （0700，文件 0600）由调用方在 finally 中清理。
+    """
+    from app.utils.package_crypto import decrypt_bytes, looks_encrypted
+
+    try:
+        with open(file_path, "rb") as f:
+            raw = f.read()
+    except OSError:
+        raise HTTPException(status_code=404, detail="导入文件不存在，请重新上传") from None
+    if not looks_encrypted(raw):
+        return file_path, None
+    if not password:
+        raise HTTPException(
+            status_code=400,
+            detail="加密权限包确认导入需要提供包口令，请填写导出时设置的密码",
+        )
+    try:
+        plaintext = decrypt_bytes(raw, password)
+    except Exception:
+        raise HTTPException(status_code=400, detail="密码错误或包已损坏") from None
+    from app.core.private_tmp import create_private_temp_file
+
+    temp_dir, temp_file = create_private_temp_file(plaintext)
+    return str(temp_file), temp_dir
+
+
 async def _optional_current_user(
     request: Request,
     db: Session = Depends(get_db),
@@ -144,11 +213,11 @@ async def _optional_current_user(
     try:
         from fastapi.security import HTTPAuthorizationCredentials
 
-        return await get_current_user(
+        return cast(Optional[User], await get_current_user(
             credentials=HTTPAuthorizationCredentials(scheme="Bearer", credentials=token),
             db=db,
             request=request,
-        )
+        ))
     except HTTPException:
         # v1.18.47：**带了凭证但校验失败**（过期/被吊销/token_version 变更/需改密/禁用）
         # 必须如实上报 401/403。旧实现一律 return None，于是已登录的管理员在令牌失效后
@@ -240,6 +309,7 @@ def export_permission_package(
         description=body.description if body else None,
         role_names=body.role_names if body else None,
         bind_machine_code=bool(getattr(body, "bind_machine_code", False)) if body else False,
+        exporter=current_user,
     )
     if not result.get("success"):
         raise HTTPException(status_code=500, detail=result.get("message", "导出失败"))
@@ -324,8 +394,6 @@ async def import_permission_package(
         result = service.import_package(
             file_path, password=password, current_machine_code=_machine_code
         )
-        # M3：service 不落明文盘；加密包预览成功时经 _decrypted_bytes 交回内存明文
-        decrypted = result.pop("_decrypted_bytes", None) if isinstance(result, dict) else None
 
         # S4(b)：预览 success:false（校验和不匹配/机器码不符/密码错误等）→ 删除上传
         # 文件，所有拒绝路径零磁盘残留，杜绝绕过预览直接 POST /confirm/{file_name}。
@@ -333,10 +401,8 @@ async def import_permission_package(
             _safe_unlink(file_path)
             return JSONResponse(content=result)
 
-        # 预览成功且为加密包：将内存明文写回保存路径，供 /confirm 两步导入复用
-        if decrypted is not None:
-            with open(file_path, "wb") as f:
-                f.write(decrypted)
+        # 加密包预览成功也绝不在上传路径落明文：上传文件保持密文，
+        # 确认导入时由 /confirm 重新要求口令并解密到私有临时区（用完即删）。
 
         # 契约：返回服务端保存的文件名，前端两步导入（import → confirm）必需。
         # 旧版前端缺陷即因响应缺失该字段导致 confirm 永不执行、导入不落库。
@@ -383,55 +449,91 @@ def confirm_import_permission_package(
     `legacy_privileges_skipped` 给出跳过数量并在 `warnings` 中说明；只有管理员
     传 `true` 才恢复 1.0 的账号级恢复行为。
     """
-    # SEC-1：确认阶段会重写全库 RBAC，故非超管调用者只允许「收敛后的导入」
-    allow_privileged = _assert_package_import_principal(request, current_user, db)
-
-    # 产品边界：遗留权限恢复会改写 users.role/data_scope，仅管理员可显式开启。
-    if apply_legacy_privileges and not is_admin(current_user):
-        raise HTTPException(
-            status_code=403,
-            detail="仅管理员可启用遗留权限恢复（apply_legacy_privileges）",
-        )
-
-    # 已登录管理员确认导入会重写全库 RBAC，必须二次确认；
-    # 匿名 pristine 首装路径没有密码可验，沿用原有 loopback 门禁。
-    if current_user is not None:
-        from app.api.v1.deps import verify_confirm_password_value
-
-        verify_confirm_password_value(request, confirm_password, current_user)
-
-    # 路径遍历防护：净化 file_name（历史缺陷可致任意文件删除）
-    file_path = _resolve_package_upload_path(file_name)
-
-    if not os.path.exists(file_path):
-        raise HTTPException(status_code=404, detail="导入文件不存在，请先通过 /import 上传")
-
-    # P2：权限包查重（确认阶段才拦，避免预览就被挡）
-    checksum = assert_not_duplicate(db, file_path, force=force)
-
-    service = PermissionPackageService(db)
+    mode = getattr(body, "mode", None)
+    password = getattr(body, "password", None)
+    overwrite_existing = getattr(body, "overwrite_existing", True)
     try:
+        # SEC-1：确认阶段会重写全库 RBAC，故非超管调用者只允许「收敛后的导入」
+        allow_privileged = _assert_package_import_principal(request, current_user, db)
+
+        # 产品边界：遗留权限恢复会改写 users.role/data_scope，仅管理员可显式开启。
+        if apply_legacy_privileges and not is_admin(current_user):
+            raise HTTPException(
+                status_code=403,
+                detail="仅管理员可启用遗留权限恢复（apply_legacy_privileges）",
+            )
+
+        # 已登录管理员确认导入会重写全库 RBAC，必须二次确认；
+        # 匿名 pristine 首装路径没有密码可验，沿用原有 loopback 门禁。
+        if current_user is not None:
+            from app.api.v1.deps import verify_confirm_password_value
+
+            # 路由处理函数中 request 始终由 FastAPI 注入真实 Request；cast 仅用于类型收敛。
+            verify_confirm_password_value(cast(Request, request), confirm_password, current_user)
+
+        # 路径遍历防护：净化 file_name（历史缺陷可致任意文件删除）
+        file_path = _resolve_package_upload_path(file_name)
+
+        if not os.path.exists(file_path):
+            raise HTTPException(status_code=404, detail="导入文件不存在，请先通过 /import 上传")
+    except HTTPException:
+        _audit_package_confirm(
+            current_user, request, success=False, reason="request_rejected",
+            file_name=file_name, mode=mode,
+        )
+        raise
+
+    work_path = file_path
+    temp_dir = None
+    try:
+        # 加密包上传目录只留密文：confirm 需重新提供口令并解密到私有临时区。
+        work_path, temp_dir = _materialize_confirm_package(file_path, password)
+        # P2：权限包查重（确认阶段才拦，避免预览就被挡）
+        checksum = assert_not_duplicate(db, work_path, force=force)
+
+        service = PermissionPackageService(db)
         result = service.confirm_import(
-            file_path,
-            overwrite_existing=body.overwrite_existing,
-            mode=body.mode,
+            work_path,
+            overwrite_existing=overwrite_existing,
+            mode=mode,
             allow_privileged=allow_privileged,
             caller=current_user,
             apply_legacy_privileges=apply_legacy_privileges,
         )
+    except HTTPException:
+        _audit_package_confirm(
+            current_user, request, success=False, reason="request_rejected",
+            file_name=file_name, mode=mode,
+        )
+        raise
+    except Exception:
+        # 非预期异常：留审计后原样上抛（由框架转 500；不内插异常原文）
+        _audit_package_confirm(
+            current_user, request, success=False, reason="unexpected_error",
+            file_name=file_name, mode=mode,
+        )
+        raise
     finally:
-        # Clean up the uploaded file after import (success or failure)
-        try:
-            if os.path.exists(file_path):
-                os.unlink(file_path)
-        except OSError:
-            pass
+        # 清理解密临时目录与上传文件（成功/失败/异常均无残留）
+        if temp_dir is not None:
+            from app.core.private_tmp import remove_private_temp
+
+            remove_private_temp(temp_dir)
+        _safe_unlink(file_path)
 
     if not result.get("success"):
-        # S4：完整性校验失败属用户可纠正的错误 → 400（区别于服务端 500）
-        if result.get("integrity_failed"):
-            raise HTTPException(status_code=400, detail=result.get("message", "内容校验失败"))
-        raise HTTPException(status_code=500, detail=result.get("message", "导入失败"))
+        reason = str(
+            result.get("error_code")
+            or ("integrity_failed" if result.get("integrity_failed") else "confirm_failed")
+        )
+        _audit_package_confirm(
+            current_user, request, success=False, reason=reason,
+            file_name=file_name, mode=mode,
+        )
+        status_code = result.get("status_code")
+        if not isinstance(status_code, int) or not (400 <= status_code <= 599):
+            status_code = 422 if result.get("integrity_failed") else 500
+        raise HTTPException(status_code=status_code, detail=result.get("message", "导入失败"))
 
     # 短期项 7（2026-11-01）：业务指标 —— 权限包确认导入次数进 /system/metrics
     from app.core import business_metrics
@@ -457,6 +559,10 @@ def confirm_import_permission_package(
         user_id=getattr(current_user, "id", None),
         username=getattr(current_user, "username", ""),
         file_name=file_name,
+    )
+    _audit_package_confirm(
+        current_user, request, success=True, reason="ok",
+        file_name=file_name, mode=mode,
     )
 
     return JSONResponse(content=result)

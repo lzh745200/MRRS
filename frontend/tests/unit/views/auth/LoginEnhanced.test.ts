@@ -141,7 +141,7 @@ describe('LoginEnhanced.vue', () => {
     ;(w.vm as any).username = 'admin'
     ;(w.vm as any).password = 'pass123'
     await (w.vm as any).handleLogin()
-    expect(mockLogin).toHaveBeenCalledWith('admin', 'pass123')
+    expect(mockLogin).toHaveBeenCalledWith('admin', 'pass123', 'default')
     expect(mockPushSafe).toHaveBeenCalledWith('/dashboard')
   })
 
@@ -395,394 +395,6 @@ describe('LoginEnhanced.vue', () => {
     await w.find('input#login-password').setValue('Secret#2026')
     expect(vm.password).toBe('Secret#2026')
     w.unmount()
-  })
-
-  it('el-dialog 关闭（update:modelValue）→ 关闭导入对话框', async () => {
-    const w = mount(LoginEnhanced, {
-      global: {
-        stubs: {
-          'el-dialog': {
-            name: 'ElDialog',
-            template: '<div class="el-dialog-stub"><slot /><slot name="footer" /></div>',
-            emits: ['update:modelValue'],
-          },
-          'el-button': {
-            name: 'ElButton',
-            template: '<button @click="$emit(\'click\')"><slot /></button>',
-            emits: ['click'],
-          },
-        },
-      },
-    })
-    await flushPromises()
-    const vm = w.vm as any
-    vm.permissionImportVisible = true
-    await nextTick()
-    const dialog = w.findComponent({ name: 'ElDialog' })
-    dialog.vm.$emit('update:modelValue', false)
-    await nextTick()
-    expect(vm.permissionImportVisible).toBe(false)
-  })
-
-  it('导入对话框：点击取消按钮关闭', async () => {
-    const w = mount(LoginEnhanced, {
-      global: {
-        stubs: {
-          'el-dialog': {
-            name: 'ElDialog',
-            template: '<div class="el-dialog-stub"><slot /><slot name="footer" /></div>',
-            emits: ['update:modelValue'],
-          },
-          'el-button': {
-            name: 'ElButton',
-            template: '<button @click="$emit(\'click\')"><slot /></button>',
-            emits: ['click'],
-          },
-        },
-      },
-    })
-    await flushPromises()
-    const vm = w.vm as any
-    vm.permissionImportVisible = true
-    await nextTick()
-    const cancelBtn = w.findAll('button').find((b) => b.text().includes('取消'))
-    expect(cancelBtn).toBeTruthy()
-    await cancelBtn!.trigger('click')
-    await nextTick()
-    expect(vm.permissionImportVisible).toBe(false)
-  })
-
-  it('跳转辅助函数', async () => {
-    const w = await mountComp()
-    const vm = w.vm as any
-    vm.goToForgotPassword()
-    expect(mockPushSafe).toHaveBeenCalledWith('/forgot-password')
-    vm.goToAccountPackageImport()
-    expect(mockPushSafe).toHaveBeenCalledWith('/account-package-import')
-    vm.goToMachineCode()
-    expect(mockPushSafe).toHaveBeenCalledWith('/get-machine-code')
-  })
-
-  it('openPermissionImport 打开对话框', async () => {
-    const w = await mountComp()
-    const vm = w.vm as any
-    vm.openPermissionImport()
-    expect(vm.permissionImportVisible).toBe(true)
-  })
-
-  it('权限包文件：非zip → 报错并清空', async () => {
-    const w = await mountComp()
-    const vm = w.vm as any
-    vm.onPermissionFileChange({ raw: { name: 'pkg.txt', type: 'text/plain' } })
-    expect(ElMessage.error).toHaveBeenCalledWith('仅支持 .zip 格式的权限配置包')
-    expect(vm.permissionFile).toBeNull()
-  })
-
-  it('权限包文件：无 raw → 直接返回', async () => {
-    const w = await mountComp()
-    const vm = w.vm as any
-    vm.onPermissionFileChange({ raw: undefined })
-    expect(vm.permissionFile).toBeNull()
-  })
-
-  it('权限包文件：zip → 记录文件', async () => {
-    const w = await mountComp()
-    const vm = w.vm as any
-    const file = { name: 'pkg.zip', type: 'application/zip' }
-    vm.onPermissionFileChange({ raw: file })
-    expect(vm.permissionFile?.name).toBe('pkg.zip')
-    expect(vm.permissionFile?.type).toBe('application/zip')
-  })
-
-  it('权限包移除 → 清空文件', async () => {
-    const w = await mountComp()
-    const vm = w.vm as any
-    vm.permissionFile = { name: 'pkg.zip' }
-    vm.onPermissionFileRemove()
-    expect(vm.permissionFile).toBeNull()
-  })
-
-  it('权限包导入：无文件 → 直接返回', async () => {
-    const w = await mountComp()
-    const vm = w.vm as any
-    await vm.handlePermissionImport()
-    expect(mockPost).not.toHaveBeenCalled()
-  })
-
-  it('权限包导入：预览成功（saved_file_name 契约字段）+ 确认成功', async () => {
-    mockPost
-      .mockResolvedValueOnce({
-        success: true,
-        saved_file_name: 'pkg_saved.zip',
-        message: '预览通过',
-      })
-      .mockResolvedValueOnce({ success: true, message: '应用完成' })
-    const w = await mountComp()
-    const vm = w.vm as any
-    const file = new File(['zip-bytes'], 'pkg.zip', { type: 'application/zip' })
-    vm.permissionFile = file
-    await vm.handlePermissionImport()
-    // 导入调用：post('/permission-packages/import', formData) — FormData 原样作为第 2 参，无手动 multipart Content-Type
-    expect(mockPost).toHaveBeenCalledWith('/permission-packages/import', expect.any(FormData))
-    const importCall = mockPost.mock.calls[0]
-    expect(importCall).toHaveLength(2) // (url, formData) — 没有额外的 headers 参数
-    expect((importCall[1] as FormData).get('file')).toBe(file)
-    // 确认调用：post('/permission-packages/confirm/{file_name}', { overwrite_existing: true })
-    expect(mockPost).toHaveBeenCalledWith('/permission-packages/confirm/pkg_saved.zip', {
-      overwrite_existing: true,
-    })
-    expect(ElMessage.success).toHaveBeenCalledWith('权限包已导入,请重新登录查看权限')
-    expect(vm.permissionImportVisible).toBe(false)
-    expect(vm.permissionFile).toBeNull()
-    expect(vm.permissionImporting).toBe(false)
-  })
-
-  it('权限包导入：确认返回 warnings 时用 warning 提示缺失账号', async () => {
-    mockPost
-      .mockResolvedValueOnce({ success: true, saved_file_name: 'pkg_saved.zip' })
-      .mockResolvedValueOnce({
-        success: true,
-        warnings: ['用户 fqs001 不存在，已跳过'],
-      })
-    const w = await mountComp()
-    const vm = w.vm as any
-    vm.permissionFile = new File(['zip-bytes'], 'pkg.zip', { type: 'application/zip' })
-    await vm.handlePermissionImport()
-    expect(ElMessage.warning).toHaveBeenCalledWith('用户 fqs001 不存在，已跳过')
-    expect(vm.permissionImportVisible).toBe(false)
-  })
-
-  it('权限包导入：后端未返回文件名时回退本地文件名执行确认（T08 回归）', async () => {
-    mockPost
-      .mockResolvedValueOnce({ success: true, message: '预览通过' }) // 无 saved_file_name/file_name
-      .mockResolvedValueOnce({ success: true, message: '应用完成' })
-    const w = await mountComp()
-    const vm = w.vm as any
-    vm.permissionFile = { name: 'local-fallback.zip' }
-    await vm.handlePermissionImport()
-    expect(mockPost).toHaveBeenNthCalledWith(2, '/permission-packages/confirm/local-fallback.zip', {
-      overwrite_existing: true,
-    })
-    expect(ElMessage.success).toHaveBeenCalled()
-  })
-
-  it('权限包导入：预览成功（code=200，file_name 别名）但确认失败', async () => {
-    mockPost
-      .mockResolvedValueOnce({ code: 200, file_name: 'pkg.zip' })
-      .mockResolvedValueOnce({ success: false, message: '覆盖失败' })
-    const w = await mountComp()
-    const vm = w.vm as any
-    vm.permissionFile = { name: 'pkg.zip' }
-    await vm.handlePermissionImport()
-    expect(ElMessage.error).toHaveBeenCalledWith('覆盖失败')
-  })
-
-  it('权限包导入：预览失败 → 展示预览错误', async () => {
-    mockPost.mockResolvedValueOnce({ success: false, message: '文件损坏' })
-    const w = await mountComp()
-    const vm = w.vm as any
-    vm.permissionFile = { name: 'pkg.zip' }
-    await vm.handlePermissionImport()
-    expect(ElMessage.error).toHaveBeenCalledWith('文件损坏')
-  })
-
-  it('权限包导入：预览失败仅带 detail → 展示 detail', async () => {
-    mockPost.mockResolvedValueOnce({ success: false, detail: '压缩包结构不合法' })
-    const w = await mountComp()
-    const vm = w.vm as any
-    vm.permissionFile = { name: 'pkg.zip' }
-    await vm.handlePermissionImport()
-    expect(ElMessage.error).toHaveBeenCalledWith('压缩包结构不合法')
-  })
-
-  it('权限包导入：无后端文件名 → 回退本地文件名继续确认（T08 修复语义）', async () => {
-    mockPost
-      .mockResolvedValueOnce({ success: true, message: '预览通过' })
-      .mockResolvedValueOnce({ success: true, message: '应用完成' })
-    const w = await mountComp()
-    const vm = w.vm as any
-    vm.permissionFile = { name: 'pkg.zip' }
-    await vm.handlePermissionImport()
-    // 回退本地文件名执行确认，不再停留在预览
-    expect(mockPost).toHaveBeenNthCalledWith(2, '/permission-packages/confirm/pkg.zip', {
-      overwrite_existing: true,
-    })
-    expect(ElMessage.success).toHaveBeenCalledWith('权限包已导入,请重新登录查看权限')
-  })
-
-  it('权限包导入：接口异常 → 记录日志并提示', async () => {
-    mockPost.mockRejectedValue({ message: 'timeout' })
-    const w = await mountComp()
-    const vm = w.vm as any
-    vm.permissionFile = { name: 'pkg.zip' }
-    await vm.handlePermissionImport()
-    expect(logError).toHaveBeenCalled()
-    expect(ElMessage.error).toHaveBeenCalledWith('timeout')
-  })
-
-  it('权限包导入：接口异常带 detail → 优先 detail', async () => {
-    mockPost.mockRejectedValue({ response: { data: { detail: '服务端拒绝' } } })
-    const w = await mountComp()
-    const vm = w.vm as any
-    vm.permissionFile = { name: 'pkg.zip' }
-    await vm.handlePermissionImport()
-    expect(ElMessage.error).toHaveBeenCalledWith('服务端拒绝')
-  })
-
-  it('权限包导入：本机已存在账号 → 提示先由管理员登录创建账号', async () => {
-    mockPost.mockRejectedValue({
-      response: { data: { detail: '系统已存在账号；请在系统管理中登录管理员账号后再导入权限包' } },
-    })
-    const w = await mountComp()
-    const vm = w.vm as any
-    vm.permissionFile = { name: 'pkg.zip' }
-    await vm.handlePermissionImport()
-    expect(ElMessage.error).toHaveBeenCalledWith(
-      '本机已有账号，权限包需由管理员登录后导入；请让管理员在「系统管理 → 组织与权限 → 用户与系统角色」中先为您创建账号。'
-    )
-  })
-
-  it('权限包导入：预览响应为 undefined → 默认失败分支', async () => {
-    mockPost.mockResolvedValueOnce(undefined)
-    const w = await mountComp()
-    const vm = w.vm as any
-    vm.permissionFile = { name: 'pkg.zip' }
-    await vm.handlePermissionImport()
-    expect(ElMessage.error).toHaveBeenCalledWith('权限包验证失败')
-  })
-
-  it('权限包导入：确认接口 code=200 → 导入成功', async () => {
-    mockPost
-      .mockResolvedValueOnce({ success: true, file_name: 'pkg.zip' })
-      .mockResolvedValueOnce({ code: 200, message: 'ok' })
-    const w = await mountComp()
-    const vm = w.vm as any
-    vm.permissionFile = { name: 'pkg.zip' }
-    await vm.handlePermissionImport()
-    expect(ElMessage.success).toHaveBeenCalledWith('权限包已导入,请重新登录查看权限')
-  })
-
-  it('权限包导入：确认响应为空 → 默认失败文案', async () => {
-    mockPost
-      .mockResolvedValueOnce({ success: true, file_name: 'pkg.zip' })
-      .mockResolvedValueOnce(undefined)
-    const w = await mountComp()
-    const vm = w.vm as any
-    vm.permissionFile = { name: 'pkg.zip' }
-    await vm.handlePermissionImport()
-    expect(ElMessage.error).toHaveBeenCalledWith('权限包应用失败')
-  })
-
-  it('权限包导入：确认失败仅带 detail → 展示 detail', async () => {
-    mockPost
-      .mockResolvedValueOnce({ success: true, file_name: 'pkg.zip' })
-      .mockResolvedValueOnce({ success: false, detail: '版本冲突' })
-    const w = await mountComp()
-    const vm = w.vm as any
-    vm.permissionFile = { name: 'pkg.zip' }
-    await vm.handlePermissionImport()
-    expect(ElMessage.error).toHaveBeenCalledWith('版本冲突')
-  })
-
-  it('权限包导入：异常无 message → 默认文案', async () => {
-    mockPost.mockRejectedValue({})
-    const w = await mountComp()
-    const vm = w.vm as any
-    vm.permissionFile = { name: 'pkg.zip' }
-    await vm.handlePermissionImport()
-    expect(ElMessage.error).toHaveBeenCalledWith('导入权限包失败,请检查文件')
-  })
-
-  // ---- Phase E：加密包密码重试（stmts@253-268 / funcs@257 / branch@252,@271）----
-
-  it('加密包：提示输密 → 重传带 password → 确认导入成功（含 inputValidator 两侧）', async () => {
-    mockPost
-      .mockResolvedValueOnce({ success: false, message: '该权限包已加密' })
-      .mockResolvedValueOnce({ success: true, saved_file_name: 'dec.zip' })
-      .mockResolvedValueOnce({ success: true, message: '应用完成' })
-    const w = await mountComp()
-    const vm = w.vm as any
-    const file = new File(['zip'], 'pkg.zip', { type: 'application/zip' })
-    vm.permissionFile = file
-    await vm.handlePermissionImport()
-
-    expect(promptMock).toHaveBeenCalledWith(
-      '该权限包已加密，请输入导出时设置的密码：',
-      '解密密码',
-      { inputType: 'password', inputValidator: expect.any(Function) }
-    )
-    // funcs@257：inputValidator 非空 → true，空串 → 错误文案
-    const validator = promptMock.mock.calls[0][2].inputValidator as (v: string) => true | string
-    expect(validator('abc')).toBe(true)
-    expect(validator('')).toBe('密码不能为空')
-
-    // 重传：同一接口第二次调用，FormData 同时携带 file 与 password
-    expect(mockPost).toHaveBeenNthCalledWith(2, '/permission-packages/import', expect.any(FormData))
-    const fd2 = mockPost.mock.calls[1][1] as FormData
-    expect(fd2.get('file')).toBe(file)
-    expect(fd2.get('password')).toBe('pw')
-    expect(mockPost).toHaveBeenNthCalledWith(3, '/permission-packages/confirm/dec.zip', {
-      overwrite_existing: true,
-    })
-    expect(ElMessage.success).toHaveBeenCalledWith('权限包已导入,请重新登录查看权限')
-    expect(vm.permissionImporting).toBe(false)
-  })
-
-  it('加密包：prompt 取消 → 「已取消导入」并提前返回（不重传、finally 复位）', async () => {
-    promptMock.mockRejectedValueOnce('cancel')
-    // branch@252 另一侧：success 缺省但 code !== 200，且仅带 detail
-    mockPost.mockResolvedValueOnce({ code: 500, detail: '加密包需要密码' })
-    const w = await mountComp()
-    const vm = w.vm as any
-    vm.permissionFile = { name: 'pkg.zip' }
-    await vm.handlePermissionImport()
-    expect(ElMessage.error).toHaveBeenCalledWith('已取消导入')
-    expect(mockPost).toHaveBeenCalledTimes(1)
-    expect(vm.permissionImporting).toBe(false)
-  })
-
-  it('加密包：prompt 返回空 value → password 以空串上传（branch@261 || 假侧），重传仍失败则提示', async () => {
-    promptMock.mockResolvedValueOnce({ value: undefined })
-    mockPost
-      .mockResolvedValueOnce({ success: false, message: '已加密' })
-      .mockResolvedValueOnce({ success: false, message: '密码错误' })
-    const w = await mountComp()
-    const vm = w.vm as any
-    vm.permissionFile = { name: 'pkg.zip' }
-    await vm.handlePermissionImport()
-    expect((mockPost.mock.calls[1][1] as FormData).get('password')).toBe('')
-    // 任务#28 缺陷1修复：else 分支改读 _body（加密包重传后的响应），
-    // 因此展示的是重传返回的真实错误「密码错误」，而不再误显首次的「已加密」。
-    expect(ElMessage.error).toHaveBeenCalledWith('密码错误')
-    expect(ElMessage.success).not.toHaveBeenCalled()
-  })
-
-  it('加密包：重传响应为 null → _body 走 `r2 || {}` 右侧兜底（branch@263）', async () => {
-    mockPost
-      .mockResolvedValueOnce({ success: false, message: '已加密' })
-      .mockResolvedValueOnce(null) // r2 为 falsy → _body = {}
-    const w = await mountComp()
-    const vm = w.vm as any
-    vm.permissionFile = { name: 'pkg.zip' }
-    await vm.handlePermissionImport()
-    // _body = {} → success2 为假，即使 savedFileName 有值也不发确认请求
-    expect(mockPost).toHaveBeenCalledTimes(2)
-    expect(ElMessage.success).not.toHaveBeenCalled()
-    // 任务#28 缺陷1修复：else 分支读重传后的 _body；此处 _body = {}（r2 为 null 的兜底），
-    // message/detail 均缺，故落到第三操作数「权限包验证失败」（不再误显首次的「已加密」）。
-    expect(ElMessage.error).toHaveBeenCalledWith('权限包验证失败')
-    expect(vm.permissionImporting).toBe(false)
-  })
-
-  it('branch@271 末尾兜底：无 saved_file_name/file_name 且 permissionFile 无 name → 空串走验证失败分支', async () => {
-    mockPost.mockResolvedValueOnce({ success: true }) // 无任何文件名字段
-    const w = await mountComp()
-    const vm = w.vm as any
-    vm.permissionFile = {} // name 缺省 → ?. 后为 undefined → || '' 兜底
-    await vm.handlePermissionImport()
-    // savedFileName 为空 → success2 && savedFileName 假侧，不发确认请求
-    expect(mockPost).toHaveBeenCalledTimes(1)
-    expect(ElMessage.error).toHaveBeenCalledWith('权限包验证失败')
   })
 
   it('T10：登录页不渲染机器码输入框，副标题只提示账号与密码', async () => {
@@ -1055,13 +667,6 @@ describe('LoginEnhanced.vue', () => {
       expect(w.find('button[type="submit"]').exists()).toBe(true)
     })
 
-    it('登录前仍可从登录卡片底部打开“导入权限包”对话框', async () => {
-      const w = await mountComp()
-      const link = w.findAll('.login-extras .text-link').find((a) => a.text().includes('导入权限包'))!
-      await link.trigger('click')
-      expect((w.vm as any).permissionImportVisible).toBe(true)
-    })
-
     it('登录前可从登录卡片底部进入“导入账号开通包”页面', async () => {
       const w = await mountComp()
       const link = w.find('[data-testid="go-account-package-import"]')
@@ -1213,13 +818,179 @@ describe('LoginEnhanced.vue', () => {
       expect(authStorageMock.persistForAutoLogin).not.toHaveBeenCalled()
     })
   })
-})
 
-describe('LoginEnhanced.vue 权限包导入兜底分支', () => {
-  it('文件无名称 → 提示仅支持 .zip（空名兜底）', async () => {
-    const w = await mountComp()
-    const st = (w.vm as any).$.setupState
-    st.onPermissionFileChange({ raw: { name: '' } })
-    expect(ElMessage.error).toHaveBeenCalledWith('仅支持 .zip 格式的权限配置包')
+  describe('多数据空间选择（v1.19.12）', () => {
+    beforeEach(() => {
+      sessionStorage.clear()
+    })
+
+    it('公开配置返回空间列表 → 渲染选项、默认选择落盘并展示恢复默认入口', async () => {
+      mockGet.mockResolvedValueOnce({
+        data: {
+          lockout_minutes: 5,
+          max_failed_attempts: 3,
+          spaces: [
+            {
+              id: 'space-a',
+              display_name: '甲空间',
+              is_default: true,
+              status: 'active',
+              created_at: '2024-01-01T00:00:00',
+            },
+            { id: 'space-b', display_name: '乙空间', is_default: false, status: 'disabled' },
+          ],
+        },
+      })
+      const w = await mountComp()
+      const vm = w.vm as any
+      const options = w.findAll('#login-space option')
+      expect(options).toHaveLength(2)
+      expect(options[0].text()).toContain('甲空间')
+      expect(options[0].text()).toContain('（默认）')
+      expect(options[0].text()).toMatch(/·\s*active/)
+      expect(options[0].attributes('disabled')).toBeUndefined()
+      expect(options[1].text()).toContain('乙空间')
+      expect(options[1].text()).not.toContain('（默认）')
+      expect(options[1].text()).toMatch(/·\s*disabled/)
+      // 非 active/enabled/default 状态的空间选项禁用
+      expect(options[1].attributes('disabled')).toBeDefined()
+      expect(vm.selectedSpaceId).toBe('space-a')
+      expect(sessionStorage.getItem('mrrs:selected-space')).toBe('space-a')
+      // 可选字段只在后端返回字符串时带入
+      expect(vm.publicConfig.spaces[0].created_at).toBe('2024-01-01T00:00:00')
+      expect('created_at' in vm.publicConfig.spaces[1]).toBe(false)
+      expect(vm.publicConfig.spaces[1].is_default).toBe(false)
+      expect(w.find('[data-testid="restore-default-space"]').exists()).toBe(true)
+    })
+
+    it('畸形空间条目被过滤；已保存且有效的选择在加载后被保留', async () => {
+      sessionStorage.setItem('mrrs:selected-space', 'space-b')
+      mockGet.mockResolvedValueOnce({
+        data: {
+          spaces: [
+            null,
+            { id: 123, display_name: '非字符串ID' },
+            { id: '   ', display_name: '空白ID' },
+            { id: 'bad-name', display_name: 456 },
+            { id: 'space-a', display_name: '甲空间', is_default: false },
+            { id: 'space-b', display_name: '乙空间', status: 123, created_at: 456 },
+          ],
+        },
+      })
+      const w = await mountComp()
+      const vm = w.vm as any
+      expect(vm.publicConfig.spaces.map((s: any) => s.id)).toEqual(['space-a', 'space-b'])
+      expect(vm.selectedSpaceId).toBe('space-b')
+      expect(sessionStorage.getItem('mrrs:selected-space')).toBe('space-b')
+      // 非字符串 status/created_at 不写入（不臆造字段）
+      expect('status' in vm.publicConfig.spaces[1]).toBe(false)
+      expect('created_at' in vm.publicConfig.spaces[1]).toBe(false)
+      expect(w.findAll('#login-space option')).toHaveLength(2)
+    })
+
+    it('无 is_default 标记时回落到首个空间；切换空间持久化并清理待选空间', async () => {
+      sessionStorage.setItem('mrrs:pending-space', 'space-a')
+      mockGet.mockResolvedValueOnce({
+        data: {
+          spaces: [
+            { id: 'space-a', display_name: '甲空间' },
+            { id: 'space-b', display_name: '乙空间' },
+          ],
+        },
+      })
+      const w = await mountComp()
+      const vm = w.vm as any
+      expect(vm.selectedSpaceId).toBe('space-a')
+      expect(sessionStorage.getItem('mrrs:selected-space')).toBe('space-a')
+
+      // 用户切换空间 → v-model + @change(onSpaceChange) 写回选择、清掉旧待选空间
+      await w.find('#login-space').setValue('space-b')
+      expect(vm.selectedSpaceId).toBe('space-b')
+      expect(sessionStorage.getItem('mrrs:selected-space')).toBe('space-b')
+      expect(sessionStorage.getItem('mrrs:pending-space')).toBeNull()
+
+      // 恢复默认空间：没有 is_default 时回落到第一个
+      sessionStorage.setItem('mrrs:pending-space', 'space-b')
+      await w.find('[data-testid="restore-default-space"]').trigger('click')
+      expect(vm.selectedSpaceId).toBe('space-a')
+      expect(sessionStorage.getItem('mrrs:selected-space')).toBe('space-a')
+      expect(sessionStorage.getItem('mrrs:pending-space')).toBeNull()
+    })
+
+    it('is_default 空间不在首位时优先选中它；恢复默认空间回到它', async () => {
+      mockGet.mockResolvedValueOnce({
+        data: {
+          spaces: [
+            { id: 'space-x', display_name: 'X 空间' },
+            { id: 'space-y', display_name: 'Y 空间', is_default: true },
+          ],
+        },
+      })
+      const w = await mountComp()
+      const vm = w.vm as any
+      expect(vm.selectedSpaceId).toBe('space-y')
+      await w.find('#login-space').setValue('space-x')
+      expect(vm.selectedSpaceId).toBe('space-x')
+      await w.find('[data-testid="restore-default-space"]').trigger('click')
+      expect(vm.selectedSpaceId).toBe('space-y')
+      expect(sessionStorage.getItem('mrrs:selected-space')).toBe('space-y')
+    })
+
+    it('公开配置无空间或非数组 → 回落到内置默认空间，且不展示恢复默认入口', async () => {
+      mockGet.mockResolvedValueOnce({ data: { spaces: 'not-an-array' } })
+      const w = await mountComp()
+      const vm = w.vm as any
+      expect(vm.availableSpaces).toEqual([
+        { id: 'default', display_name: '默认数据空间', is_default: true },
+      ])
+      expect(vm.selectedSpaceId).toBe('default')
+      const option = w.find('#login-space option')
+      expect(option.text()).toContain('默认数据空间')
+      expect(option.text()).toContain('（默认）')
+      expect(option.text()).not.toContain('·')
+      expect(w.find('[data-testid="restore-default-space"]').exists()).toBe(false)
+    })
+
+    it('提交时选择不在可用列表中的空间 → 警告并阻止登录', async () => {
+      mockGet.mockResolvedValueOnce({
+        data: {
+          spaces: [
+            { id: 'space-a', display_name: '甲空间' },
+            { id: 'space-b', display_name: '乙空间' },
+          ],
+        },
+      })
+      const w = await mountComp()
+      const vm = w.vm as any
+      vm.username = 'admin'
+      vm.password = 'pw'
+      vm.selectedSpaceId = 'ghost-space'
+      await vm.handleLogin()
+      await nextTick()
+      expect(mockLogin).not.toHaveBeenCalled()
+      expect(w.find('.alert--warn').exists()).toBe(true)
+      expect(w.text()).toContain('请选择有效的数据空间')
+    })
+
+    it('403 且无匹配文案 → space-forbidden，并展示空间无权登录的兜底提示', async () => {
+      const w = await mountComp()
+      const vm = w.vm as any
+      expect(vm.classifyLoginFailure({ httpStatus: 403, message: '' })).toBe('space-forbidden')
+      mockLogin.mockResolvedValueOnce({ status: 'error', httpStatus: 403, message: '' })
+      vm.username = 'admin'
+      vm.password = 'pw'
+      await vm.handleLogin()
+      await nextTick()
+      expect(w.find('.alert--danger').exists()).toBe(true)
+      expect(w.text()).toContain('无权登录该数据空间')
+    })
+
+    it('点击「忘记密码？」→ 跳转 /forgot-password', async () => {
+      const w = await mountComp()
+      const link = w.findAll('a.text-link').find((a) => a.text().includes('忘记密码'))
+      expect(link).toBeTruthy()
+      await link!.trigger('click')
+      expect(mockPushSafe).toHaveBeenCalledWith('/forgot-password')
+    })
   })
 })

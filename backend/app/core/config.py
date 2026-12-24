@@ -64,6 +64,24 @@ def _get_default_exports_dir() -> str:
     return str(get_app_data_dir() / "exports").replace("\\", "/")
 
 
+def _get_default_control_dir() -> str:
+    from app.utils.paths import get_app_data_dir
+
+    return str(get_app_data_dir() / "control").replace("\\", "/")
+
+
+def _get_default_spaces_dir() -> str:
+    from app.utils.paths import get_app_data_dir
+
+    return str(get_app_data_dir() / "spaces").replace("\\", "/")
+
+
+def _get_default_pii_import_tmp_dir() -> str:
+    from app.utils.paths import get_app_data_dir
+
+    return str(get_app_data_dir() / "control" / "import-tmp").replace("\\", "/")
+
+
 class Settings(BaseSettings):
     """应用设置 - 离线单机版"""
 
@@ -78,7 +96,7 @@ class Settings(BaseSettings):
     PROJECT_NAME: str = "帮扶管理信息系统"
     # 优先从环境变量 PROJECT_VERSION 读取（Electron 从 package.json 注入），
     # 未设置时使用硬编码默认值
-    PROJECT_VERSION: str = "1.19.11"
+    PROJECT_VERSION: str = "1.19.12"
     API_PREFIX: str = "/api/v1"
     SECRET_KEY: str = ""  # 自动生成并持久化到 runtime_secrets.json（无需手动配置）
     ALGORITHM: str = "HS256"
@@ -97,6 +115,18 @@ class Settings(BaseSettings):
     # 数据库加密配置
     DB_ENCRYPTION_ENABLED: bool = False  # 默认关闭，需配合 sqlcipher3 使用
     DB_ENCRYPTION_KEY_PATH: str = "./config/db.key"
+
+    # 安装控制面与多数据空间（独立部署一期）
+    # 控制面独立 SQLite：空间注册表 / 恢复作业 / 预授权 / 复核 / 影子映射 / 密钥元数据
+    CONTROL_DATABASE_URL: str = ""
+    SPACES_DIR: str = ""
+    # 权限包解密预览私有临时区（0700，文件 0600）
+    PII_IMPORT_TMP_DIR: str = ""
+    # 麒麟离线重置通知文件（root 包装脚本写入 /opt，后端只写 consumed 标记）
+    RESET_PASSWORD_NOTICE_FILE: str = ""
+    RESET_PASSWORD_NOTICE_META: str = ""
+    RESET_PASSWORD_CONSUMED_MARKER: str = ""
+    RESET_PASSWORD_STAGING_FILE: str = ""
 
     # 字段加密密钥（用于 encrypt_field/decrypt_field）
     ENCRYPTION_KEY: str = ""  # 空字符串表示使用默认测试密钥
@@ -502,6 +532,42 @@ class Settings(BaseSettings):
                     exc,
                 )
 
+    def _resolve_control_plane_paths(self, data_dir: str) -> None:
+        """控制面/空间目录：空值按数据目录派生；相对 sqlite URL 归一到数据目录。"""
+        import os as _os
+
+        if not self.CONTROL_DATABASE_URL:
+            self.CONTROL_DATABASE_URL = (
+                "sqlite:///" + _get_default_control_dir().replace("\\", "/") + "/control.db"
+            )
+        elif self.CONTROL_DATABASE_URL.startswith("sqlite:///./"):
+            self.CONTROL_DATABASE_URL = _absolutize_sqlite_url(
+                self.CONTROL_DATABASE_URL, data_dir
+            )
+        if not self.SPACES_DIR or not _os.path.isabs(self.SPACES_DIR):
+            self.SPACES_DIR = _get_default_spaces_dir()
+        if not self.PII_IMPORT_TMP_DIR or not _os.path.isabs(self.PII_IMPORT_TMP_DIR):
+            self.PII_IMPORT_TMP_DIR = _get_default_pii_import_tmp_dir()
+        # 麒麟离线重置通知路径：部署模板（kylin.env）显式覆盖为 /opt 与
+        # /var/lib 固定路径；开发/桌面/测试环境回落到用户数据目录，避免
+        # 默认指向只读或他机固定路径。
+        if not self.RESET_PASSWORD_NOTICE_FILE or not _os.path.isabs(
+            self.RESET_PASSWORD_NOTICE_FILE
+        ):
+            self.RESET_PASSWORD_NOTICE_FILE = f"{data_dir}/reset-password.txt"
+        if not self.RESET_PASSWORD_NOTICE_META or not _os.path.isabs(
+            self.RESET_PASSWORD_NOTICE_META
+        ):
+            self.RESET_PASSWORD_NOTICE_META = f"{data_dir}/reset-password.meta"
+        if not self.RESET_PASSWORD_CONSUMED_MARKER or not _os.path.isabs(
+            self.RESET_PASSWORD_CONSUMED_MARKER
+        ):
+            self.RESET_PASSWORD_CONSUMED_MARKER = f"{data_dir}/reset-password.consumed"
+        if not self.RESET_PASSWORD_STAGING_FILE or not _os.path.isabs(
+            self.RESET_PASSWORD_STAGING_FILE
+        ):
+            self.RESET_PASSWORD_STAGING_FILE = f"{data_dir}/reset-password.staging"
+
     def _resolve_runtime_paths(self) -> None:
         """把相对默认路径归一到用户数据目录（Windows 安装版 Program Files 只读）。"""
         # 动态设置数据目录路径（解决 Windows 安装版权限问题）
@@ -514,6 +580,8 @@ class Settings(BaseSettings):
         elif self.DATABASE_URL.startswith("sqlite:///./"):
             # 替换相对路径为绝对路径（剥离规则见 _absolutize_sqlite_url）
             self.DATABASE_URL = _absolutize_sqlite_url(self.DATABASE_URL, data_dir)
+
+        self._resolve_control_plane_paths(data_dir)
 
         # 动态设置其他路径（如果不是绝对路径或环境变量已设置）
         if self.CACHE_DIR.startswith("./"):

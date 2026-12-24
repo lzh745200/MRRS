@@ -226,11 +226,6 @@
               </template>
             </el-dialog>
           </el-tab-pane>
-
-          <!-- 页签2：组织通行码（整合原通行码管理板块，功能完整保留） -->
-          <el-tab-pane label="组织通行码" name="orgPassCodes">
-            <PassCodeManagement />
-          </el-tab-pane>
         </el-tabs>
       </div>
     </template>
@@ -250,7 +245,6 @@ import { Plus, CopyDocument, Refresh, Search, ArrowRight } from '@element-plus/i
 import { useRouterSafe } from '@/composables/useRouterSafe'
 import { useUserStore } from '@/stores/user'
 import { ADMIN_ROLES, normalizeRole } from '@/utils/roleAccess'
-import PassCodeManagement from '@/views/organization/PassCodeManagement.vue'
 import {
   listMachineCodes,
   createMachineCode,

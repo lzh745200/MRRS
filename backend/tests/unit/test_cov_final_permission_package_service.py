@@ -60,47 +60,55 @@ class TestImportOrganizations:
         return SimpleNamespace(**base)
 
     def test_all_branches(self):
+        """v1.19.12 新契约：只匹配既有组织；不自动创建、不写组织编码、不改 level。"""
         db = MagicMock()
         q = db.query.return_value
         q.filter.return_value = q
-        by_code = self._existing_org()
-        by_name = self._existing_org()
-        no_code = self._existing_org()
-        # first() 顺序：B(code 命中) → C(code 未中) → C(name 命中)
-        #              → D(name 命中) → E(code 未中) → E(name 未中)
-        q.first.side_effect = [by_code, None, by_name, no_code, None, None]
+        by_code = self._existing_org(code="CB")
+        by_name_empty_code = self._existing_org(code="")
+        by_name_no_code = self._existing_org(code=None)
+        by_code_mismatch = self._existing_org(code="OTHER")
+        # first() 顺序：
+        # B(code 命中) → C(code 未中, name 命中但本机空码)
+        # → D(无 code, name 命中无码) → E(code 未中, name 未中)
+        # → F(code 命中但编码不一致)
+        q.first.side_effect = [
+            by_code,
+            None, by_name_empty_code,
+            by_name_no_code,
+            None, None,
+            by_code_mismatch,
+        ]
 
         svc = PermissionPackageService(db)
         stats = svc._init_import_stats()
         stats, errors = svc._import_organizations(
             [
                 {"code": "C0"},                                # 无 name → 跳过
-                {"name": "B", "code": "CB", "sort_order": 5},  # 按 code 匹配 → 更新
-                {"name": "C", "code": "CC"},                   # 按 name 匹配 → 更新
+                {"name": "B", "code": "CB", "sort_order": 5, "org_type": "县"},  # 按 code 匹配 → 更新
+                {"name": "C", "code": "CC"},                   # 本机空码 → 拒绝由包补齐
                 {"name": "D"},                                 # 无 code → 按 name 匹配 → 更新
-                {"name": "E", "code": "CE", "org_type": "县"},  # 均未命中 → 新建
+                {"name": "E", "code": "CE", "org_type": "县"},  # 未命中 → 不建组织，记错
+                {"name": "F", "code": "CF"},                   # 编码不一致 → 记错跳过
             ],
             stats,
             [],
         )
 
-        assert errors == []
-        assert stats["organizations_updated"] == 3
-        assert stats["organizations_created"] == 1
-        assert by_code.code == "CB"
+        assert stats["organizations_updated"] == 2
+        assert stats["organizations_created"] == 0
         assert by_code.sort_order == 5
-        assert by_name.code == "CC"
-        assert no_code.code is None  # 无 code 时不回写 code 字段
-        db.add.assert_called_once()
-        new_org = db.add.call_args.args[0]
-        assert new_org.name == "E"
-        assert new_org.code == "CE"
-        assert new_org.org_type == "县"
-        # M26 订正：旧断言期望仅一次 flush（建行取 id）；现在新建行在第二阶段
-        # 还要回填 parent_id/path/level，故 flush 共 2 次。
-        assert db.flush.call_count == 2
-        assert str(new_org.path).startswith("/")  # 根组织路径 /{id}/
-        assert new_org.level == 1
+        assert by_code.org_type == "县"
+        assert by_name_no_code.code is None  # 无 code 时不回写 code 字段
+        assert by_name_empty_code.code == ""  # 空码也不补齐
+        by_code_mismatch_unchanged = by_code_mismatch
+        assert by_code_mismatch_unchanged.sort_order == 1
+        assert len(errors) == 3
+        assert any("缺少组织编码" in e for e in errors)
+        assert any("在本机不存在" in e for e in errors)
+        assert any("不一致" in e for e in errors)
+        db.add.assert_not_called()
+        db.flush.assert_not_called()
 
 
 class TestImportUserLegacyOrgRestore:

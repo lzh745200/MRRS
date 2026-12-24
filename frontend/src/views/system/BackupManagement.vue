@@ -97,8 +97,8 @@
           <span class="title">系统备份管理</span>
           <div class="header-actions">
             <el-button :loading="loading" @click="refreshAll">刷新</el-button>
-            <el-button v-if="canOperateBackup" type="success" @click="importDialogVisible = true">
-              导入备份包
+            <el-button v-if="canManageDataSpaces" type="primary" plain @click="scrollToDataSpaces">
+              数据空间 / 恢复为新空间
             </el-button>
             <el-button v-if="canCreateBackup" type="primary" @click="handleCreateBackup">
               创建备份
@@ -107,6 +107,13 @@
           </div>
         </div>
       </template>
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        title="恢复备份已改为“恢复为新数据空间”：选择备份包后创建独立空间，不会覆盖当前空间。仅默认空间超级管理员可管理空间与复核。"
+        class="restore-policy-alert"
+      />
 
       <!-- 备份统计 -->
       <el-descriptions :column="3" border class="backup-status">
@@ -155,18 +162,20 @@
         </el-table-column>
         <el-table-column label="操作" width="280" fixed="right">
           <template #default="{ row }">
-            <template v-if="canOperateBackup">
+            <template v-if="canManageBackup">
               <el-button type="primary" @click="handleDownload(row)"> 下载 </el-button>
-              <el-button type="warning" @click="handleRestore(row)"> 恢复 </el-button>
               <el-button type="danger" @click="handleDelete(row)"> 删除 </el-button>
             </template>
-            <span v-else class="readonly-hint">—</span>
+            <span v-else class="readonly-hint">只读（仅可查看）</span>
           </template>
         </el-table-column>
       </el-table>
 
       <EmptyState v-if="!loading && !backupList.length" text="暂无备份记录" />
     </el-card>
+
+    <!-- 数据空间控制面仅对默认空间的本地超级管理员显示；不新增路由/菜单 key -->
+    <DataSpaces v-if="canManageDataSpaces" />
 
     <!-- 备份计划配置 -->
     <el-card class="schedule-card">
@@ -239,132 +248,6 @@
         </el-button>
       </template>
     </el-dialog>
-
-    <!-- 恢复备份确认对话框 -->
-    <el-dialog v-model="restoreDialogVisible" append-to-body title="恢复备份" :width="DIALOG_SM">
-      <el-alert title="警告：恢复备份将覆盖当前所有数据！" type="error" :closable="false" />
-      <div style="margin-top: 16px">
-        <p><strong>备份文件：</strong>{{ restoreTarget?.file_name }}</p>
-        <p><strong>创建时间：</strong>{{ formatTime(restoreTarget?.created_at) }}</p>
-        <p><strong>大小：</strong>{{ formatSize(restoreTarget?.file_size ?? 0) }}</p>
-      </div>
-      <el-form
-        v-if="restoreTarget?.is_encrypted"
-        :model="restoreForm"
-        label-width="120px"
-        style="margin-top: 16px"
-      >
-        <el-form-item label="解密密码" required>
-          <el-input
-            v-model="restoreForm.password"
-            type="password"
-            placeholder="请输入加密密码"
-            show-password
-          />
-        </el-form-item>
-      </el-form>
-      <el-alert
-        v-if="keyMismatchDetail"
-        class="key-mismatch-alert"
-        type="error"
-        :closable="false"
-        title="备份来自不同密钥的机器（409），已拒绝自动恢复"
-        :description="keyMismatchDetail"
-      />
-      <el-checkbox v-model="restoreForm.allowKeyMismatch" class="key-mismatch-check">
-        {{ KEY_MISMATCH_DANGER_LABEL }}
-      </el-checkbox>
-      <template #footer>
-        <el-button @click="restoreDialogVisible = false">取消</el-button>
-        <el-button
-          v-if="keyMismatchDetail"
-          type="danger"
-          :disabled="!restoreForm.allowKeyMismatch"
-          :loading="restoring"
-          @click="forceRestoreWithKeyMismatch"
-        >
-          强制恢复（密钥不一致）
-        </el-button>
-        <el-button v-else type="danger" :loading="restoring" @click="confirmRestore()">
-          确认恢复
-        </el-button>
-      </template>
-    </el-dialog>
-    <!-- 导入备份包对话框 -->
-    <el-dialog
-      v-model="importDialogVisible"
-      append-to-body
-      title="导入备份包并恢复"
-      :width="DIALOG_SM"
-      :close-on-click-modal="false"
-    >
-      <el-alert
-        title="警告：恢复将覆盖当前全部数据（含数据库与上传文件），此操作不可撤销！"
-        type="error"
-        :closable="false"
-        class="import-warn"
-      />
-      <el-form label-width="110px" style="margin-top: 16px">
-        <el-form-item label="备份文件" required>
-          <el-upload
-            :auto-upload="false"
-            :limit="1"
-            accept=".zip"
-            :on-change="onImportFileChange"
-            :on-remove="() => (importFile = null)"
-            :file-list="importFileList"
-          >
-            <el-button>选择备份包（.zip）</el-button>
-            <template #tip>
-              <div class="el-upload__tip">
-                支持本机或其他机器导出的备份包（含加密备份）；明文备份会携带 PII
-                密钥，建议使用加密备份并妥善保管
-              </div>
-            </template>
-          </el-upload>
-        </el-form-item>
-        <el-form-item label="解密密码">
-          <el-input
-            v-model="importForm.password"
-            type="password"
-            placeholder="加密备份必填，未加密可留空"
-            show-password
-          />
-        </el-form-item>
-      </el-form>
-      <el-alert
-        v-if="importKeyMismatchDetail"
-        class="key-mismatch-alert"
-        type="error"
-        :closable="false"
-        title="备份包来自不同密钥的机器（409），已拒绝自动恢复"
-        :description="importKeyMismatchDetail"
-      />
-      <el-checkbox v-model="importForm.allowKeyMismatch" class="key-mismatch-check">
-        {{ IMPORT_KEY_MISMATCH_DANGER_LABEL }}
-      </el-checkbox>
-      <template #footer>
-        <el-button @click="importDialogVisible = false">取消</el-button>
-        <el-button
-          v-if="importKeyMismatchDetail"
-          type="danger"
-          :disabled="!importForm.allowKeyMismatch"
-          :loading="importing"
-          @click="forceImportRestoreWithKeyMismatch"
-        >
-          强制导入并恢复（密钥不一致）
-        </el-button>
-        <el-button
-          v-else
-          type="danger"
-          :loading="importing"
-          :disabled="!importFile"
-          @click="confirmImportRestore()"
-        >
-          确认导入并恢复
-        </el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
@@ -372,13 +255,14 @@
 import { DIALOG_SM } from '@/config/dialog'
 import { unwrapList } from '@/utils/unwrapList'
 import EmptyState from '@/components/business/EmptyState/EmptyState.vue'
-import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ref, reactive, computed, watch, onMounted } from 'vue'
+import { ElMessage } from 'element-plus'
 import { get, post, put, del } from '@/api/request'
 import { useBackupSchedule } from '@/composables/useBackupSchedule'
-import { uploadRestoreBackup, restoreBackup } from '@/api/backup'
 import { useDangerConfirm } from '@/composables/useDangerConfirm'
 import { AuthStorage } from '@/utils/authStorage'
+import { getTokenSpaceId } from '@/utils/dataSpace'
+import DataSpaces from './DataSpaces.vue'
 
 import { format } from '@/utils'
 import { safeGetItem, safeSetItem } from '@/utils/safeStorage'
@@ -386,14 +270,23 @@ import { safeGetItem, safeSetItem } from '@/utils/safeStorage'
 // 危险操作二次确认（全站统一语义：确认 true / 取消 false，绝不抛错）
 const { confirmDanger } = useDangerConfirm()
 
-/**
- * 跨密钥恢复（v1.18.0 `allow_key_mismatch`）危险勾选文案。
- * 必须点名"不可读"风险，且默认不勾；只有用户显式确认后才允许强制恢复。
- */
-const KEY_MISMATCH_DANGER_LABEL =
-  '我确认：该备份来自不同密钥的机器，恢复后敏感字段（身份证号/联系电话等）可能不可读'
-const IMPORT_KEY_MISMATCH_DANGER_LABEL =
-  '我确认：该备份包来自不同密钥的机器，恢复后敏感字段（身份证号/联系电话等）可能不可读'
+function scrollToDataSpaces() {
+  document.getElementById('data-space-management')?.scrollIntoView({ behavior: 'smooth' })
+}
+
+// 控制面（空间列表/恢复/预授权/复核/进入）只允许默认空间本地超级管理员。
+const canManageDataSpaces = computed(() => {
+  try {
+    const user: any = typeof AuthStorage.getUser === 'function' ? AuthStorage.getUser() : null
+    if (!user) return false
+    const isSuper = user.role === 'super_admin' || user.is_superuser === true
+    const spaceId = getTokenSpaceId(AuthStorage.getToken() || '') || 'default'
+    return isSuper && spaceId === 'default'
+  } catch {
+    return false
+  }
+})
+
 // 普通用户只读：仅 admin/super_admin 可执行备份写操作（后端 require_admin 双重把关）。
 // 无用户信息时保持按钮可见（后端权限兜底），兼容未注入用户态的旧测试场景。
 const canOperateBackup = computed(() => {
@@ -404,6 +297,17 @@ const canOperateBackup = computed(() => {
     return ['admin', 'super_admin'].includes(role) || !!user.is_superuser
   } catch {
     return true
+  }
+})
+
+// 下载与删除仅超级管理员可用；管理员可列出当前空间备份，但不得下载或删除。
+const canManageBackup = computed(() => {
+  try {
+    const user: any = typeof AuthStorage.getUser === 'function' ? AuthStorage.getUser() : null
+    if (!user) return false
+    return user.role === 'super_admin' || user.is_superuser === true
+  } catch {
+    return false
   }
 })
 
@@ -428,7 +332,6 @@ const canCreateBackup = computed(() => {
 
 const loading = ref(false)
 const creating = ref(false)
-const restoring = ref(false)
 const backupList = ref<any[]>([])
 const backupStats = ref<Record<string, any>>({
   totalBackups: 0,
@@ -453,27 +356,11 @@ const diskSpaceWarning = computed(() => {
 })
 
 const createDialogVisible = ref(false)
-const restoreDialogVisible = ref(false)
-const restoreTarget = ref<any>(null)
 const backupForm = ref({
   description: '手动备份',
   include_uploads: true,
   password: '',
 })
-const restoreForm = ref({ password: '', allowKeyMismatch: false })
-// 恢复成功后延迟跳登录页；组件卸载/重复恢复时必须取消，避免在用户已离开时强行跳转。
-// 用 window.setTimeout（返回 number）而不是全局 setTimeout：后者在装了 @types/node
-// 的工程里会推到 NodeJS.Timeout，与 clearTimeout 的形参类型对不上，只能靠强制转型绕过。
-let reloginTimer: number | null = null
-
-function scheduleRelogin() {
-  if (reloginTimer !== null) window.clearTimeout(reloginTimer)
-  reloginTimer = window.setTimeout(() => {
-    window.location.href = '/login'
-  }, 2000)
-}
-/** 409 密钥不一致时后端 detail；非空即进入"强制恢复（密钥不一致）"分支 */
-const keyMismatchDetail = ref('')
 
 // ── 备份目标目录（U盘/移动硬盘） ──
 const targetLoading = ref(false)
@@ -679,195 +566,21 @@ async function confirmCreateBackup() {
 }
 
 async function handleDelete(row: any) {
+  const ok = await confirmDanger({
+    title: '删除备份',
+    message: `确定要删除备份 "${row.file_name}" 吗？删除后不可恢复。`,
+    confirmButtonText: '删除备份',
+  })
+  if (!ok) return
   try {
-    await ElMessageBox.confirm(`确定要删除备份 "${row.file_name}" 吗？`, '警告', {
-      type: 'warning',
-    })
     const res = await del(`/system/backup/${row.file_name}`)
     if (res?.success !== false) {
       ElMessage.success('已删除')
       await refreshAll()
     }
-  } catch (e: any) {
-    if (e !== 'cancel') {
-      ElMessage.error('删除失败')
-    }
+  } catch {
+    ElMessage.error('删除失败')
   }
-}
-
-function handleRestore(row: any) {
-  restoreTarget.value = row
-  restoreForm.value = { password: '', allowKeyMismatch: false }
-  keyMismatchDetail.value = ''
-  restoreDialogVisible.value = true
-}
-
-/** 提取后端可读错误信息（409 detail 优先，其次拦截器挂载的 userMessage） */
-function serverMessage(e: any): string {
-  const detail = e?.response?.data?.detail
-  if (typeof detail === 'string' && detail) return detail
-  if (typeof e?.userMessage === 'string' && e.userMessage) return e.userMessage
-  return ''
-}
-
-/**
- * 是否"备份 PII 密钥指纹与本机不一致"：后端以 **409 + detail 含「密钥」** 表达。
- * 只有这一类 409 才允许进入强制恢复；其它 409/错误一律按普通失败处理（fail-safe）。
- */
-function isKeyMismatchError(e: any): boolean {
-  return e?.response?.status === 409 && serverMessage(e).includes('密钥')
-}
-
-/**
- * 恢复备份。
- * 默认**不带** `allow_key_mismatch`；捕获 409 密钥不一致后不静默强制，
- * 改为在弹窗内展示后端 detail 等待用户勾选 + 二次确认。
- */
-async function confirmRestore(options: { forceKeyMismatch?: boolean } = {}) {
-  if (!restoreTarget.value) return
-  const force = options.forceKeyMismatch === true
-  if (force && !restoreForm.value.allowKeyMismatch) {
-    ElMessage.warning('请先勾选「我确认：该备份来自不同密钥的机器…」再强制恢复')
-    return
-  }
-  restoring.value = true
-  try {
-    const res = await restoreBackup(
-      restoreTarget.value.file_name,
-      restoreForm.value.password || null,
-      force
-    )
-    if (res?.success !== false) {
-      if (res?.data?.pii_key_unverified === true) {
-        // 旧格式备份无 PII 密钥指纹：后端已兼容放行，但必须让用户看见"敏感字段可能
-        // 不可读"的风险（现场 2026-12-21 事故：整库恢复后密码与密文全不可用却只提示成功）。
-        ElMessage.warning(
-          res?.data?.message || '系统恢复成功，但该备份未携带 PII 密钥指纹，无法校验密钥一致性'
-        )
-      } else {
-        ElMessage.success('系统恢复成功，请重新登录')
-      }
-      restoreDialogVisible.value = false
-      keyMismatchDetail.value = ''
-      restoreForm.value.allowKeyMismatch = false
-      scheduleRelogin()
-    }
-  } catch (e: any) {
-    if (isKeyMismatchError(e)) {
-      // 不静默强制：记录后端 detail，等用户勾选危险项并二次确认
-      keyMismatchDetail.value = serverMessage(e)
-      restoreForm.value.allowKeyMismatch = false
-      return
-    }
-    ElMessage.error(serverMessage(e) || '恢复失败')
-  } finally {
-    restoring.value = false
-  }
-}
-
-/**
- * 密钥不一致强制恢复：危险勾选 + `confirmDanger` 二次确认 → 带参重试**一次**。
- * 取消（confirmDanger 返回 false）→ 不重试、不抛错、弹窗状态保持。
- */
-async function forceRestoreWithKeyMismatch() {
-  if (!restoreTarget.value) return
-  if (!restoreForm.value.allowKeyMismatch) {
-    ElMessage.warning('请先勾选「我确认：该备份来自不同密钥的机器…」再强制恢复')
-    return
-  }
-  const detail = keyMismatchDetail.value || '备份来自不同密钥的机器。'
-  const ok = await confirmDanger({
-    title: '确认强制恢复（密钥不一致）',
-    message:
-      `${detail}\n\n` +
-      '恢复后，备份中的身份证号/联系电话等敏感字段在本机可能永久不可读；' +
-      '建议先导入原机器的 PII 密钥。仅当确认必须在本机恢复时继续。',
-    confirmButtonText: '强制恢复',
-  })
-  if (!ok) return
-  await confirmRestore({ forceKeyMismatch: true })
-}
-
-// ── 导入备份包恢复 ──
-const importDialogVisible = ref(false)
-const importing = ref(false)
-const importFile = ref<File | null>(null)
-const importFileList = ref<any[]>([])
-const importForm = ref({ password: '', allowKeyMismatch: false })
-/** 上传恢复 409 密钥不一致时后端 detail；非空即进入强制导入分支 */
-const importKeyMismatchDetail = ref('')
-
-function onImportFileChange(uploadFile: any) {
-  importFile.value = uploadFile?.raw ?? null
-}
-
-/** 上传导入恢复：默认不带 allow_key_mismatch，409 密钥不一致见 forceImportRestoreWithKeyMismatch */
-async function confirmImportRestore(options: { forceKeyMismatch?: boolean } = {}) {
-  if (!importFile.value) {
-    ElMessage.warning('请先选择备份包文件')
-    return
-  }
-  const force = options.forceKeyMismatch === true
-  if (force && !importForm.value.allowKeyMismatch) {
-    ElMessage.warning('请先勾选「我确认：该备份包来自不同密钥的机器…」再强制导入恢复')
-    return
-  }
-  importing.value = true
-  try {
-    const res = await uploadRestoreBackup(
-      importFile.value,
-      importForm.value.password || undefined,
-      force
-    )
-    if (res?.success !== false) {
-      if (res?.data?.pii_key_unverified === true) {
-        // 同 confirmRestore：旧格式备份无指纹时必须显式告警，不能只提示"导入恢复成功"
-        ElMessage.warning(
-          res?.data?.message || '导入恢复成功，但该备份未携带 PII 密钥指纹，无法校验密钥一致性'
-        )
-      } else {
-        ElMessage.success('导入恢复成功，系统将重新登录')
-      }
-      importDialogVisible.value = false
-      importFile.value = null
-      importFileList.value = []
-      importForm.value = { password: '', allowKeyMismatch: false }
-      importKeyMismatchDetail.value = ''
-      scheduleRelogin()
-    }
-  } catch (e: any) {
-    if (isKeyMismatchError(e)) {
-      importKeyMismatchDetail.value = serverMessage(e)
-      importForm.value.allowKeyMismatch = false
-      return
-    }
-    ElMessage.error(serverMessage(e) || '导入恢复失败')
-  } finally {
-    importing.value = false
-  }
-}
-
-/** 上传恢复的密钥不一致强制路径：危险勾选 + 二次确认 → 带参重试一次 */
-async function forceImportRestoreWithKeyMismatch() {
-  if (!importFile.value) {
-    ElMessage.warning('请先选择备份包文件')
-    return
-  }
-  if (!importForm.value.allowKeyMismatch) {
-    ElMessage.warning('请先勾选「我确认：该备份包来自不同密钥的机器…」再强制导入恢复')
-    return
-  }
-  const detail = importKeyMismatchDetail.value || '备份包来自不同密钥的机器。'
-  const ok = await confirmDanger({
-    title: '确认强制导入并恢复（密钥不一致）',
-    message:
-      `${detail}\n\n` +
-      '恢复后，备份包中的身份证号/联系电话等敏感字段在本机可能永久不可读；' +
-      '建议先导入原机器的 PII 密钥。仅当确认必须在本机恢复时继续。',
-    confirmButtonText: '强制导入并恢复',
-  })
-  if (!ok) return
-  await confirmImportRestore({ forceKeyMismatch: true })
 }
 
 async function handleDownload(row: any) {
@@ -906,11 +619,6 @@ function formatSize(bytes: number) {
 
 const formatTime = (time?: string | number | Date | null): string =>
   format.formatDateTimeLocale(time)
-
-onUnmounted(() => {
-  if (reloginTimer !== null) window.clearTimeout(reloginTimer)
-  reloginTimer = null
-})
 
 onMounted(() => {
   refreshAll()

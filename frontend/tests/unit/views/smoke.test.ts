@@ -186,11 +186,12 @@ describe('Business module view imports', () => {
 describe('System view imports', () => {
   const systemViews = [
     ['Audit Management', '@/views/system/AuditManagement.vue'],
-    ['Backup Management', '@/views/system/BackupManagement.vue'],
     // UserManagement.vue 刻意不在此 bare import：coverage-merge 不变量 ——
     // 覆盖率门禁锁定的 .vue 全仓只允许一个测试文件执行（第二处 bare import 会在
     // 各自 worker isolate 产出 fnMap 分片，满量按 v8 函数 id 合并时 functions < 100）。
     // 专属全分支测试：tests/unit/views/system/UserManagement.test.ts。
+    // BackupManagement.vue 同理：专属全量测试为 tests/unit/views/system/BackupManagementCov.test.ts
+    // （v1.19.12 多数据空间改造后由它单文件合并覆盖原 Readonly/DiskSpace/Cov2 用例）。
     ['Role', '@/views/system/Role.vue'],
     ['Monitoring', '@/views/system/MonitoringDashboard.vue'],
     ['Menu', '@/views/system/Menu.vue'],

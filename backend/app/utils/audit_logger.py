@@ -229,10 +229,10 @@ class AuditLogger:
         """
         db = None
         try:
-            from app.core.database import SessionLocal
+            from app.core.space_registry import new_space_session
             from app.models.audit import AuditLog as AuditLogModel, LoginAttempt
 
-            db = SessionLocal()
+            db = new_space_session()
 
             # 写入 audit_logs 表
             log_entry = AuditLogModel(

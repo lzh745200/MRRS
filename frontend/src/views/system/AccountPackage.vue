@@ -389,6 +389,7 @@
           签发机指纹：<code>{{ exportResult.signer_fingerprint }}</code>
           （目标机导入时会显示，请通过独立渠道核对）
         </p>
+        <p>签发单仅含包标识与签发机指纹，供纸面随包分渠道核对；不包含私钥、包口令或初始密码。</p>
         <div
           v-for="account in exportResult.accounts"
           :key="account.username"
@@ -399,6 +400,9 @@
         </div>
       </template>
       <template #footer>
+        <el-button data-testid="download-signing-sheet" @click="downloadSigningSheet"
+          >下载签发单（纸面随包核对）</el-button
+        >
         <el-button data-testid="download-credential-sheet" @click="downloadCredentialSheet"
           >下载初始化清单（与账号包分渠道传递）</el-button
         >
@@ -500,24 +504,53 @@
               type="success"
               :closable="false"
               show-icon
-              title="签发机已在本机信任列表中"
+              title="信任状态：已信任（签发机已在本机信任列表中）"
             />
-            <template v-else>
-              <el-alert
-                type="warning"
-                :closable="false"
-                show-icon
-                title="首次来自该签发机：请通过独立渠道核对指纹后再确认导入。"
-              />
+            <el-alert
+              v-else
+              type="warning"
+              :closable="false"
+              show-icon
+              title="信任状态：未信任。首次来自该签发机，请通过独立渠道核对指纹后再确认导入。"
+            />
+            <div v-if="importPreview.signer_public_key" class="signing-key-row">
+              <span class="signing-key-label">签发机公钥</span>
+              <code data-testid="import-signer-public-key">
+                {{ importPreview.signer_public_key }}
+              </code>
+              <el-button
+                link
+                type="primary"
+                @click="copyText(importPreview.signer_public_key, '签发机公钥')"
+              >
+                复制
+              </el-button>
+            </div>
+            <div class="signing-key-row">
+              <span class="signing-key-label">签发机指纹</span>
+              <code data-testid="import-signer-fingerprint">
+                {{ importPreview.signer_fingerprint }}
+              </code>
+            </div>
+            <template v-if="!importPreview.signer_trusted">
+              <p v-if="!issueStatus?.is_superuser" class="signing-key-hint">
+                需超级管理员登记签发机信任；也可核对指纹并勾选确认后导入。
+              </p>
+              <el-button
+                v-else
+                type="primary"
+                plain
+                :loading="trusting"
+                data-testid="trust-preview-signer"
+                @click="trustPreviewSigner"
+              >
+                核对指纹无误，信任此签发机
+              </el-button>
               <div class="signing-key-row">
-                <span class="signing-key-label">签发机指纹</span>
-                <code data-testid="import-signer-fingerprint">
-                  {{ importPreview.signer_fingerprint }}
-                </code>
+                <el-checkbox v-model="importTrustAcknowledged" data-testid="ack-signer-fingerprint">
+                  我已通过独立渠道核对上述指纹
+                </el-checkbox>
               </div>
-              <el-checkbox v-model="importTrustAcknowledged" data-testid="ack-signer-fingerprint">
-                我已通过独立渠道核对上述指纹
-              </el-checkbox>
             </template>
           </div>
           <div class="import-preview-actions">
@@ -1021,6 +1054,26 @@ function downloadCredentialSheet(): void {
   )
 }
 
+function downloadSigningSheet(): void {
+  if (!exportResult.value) return
+  const r = exportResult.value
+  const accounts = r.accounts.map((account) => `- ${account.username}`).join('\r\n')
+  const content = [
+    '账号开通包签发单（纸面凭证，请与账号包分渠道交付）',
+    `包 ID：${r.package_id}`,
+    `签发机指纹：${r.signer_fingerprint || ''}`,
+    `有效期：${formatExpiry(r.expires_at)}`,
+    '包内账号：',
+    accounts,
+    '核对方法：目标机导入预览中必须显示相同的签发机指纹，请通过独立渠道确认。',
+    '本签发单不包含私钥、账号包口令或账号初始密码。',
+  ].join('\r\n')
+  downloadBlob(
+    new Blob([`\uFEFF${content}`], { type: 'text/plain;charset=utf-8' }),
+    `account-package-${r.package_id}-signing-sheet.txt`
+  )
+}
+
 function closeOtpDialog(): void {
   exportResult.value = null
 }
@@ -1199,6 +1252,28 @@ async function trustSigningKey(): Promise<void> {
   }
 }
 
+async function trustPreviewSigner(): Promise<void> {
+  const preview = importPreview.value
+  const publicKey = preview?.signer_public_key || ''
+  if (!preview || !/^[0-9a-fA-F]{64}$/.test(publicKey)) {
+    ElMessage.warning('缺少有效的签发机公钥')
+    return
+  }
+  trusting.value = true
+  try {
+    await post('/account-packages/signing-keys/trusted', { public_key: publicKey })
+    preview.signer_trusted = true
+    preview.trust_required = false
+    importTrustAcknowledged.value = false
+    ElMessage.success('已信任该签发机，请继续确认导入')
+    await loadSigningKeys()
+  } catch (error) {
+    ElMessage.error(errorText(error, '添加信任失败'))
+  } finally {
+    trusting.value = false
+  }
+}
+
 async function untrustSigningKey(fingerprint: string): Promise<void> {
   try {
     await ElMessageBox.confirm(`移除后来自该签发机的包需要重新核对指纹，确定移除？`, '移除信任', {
@@ -1268,6 +1343,7 @@ defineExpose({
   loadAuthorization,
   loadSigningKeys,
   trustSigningKey,
+  trustPreviewSigner,
   untrustSigningKey,
   copyText,
   importFile,
@@ -1280,6 +1356,7 @@ defineExpose({
   exportPackage,
   closeOtpDialog,
   downloadCredentialSheet,
+  downloadSigningSheet,
   downloadPackage,
   revokePackage,
   openImportDialog,

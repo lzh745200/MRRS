@@ -14,6 +14,8 @@ import { ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request, { get, post } from '@/api/request'
 import { downloadBlobAsFile } from '@/api/helpers/blobDownload'
+import { useAuthStore } from '@/stores/auth'
+import { isSuperAdminUser } from '@/utils/roleAccess'
 
 export interface PermissionPackTransferHooks {
   /** 导入成功后刷新用户列表 */
@@ -23,6 +25,7 @@ export interface PermissionPackTransferHooks {
 }
 
 export function usePermissionPackTransfer(hooks: PermissionPackTransferHooks) {
+  const authStore = useAuthStore()
   // ── 权限包导入/导出 ──
   const exportingPermPackage = ref(false)
   const importingPermPackage = ref(false)
@@ -129,7 +132,9 @@ export function usePermissionPackTransfer(hooks: PermissionPackTransferHooks) {
         const result = res.data || res
         // Phase E：加密包需要密码；预览失败且标记加密时提示输入并重传
         let importPassword = ''
+        let encrypted = false
         if (!result.success && /加密/.test(result.message || '')) {
+          encrypted = true
           try {
             const { value } = await ElMessageBox.prompt(
               '该权限包已加密，请输入导出时设置的密码：',
@@ -161,27 +166,69 @@ export function usePermissionPackTransfer(hooks: PermissionPackTransferHooks) {
           const p = result.preview || {}
           let msg = `将导入 ${p.role_count || 0} 个角色, ${p.user_legacy_count || 0} 个用户权限`
           if (p.warnings?.length) msg += `\n警告: ${p.warnings.join('; ')}`
-          // 选择导入模式：确定=合并（保留本机其他配置）；取消=完全替换；关闭=放弃
-          msg +=
-            '\n\n【合并导入】保留本机已有权限，仅追加包内配置\n【覆盖导入】清空本机现有配置后按包内容重建'
+          // v1.19.12 导入分级：完整性/信任状态必须显示给用户；只有“受信签名 +
+          // 加密包 + 当前为超级管理员”才允许整库替换，其余情况仅允许合并。
+          const verified = result.integrity === 'verified'
+          const trusted = result.trusted === true || result.trust_level === 'trusted'
+          const allowOverwrite =
+            verified && trusted && encrypted && isSuperAdminUser(authStore.user)
+          msg += `\n完整性: ${verified ? '已校验（SHA-256）' : '未校验（旧版权限包缺少校验和）'}`
+          msg += `\n信任等级: ${trusted ? '受信签名（trusted）' : '普通（standard）'}`
+          if (result.package_id) msg += `\n包 ID: ${result.package_id}`
+          if (result.source_space_id) {
+            msg += `\n来源数据空间: ${result.source_space_id}`
+          }
+          if (result.source_username) {
+            msg += `\n签发用户: ${result.source_username}`
+          }
+          if (allowOverwrite) {
+            // 选择导入模式：确定=合并（保留本机其他配置）；取消=完全替换；关闭=放弃
+            msg +=
+              '\n\n【合并导入】保留本机已有权限，仅追加包内配置\n【覆盖导入】清空本机现有配置后按包内容重建'
+          } else {
+            msg +=
+              '\n\n仅允许合并导入（保留本机已有权限，仅追加包内配置）。' +
+              '\n覆盖导入需同时满足：超级管理员、加密权限包、受信签名、校验和通过。'
+          }
           let mode: 'merge' | 'overwrite' | null = null
-          await ElMessageBox.confirm(msg, '选择导入模式', {
-            type: 'warning',
-            distinguishCancelAndClose: true,
-            confirmButtonText: '合并导入',
-            cancelButtonText: '覆盖导入',
-          })
-            .then(() => {
+          if (allowOverwrite) {
+            // 选择导入模式：确定=合并（保留本机其他配置）；取消=完全替换；关闭=放弃
+            try {
+              await ElMessageBox.confirm(msg, '选择导入模式', {
+                type: 'warning',
+                distinguishCancelAndClose: true,
+                confirmButtonText: '合并导入',
+                cancelButtonText: '覆盖导入',
+              })
               mode = 'merge'
-            })
-            .catch(async (action: any) => {
+            } catch (action: any) {
               if (action === 'cancel') mode = 'overwrite'
-            })
-          if (!mode) return // 用户关闭 → 放弃导入
-          const cRes = await post(`/permission-packages/confirm/${encodeURIComponent(file.name)}`, {
+            }
+          } else {
+            try {
+              await ElMessageBox.confirm(msg, '选择导入模式', {
+                type: 'warning',
+                distinguishCancelAndClose: true,
+                confirmButtonText: '合并导入',
+                cancelButtonText: '取消',
+              })
+              mode = 'merge'
+            } catch {
+              // 取消/关闭：放弃导入
+            }
+          }
+          if (!mode) return // 用户取消或关闭 → 放弃导入
+          const confirmBody: Record<string, unknown> = {
             overwrite_existing: mode === 'overwrite',
             mode,
-          })
+          }
+          if (encrypted) confirmBody.password = importPassword
+          // 服务端会对上传文件名做净化并返回 saved_file_name；确认必须使用该名称。
+          const savedFileName = result.saved_file_name || result.file_name || file.name
+          const cRes = await post(
+            `/permission-packages/confirm/${encodeURIComponent(savedFileName)}`,
+            confirmBody
+          )
           const cData: any = cRes?.data ?? cRes
           if (Array.isArray(cData?.warnings) && cData.warnings.length > 0) {
             ElMessage.warning(cData.warnings.join('；'))

@@ -11,6 +11,7 @@ find-or-create 组织与占位记录；机器特定通行码同理按机器码 H
 """
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -67,10 +68,13 @@ class TestSelfVerifyGuardBranches:
         with pytest.raises(ValueError):
             svc.self_verify_org_pass_code("any", "任意单位")
 
-    def test_empty_org_name_returns_none(self, db_session):
+    def test_empty_org_name_is_rejected_as_disabled(self, db_session):
         svc = MachineCodeService(db_session)
-        assert svc.self_verify_org_pass_code("some-code", "") is None
-        assert svc.self_verify_org_pass_code("some-code", "   ") is None
+        for name in ("", "   "):
+            with pytest.raises(HTTPException) as exc:
+                svc.self_verify_org_pass_code("some-code", name)
+            assert exc.value.status_code == 403
+            assert "组织通行码已停用" in exc.value.detail
 
 
 class TestDeterministicOrgPassCode:
@@ -105,8 +109,8 @@ class TestDeterministicOrgPassCode:
 class TestCrossMachinePassCodeBinding:
     """自助注册下线后，跨机器通行码 → 本机建档 → 绑定用户仍必须可用。"""
 
-    def test_self_verify_creates_org_and_pending_record(self, db_session, fresh_db):
-        """管理员机生成组织通行码 → 用户机（无记录）凭通行码 + 单位名自验证建档。"""
+    def test_self_verify_cannot_create_org_or_pending_record(self, db_session, fresh_db):
+        """组织通行码已停用：即使原管理机有记录，新机也不能再 find-or-create。"""
         org = Organization(name="跨机器组织")
         db_session.add(org)
         db_session.commit()
@@ -116,19 +120,14 @@ class TestCrossMachinePassCodeBinding:
         )
 
         other_svc = MachineCodeService(fresh_db)
-        record = other_svc.self_verify_org_pass_code(admin_record.pass_code, "跨机器组织")
+        with pytest.raises(HTTPException) as exc:
+            other_svc.self_verify_org_pass_code(admin_record.pass_code, "跨机器组织")
+        assert exc.value.status_code == 403
+        assert fresh_db.query(Organization).count() == 0
+        assert fresh_db.query(MachineCode).count() == 0
 
-        assert record is not None
-        created_org = (
-            fresh_db.query(Organization).filter(Organization.name == "跨机器组织").first()
-        )
-        assert created_org is not None, "自验证必须在本机创建组织"
-        assert created_org.path == f"/{created_org.id}/"
-        assert record.organization_id == created_org.id
-        assert record.status == "pending"
-
-    def test_wrong_org_name_rejected(self, db_session, fresh_db):
-        """单位名与通行码不匹配 → 自验证失败，且不得在本机建组织/记录。"""
+    def test_disabled_self_verify_does_not_create_for_any_name(self, db_session, fresh_db):
+        """停用服务时任何单位名都拒绝，且不得在本机建组织/记录。"""
         org = Organization(name="真名组织")
         db_session.add(org)
         db_session.commit()
@@ -138,7 +137,10 @@ class TestCrossMachinePassCodeBinding:
         )
 
         other_svc = MachineCodeService(fresh_db)
-        assert other_svc.self_verify_org_pass_code(admin_record.pass_code, "假名组织") is None
+        with pytest.raises(HTTPException) as exc:
+            other_svc.self_verify_org_pass_code(admin_record.pass_code, "假名组织")
+        assert exc.value.status_code == 403
+        assert "组织通行码已停用" in exc.value.detail
         assert fresh_db.query(Organization).count() == 0
         assert fresh_db.query(MachineCode).count() == 0
 

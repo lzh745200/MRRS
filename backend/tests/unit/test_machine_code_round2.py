@@ -8,6 +8,7 @@
 """
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -37,10 +38,12 @@ class TestNonAsciiPassCodeDoesNotRaise:
     def test_verify_pass_code_hmac_returns_false_for_non_ascii(self):
         assert MachineCodeService.verify_pass_code_hmac("中文通行码🚀", "MC-ABC") is False
 
-    def test_self_verify_org_pass_code_returns_none_for_non_ascii(self, session_factory):
+    def test_self_verify_org_pass_code_is_disabled_for_non_ascii(self, session_factory):
         session = session_factory()
         svc = MachineCodeService(session)
-        assert svc.self_verify_org_pass_code("中文通行码🚀", "某某单位") is None
+        with pytest.raises(HTTPException) as exc:
+            svc.self_verify_org_pass_code("中文通行码🚀", "某某单位")
+        assert exc.value.status_code == 403
         session.close()
 
 

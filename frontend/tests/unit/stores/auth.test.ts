@@ -5,6 +5,7 @@ const mockSetCachedToken = vi.fn()
 const mockPrefetchCsrf = vi.fn(() => Promise.resolve())
 const mockGetCurrentUser = vi.fn()
 const mockVerifyLoginTwoFactor = vi.fn()
+const mockEnterSpace = vi.fn()
 const mockAuthStorageGetToken = vi.fn()
 const mockAuthStorageGetUser = vi.fn()
 const mockAuthStorageSetAuthData = vi.fn()
@@ -26,6 +27,10 @@ vi.mock('@/api/queries/user', () => ({
 
 vi.mock('@/api/twoFactor', () => ({
   verifyLoginTwoFactor: (...args: any[]) => mockVerifyLoginTwoFactor(...args),
+}))
+
+vi.mock('@/api/spaces', () => ({
+  enterSpace: (...args: any[]) => mockEnterSpace(...args),
 }))
 
 vi.mock('@/utils/authStorage', () => ({
@@ -640,5 +645,95 @@ describe('lockSession / unlockSession（锁屏会话）', () => {
     } finally {
       spy.mockRestore()
     }
+  })
+})
+
+describe('多数据空间会话（v1.19.12）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    sessionStorage.clear()
+    mockAuthStorageGetToken.mockReturnValue('')
+    mockAuthStorageGetUser.mockReturnValue(null)
+    mockFetchMenus.mockResolvedValue(undefined)
+    mockUseMenuStore.mockReturnValue({ fetchMenus: mockFetchMenus })
+    setActivePinia(createPinia())
+  })
+
+  it('login(username, password, spaceId) → 登录请求体携带 space_id 且成功后记录当前空间', async () => {
+    mockApiRequest.mockResolvedValueOnce({
+      code: 200,
+      data: { access_token: 'tok-space-a', user: { id: 1, username: 'alice' } },
+    })
+    const store = useAuthStore()
+    const result = await store.login('alice', 'pwd', 'space-a')
+    expect(result.status).toBe('success')
+    expect(mockApiRequest.mock.calls[0][0].data).toEqual({
+      username: 'alice',
+      password: 'pwd',
+      space_id: 'space-a',
+    })
+    expect(store.currentSpaceId).toBe('space-a')
+    expect(sessionStorage.getItem('mrrs:current-space')).toBe('space-a')
+  })
+
+  it('login 未传 spaceId → 请求体不带 space_id 键（既有调用兼容）', async () => {
+    mockApiRequest.mockResolvedValueOnce({
+      code: 200,
+      data: { access_token: 'tok-plain', user: { id: 1, username: 'alice' } },
+    })
+    const store = useAuthStore()
+    const result = await store.login('alice', 'pwd')
+    expect(result.status).toBe('success')
+    expect(mockApiRequest.mock.calls[0][0].data).toEqual({ username: 'alice', password: 'pwd' })
+    expect(store.currentSpaceId).toBe('default')
+  })
+
+  it('2FA 挑战：携带 spaceId 时把待选空间存入 sessionStorage', async () => {
+    mockApiRequest.mockResolvedValueOnce({
+      code: 200,
+      two_factor_required: true,
+      temp_token: 'tmp-s',
+    })
+    const store = useAuthStore()
+    const result = await store.login('alice', 'pwd', 'space-b')
+    expect(result).toEqual({ status: 'two_factor_required', tempToken: 'tmp-s' })
+    expect(sessionStorage.getItem('mrrs:pending-space')).toBe('space-b')
+  })
+
+  it('enterDataSpace：用服务端新签发令牌替换会话并记录当前空间', async () => {
+    mockEnterSpace.mockResolvedValueOnce({
+      access_token: 'space-token',
+      refresh_token: 'space-refresh',
+      user: { id: 2, username: 'space-admin' },
+    })
+    const store = useAuthStore()
+    await store.enterDataSpace('space-c')
+    expect(mockEnterSpace).toHaveBeenCalledWith('space-c')
+    expect(store.token).toBe('space-token')
+    expect(store.user).toEqual({ id: 2, username: 'space-admin' })
+    expect(store.currentSpaceId).toBe('space-c')
+    expect(mockSetCachedToken).toHaveBeenCalledWith('space-token')
+    // 后端未返回 refresh_token → persistAuth 以 undefined 落库，不编造令牌
+    mockEnterSpace.mockResolvedValueOnce({
+      access_token: 'space-token-2',
+      user: { id: 3, username: 'space-user' },
+    })
+    await store.enterDataSpace('space-d')
+    expect(store.token).toBe('space-token-2')
+    expect(store.currentSpaceId).toBe('space-d')
+  })
+
+  it('enterDataSpace：响应缺少令牌或用户 → 抛错且不替换会话', async () => {
+    const store = useAuthStore()
+    mockEnterSpace.mockResolvedValueOnce({ access_token: '', user: { id: 2 } })
+    await expect(store.enterDataSpace('space-c')).rejects.toThrow(
+      '进入数据空间失败：响应缺少空间令牌或用户信息'
+    )
+    mockEnterSpace.mockResolvedValueOnce({ access_token: 't', user: null })
+    await expect(store.enterDataSpace('space-c')).rejects.toThrow(
+      '进入数据空间失败：响应缺少空间令牌或用户信息'
+    )
+    expect(store.token).toBe('')
   })
 })

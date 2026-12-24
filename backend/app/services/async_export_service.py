@@ -74,9 +74,9 @@ def _format_datetime(value: Any) -> str:
 
 def _get_export_dir() -> Path:
     """获取导出文件目录（不存在则创建）。"""
-    from app.core.config import settings
+    from app.utils.paths import get_runtime_exports_path
 
-    export_dir = Path(settings.EXPORT_DIR)
+    export_dir = Path(get_runtime_exports_path())
     export_dir.mkdir(parents=True, exist_ok=True)
     return export_dir
 

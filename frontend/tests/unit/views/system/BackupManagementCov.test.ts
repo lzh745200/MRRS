@@ -1,10 +1,15 @@
 /**
  * views/system/BackupManagement.vue 覆盖率攻坚（四指标 100%）
  *
+ * v1.19.12 多数据空间改造后，本文件是**唯一**执行 BackupManagement.vue 的测试
+ * （vitest.config.ts 注释 (A)：同一 .vue 被多个测试文件执行会破坏 v8 fnMap 合并）。
  * 覆盖：onMounted 三路加载、fetchBackupList/fetchBackupStats 多级 ?? 链、
  * loadScheduleConfig/saveSchedule 全分支、localStorage 自动备份配置（读取/watch/保存）、
- * nextBackupTime computed（daily/weekly/monthly/非枚举）、创建/删除/恢复/下载全流程、
- * formatSize/formatTime 工具函数、模板 v-if/三元/??/?. 两侧。
+ * nextBackupTime computed（daily/weekly/monthly/非枚举）、创建/删除/下载全流程、
+ * formatSize/formatTime 工具函数、模板 v-if/三元/??/?. 两侧、
+ * canOperateBackup/canCreateBackup/canManageBackup 角色矩阵、
+ * canManageDataSpaces 门控（仅默认空间超级管理员可见 DataSpaces 控制面）、
+ * 磁盘空间警告、DataSpaces 嵌入与滚动定位、旧整库恢复/上传恢复入口不存在。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -12,23 +17,35 @@ import { nextTick } from 'vue'
 
 // vi.mock 工厂会被提升到模块顶部注册，直接引用下方 const 会触发 TDZ；
 // 所有被工厂引用的对象放入 vi.hoisted 中先行初始化。
-const { ElMessage, confirmMock, mockGet, mockPost, mockPut, mockDel, getTokenMock, fetchMock } =
-  vi.hoisted(() => {
-    return {
-      ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
-      confirmMock: vi.fn(),
-      mockGet: vi.fn(),
-      mockPost: vi.fn(),
-      mockPut: vi.fn(),
-      mockDel: vi.fn(),
-      getTokenMock: vi.fn(),
-      fetchMock: vi.fn(),
-    }
-  })
+const {
+  ElMessage,
+  confirmMock,
+  promptMock,
+  mockGet,
+  mockPost,
+  mockPut,
+  mockDel,
+  getTokenMock,
+  getUserMock,
+  fetchMock,
+} = vi.hoisted(() => {
+  return {
+    ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+    confirmMock: vi.fn(),
+    promptMock: vi.fn(),
+    mockGet: vi.fn(),
+    mockPost: vi.fn(),
+    mockPut: vi.fn(),
+    mockDel: vi.fn(),
+    getTokenMock: vi.fn(),
+    getUserMock: vi.fn(),
+    fetchMock: vi.fn(),
+  }
+})
 
 vi.mock('element-plus', () => ({
   ElMessage,
-  ElMessageBox: { confirm: confirmMock },
+  ElMessageBox: { confirm: confirmMock, prompt: promptMock },
 }))
 
 vi.mock('@/api/request', () => ({
@@ -41,10 +58,20 @@ vi.mock('@/api/request', () => ({
 }))
 
 vi.mock('@/utils/authStorage', () => ({
-  AuthStorage: { getToken: getTokenMock },
+  AuthStorage: { getToken: getTokenMock, getUser: getUserMock },
+}))
+
+// 数据空间控制面由 DataSpaces.test.ts 单独做 100% 覆盖（一个 .vue 只允许一个测试文件执行）。
+// 这里只验证备份页对它的可见性门控与嵌入位置，用同名 stub 替代真实子页面。
+vi.mock('@/views/system/DataSpaces.vue', () => ({
+  default: {
+    name: 'DataSpaces',
+    template: '<div id="data-space-management" class="data-spaces-stub">DataSpaces stub</div>',
+  },
 }))
 
 import BackupManagement from '@/views/system/BackupManagement.vue'
+import { AuthStorage } from '@/utils/authStorage'
 
 const STORAGE_KEY = 'auto-backup-config'
 
@@ -91,13 +118,14 @@ function defaultGetImpl(url: string) {
   return Promise.resolve({ data: {} })
 }
 
-function mountComp() {
+function mountComp(extraStubs: Record<string, any> = {}) {
   // setup.ts 的全局 el-* stub 默认不渲染插槽，需 renderStubDefaultSlot；
   // 具名插槽（card 的 header、dialog 的 footer）与作用域插槽（表格行）需自定义 stub。
   return mount(BackupManagement, {
     global: {
       renderStubDefaultSlot: true,
       stubs: {
+        ...extraStubs,
         'el-card': {
           name: 'ElCard',
           template: '<div class="el-card-stub"><slot name="header" /><slot /></div>',
@@ -105,6 +133,12 @@ function mountComp() {
         'el-dialog': {
           name: 'ElDialog',
           template: '<div class="el-dialog-stub"><slot /><slot name="footer" /></div>',
+          emits: ['update:modelValue'],
+        },
+        // el-time-picker 不在 setup.ts 的全局 stub 列表中，需具名 stub 才能捕获 v-model 事件。
+        'el-time-picker': {
+          name: 'ElTimePicker',
+          template: '<div class="el-time-picker-stub" />',
           emits: ['update:modelValue'],
         },
         'el-upload': {
@@ -171,6 +205,9 @@ beforeEach(() => {
   mockDel.mockResolvedValue({ success: true })
   confirmMock.mockResolvedValue('confirm')
   getTokenMock.mockReturnValue('test-token')
+  // 默认不注入用户态：旧测试依赖「无用户信息 → 按钮可见，后端权限兜底」的兼容语义。
+  // 需要按钮可见性的用例（下载/删除/数据空间）自行 mockReturnValue 具体角色。
+  getUserMock.mockReturnValue(null)
   fetchMock.mockResolvedValue({ ok: true, blob: () => Promise.resolve(new Blob(['x'])) })
   vi.stubGlobal('fetch', fetchMock)
 })
@@ -638,6 +675,8 @@ describe('创建备份', () => {
 
 describe('删除备份', () => {
   it('确认删除成功：点击行内删除按钮，提示并刷新', async () => {
+    // v1.19.12：下载/删除仅超级管理员可见（普通管理员与用户只读）
+    getUserMock.mockReturnValue({ role: 'super_admin', is_superuser: false })
     const wrapper = mountComp()
     await flushPromises()
     const vm = wrapper.vm as any
@@ -645,8 +684,8 @@ describe('删除备份', () => {
     await clickButton(wrapper, '删除', 0)
     expect(confirmMock).toHaveBeenCalledWith(
       expect.stringContaining('row-a.zip'),
-      '警告',
-      expect.objectContaining({ type: 'warning' })
+      '删除备份',
+      expect.objectContaining({ type: 'warning', confirmButtonText: '删除备份' })
     )
     expect(mockDel).toHaveBeenCalledWith('/system/backup/row-a.zip')
     expect(ElMessage.success).toHaveBeenCalledWith('已删除')
@@ -683,101 +722,9 @@ describe('删除备份', () => {
   })
 })
 
-describe('恢复备份', () => {
-  it('点击行内恢复按钮 → 设置目标、清空密码、打开对话框（加密行渲染密码表单）', async () => {
-    const wrapper = mountComp()
-    await flushPromises()
-    const vm = wrapper.vm as any
-    vm.restoreForm.password = 'dirty'
-    await clickButton(wrapper, '恢复', 0) // row-a.zip（is_encrypted: true）
-    expect(vm.restoreTarget.file_name).toBe('row-a.zip')
-    expect(vm.restoreForm.password).toBe('')
-    expect(vm.restoreDialogVisible).toBe(true)
-    await nextTick() // 渲染 is_encrypted 为真的密码表单分支
-  })
-
-  it('confirmRestore：无目标 → 直接返回', async () => {
-    const wrapper = mountComp()
-    await flushPromises()
-    const vm = wrapper.vm as any
-    vm.restoreTarget = null
-    await vm.confirmRestore()
-    expect(mockPost.mock.calls.some((c) => c[0] === '/system/backup/restore')).toBe(false)
-  })
-
-  it('确认恢复成功：密码非空明文传递，关弹窗并定时跳转登录页', async () => {
-    const wrapper = mountComp()
-    await flushPromises()
-    const vm = wrapper.vm as any
-    vm.handleRestore({ file_name: 'enc.zip', is_encrypted: true })
-    vm.restoreForm.password = 'pw123'
-    vi.useFakeTimers()
-    await vm.confirmRestore()
-    expect(mockPost).toHaveBeenCalledWith('/system/backup/restore', {
-      filename: 'enc.zip',
-      password: 'pw123',
-      allow_key_mismatch: false,
-    })
-    expect(ElMessage.success).toHaveBeenCalledWith('系统恢复成功，请重新登录')
-    expect(vm.restoreDialogVisible).toBe(false)
-    expect(vm.restoring).toBe(false)
-    vi.advanceTimersByTime(2000) // 触发 setTimeout 回调（window.location.href = '/login'）
-    vi.useRealTimers()
-  })
-
-  it('确认恢复：密码为空 → 传 null', async () => {
-    const wrapper = mountComp()
-    await flushPromises()
-    const vm = wrapper.vm as any
-    vm.handleRestore({ file_name: 'plain.zip', is_encrypted: false })
-    vi.useFakeTimers()
-    await vm.confirmRestore()
-    expect(mockPost).toHaveBeenCalledWith('/system/backup/restore', {
-      filename: 'plain.zip',
-      password: null,
-      allow_key_mismatch: false,
-    })
-    vi.useRealTimers()
-  })
-
-  it('恢复返回 success:false → 不提示不关窗', async () => {
-    mockPost.mockResolvedValue({ success: false })
-    const wrapper = mountComp()
-    await flushPromises()
-    const vm = wrapper.vm as any
-    vm.handleRestore({ file_name: 'x.zip' })
-    await vm.confirmRestore()
-    expect(ElMessage.success).not.toHaveBeenCalled()
-    expect(vm.restoreDialogVisible).toBe(true)
-  })
-
-  it('恢复失败：后端 detail 与兜底文案', async () => {
-    const wrapper = mountComp()
-    await flushPromises()
-    const vm = wrapper.vm as any
-    vm.handleRestore({ file_name: 'x.zip' })
-    mockPost.mockRejectedValueOnce({ response: { data: { detail: '密码错误' } } })
-    await vm.confirmRestore()
-    expect(ElMessage.error).toHaveBeenCalledWith('密码错误')
-    mockPost.mockRejectedValueOnce(new Error('net'))
-    await vm.confirmRestore()
-    expect(ElMessage.error).toHaveBeenCalledWith('恢复失败')
-    expect(vm.restoring).toBe(false)
-  })
-
-  it('恢复对话框取消按钮 → 关闭弹窗', async () => {
-    const wrapper = mountComp()
-    await flushPromises()
-    const vm = wrapper.vm as any
-    vm.handleRestore({ file_name: 'x.zip' })
-    await nextTick()
-    await clickDialogButton(wrapper, 1, '取消')
-    expect(vm.restoreDialogVisible).toBe(false)
-  })
-})
-
 describe('下载备份', () => {
   it('点击行内下载按钮 → fetch 携带 token，创建 a 标签触发下载', async () => {
+    getUserMock.mockReturnValue({ role: 'super_admin', is_superuser: false })
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
     const wrapper = mountComp()
     await flushPromises()
@@ -887,17 +834,6 @@ describe('模板分支渲染', () => {
     expect(wrapper.text()).toContain('未启用')
   })
 
-  it('恢复对话框：restoreTarget 为 null 的 ?. 短路侧与 file_size 缺失的 ?? 右侧', async () => {
-    const wrapper = mountComp()
-    await flushPromises()
-    const vm = wrapper.vm as any
-    // 初始 restoreTarget=null 时模板中 restoreTarget?.file_name 等走 nullish 侧
-    await nextTick()
-    vm.handleRestore({ file_name: 'nofsize.zip', created_at: null, is_encrypted: false })
-    await nextTick() // file_size 缺失时 formatSize(restoreTarget?.file_size ?? 0)
-    expect(wrapper.text()).toContain('nofsize.zip')
-  })
-
   describe('备份目标目录（T1.2）', () => {
     it('loadBackupDirs 成功填充 dirs 与 current', async () => {
       mockGet.mockResolvedValueOnce({}) // fetchBackupList
@@ -981,143 +917,566 @@ describe('模板分支渲染', () => {
   })
 })
 
-describe('导入备份包恢复（上传恢复链路）', () => {
-  it('onImportFileChange：raw 与非 raw 两臂', async () => {
-    const wrapper = mountComp()
+// ─────────────────────────────────────────────────────────────────────────────
+// 以下用例合并自 BackupManagementReadonly.test.ts / BackupManagementDiskSpace.test.ts
+// （v1.19.12 起本文件是唯一执行 BackupManagement.vue 的测试），并补充多数据空间门控用例。
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('备份管理只读模式（T11）：canOperateBackup 角色矩阵', () => {
+  it('user 角色：canOperateBackup=false（写按钮与只读标记随该标志隐藏/显示）', async () => {
+    getUserMock.mockReturnValue({ role: 'user', is_superuser: false })
+    const w = mountComp()
     await flushPromises()
-    const vm = wrapper.vm as any
-    vm.onImportFileChange({ raw: new File(['x'], 'a.zip') })
-    expect(vm.importFile).toBeInstanceOf(File)
-    vm.onImportFileChange({})
-    expect(vm.importFile).toBeNull()
+    expect((w.vm as any).canOperateBackup).toBe(false)
+    w.unmount()
   })
 
-  it('confirmImportRestore：无文件 → warning', async () => {
-    const wrapper = mountComp()
+  it('admin 角色：canOperateBackup=true', async () => {
+    getUserMock.mockReturnValue({ role: 'admin', is_superuser: false })
+    const w = mountComp()
     await flushPromises()
-    const vm = wrapper.vm as any
-    vm.importFile = null
-    await vm.confirmImportRestore()
-    expect(ElMessage.warning).toHaveBeenCalledWith('请先选择备份包文件')
-    expect(mockPost).not.toHaveBeenCalledWith('/system/backup/upload-restore', expect.anything())
+    expect((w.vm as any).canOperateBackup).toBe(true)
+    w.unmount()
   })
 
-  it('confirmImportRestore：成功 → 提示 + 关窗 + 清空 + 定时跳转登录', async () => {
-    const wrapper = mountComp()
+  it('super_admin 与 is_superuser 均具备操作权', async () => {
+    getUserMock.mockReturnValue({ role: 'super_admin', is_superuser: false })
+    const w = mountComp()
     await flushPromises()
-    const vm = wrapper.vm as any
-    vm.importFile = new File(['x'], 'pkg.zip')
-    mockPost.mockResolvedValue({ success: true })
-    vi.useFakeTimers()
-    await vm.confirmImportRestore()
-    expect(mockPost).toHaveBeenCalledWith('/system/backup/upload-restore', expect.anything())
-    expect(ElMessage.success).toHaveBeenCalledWith('导入恢复成功，系统将重新登录')
-    expect(vm.importDialogVisible).toBe(false)
-    expect(vm.importFile).toBeNull()
-    vi.advanceTimersByTime(2000)
-    vi.useRealTimers()
+    expect((w.vm as any).canOperateBackup).toBe(true)
+    w.unmount()
+
+    getUserMock.mockReturnValue({ role: 'user', is_superuser: true })
+    const w2 = mountComp()
+    await flushPromises()
+    expect((w2.vm as any).canOperateBackup).toBe(true)
+    w2.unmount()
   })
 
-  it('confirmImportRestore：成功但 success 为 false → 不提示不关窗', async () => {
-    const wrapper = mountComp()
+  it('无 role 且非超管 → role || "" 兜底后判定为只读', async () => {
+    getUserMock.mockReturnValue({ is_superuser: false })
+    const w = mountComp()
     await flushPromises()
-    const vm = wrapper.vm as any
-    vm.importFile = new File(['x'], 'pkg.zip')
-    vm.importDialogVisible = true
-    mockPost.mockResolvedValue({ success: false })
-    await vm.confirmImportRestore()
-    expect(ElMessage.success).not.toHaveBeenCalled()
-    expect(vm.importDialogVisible).toBe(true)
+    expect((w.vm as any).canOperateBackup).toBe(false)
+    w.unmount()
   })
 
-  it('confirmImportRestore：失败 detail 与兜底', async () => {
-    const wrapper = mountComp()
+  it('getUser 抛错 → catch 内保持可操作（后端权限兜底）', async () => {
+    getUserMock.mockImplementation(() => {
+      throw new Error('storage corrupted')
+    })
+    const w = mountComp()
     await flushPromises()
-    const vm = wrapper.vm as any
-    vm.importFile = new File(['x'], 'pkg.zip')
-    mockPost.mockRejectedValueOnce({ response: { data: { detail: '包校验失败' } } })
-    await vm.confirmImportRestore()
-    expect(ElMessage.error).toHaveBeenCalledWith('包校验失败')
-    mockPost.mockRejectedValueOnce(new Error('net'))
-    await vm.confirmImportRestore()
-    expect(ElMessage.error).toHaveBeenCalledWith('导入恢复失败')
-    expect(vm.importing).toBe(false)
+    expect((w.vm as any).canOperateBackup).toBe(true)
+    w.unmount()
   })
 
-  it('handleDownload：fetch 成功触发下载；失败提示', async () => {
-    getTokenMock.mockReturnValue('tk-1')
-    const okResponse = {
-      ok: true,
-      blob: vi.fn(() => Promise.resolve(new Blob(['data']))),
+  it('仅超级管理员可下载/删除；普通用户与管理员显示只读提示', async () => {
+    getUserMock.mockReturnValue({ role: 'user', is_superuser: false })
+    const w = mountComp()
+    await flushPromises()
+    expect(w.find('.readonly-hint').exists()).toBe(true)
+    expect(w.find('.readonly-hint').text()).toBe('只读（仅可查看）')
+    const roTexts = w.findAll('el-button-stub').map((b: any) => b.text().trim())
+    expect(roTexts).not.toContain('下载')
+    expect(roTexts).not.toContain('恢复')
+    expect(roTexts).not.toContain('删除')
+    w.unmount()
+
+    getUserMock.mockReturnValue({ role: 'admin', is_superuser: false })
+    const w2 = mountComp()
+    await flushPromises()
+    expect(w2.find('.readonly-hint').exists()).toBe(true)
+    const texts = w2.findAll('el-button-stub').map((b: any) => b.text().trim())
+    expect(texts).not.toContain('下载')
+    expect(texts).not.toContain('恢复')
+    expect(texts).not.toContain('删除')
+    w2.unmount()
+
+    getUserMock.mockReturnValue({ role: 'super_admin', is_superuser: false })
+    const w3 = mountComp()
+    await flushPromises()
+    expect(w3.find('.readonly-hint').exists()).toBe(false)
+    const texts3 = w3.findAll('el-button-stub').map((b: any) => b.text().trim())
+    expect(texts3).toEqual(expect.arrayContaining(['下载', '删除']))
+    w3.unmount()
+  })
+})
+
+/**
+ * R36（2026-10-20）：创建备份对普通用户开放，viewer 仍只读。
+ *
+ * 安全性依据：创建接口只在服务器生成文件、不返回内容；下载/删除仍由
+ * `canManageBackup`（仅超级管理员）+ 后端 `require_admin` 双重把关。
+ */
+const fullStubs = {
+  'el-tag': { template: '<span class="el-tag-stub"><slot /></span>' },
+}
+
+describe('R36：创建备份对普通用户开放', () => {
+  it('user 角色：canCreateBackup=true 且 canOperateBackup=false', async () => {
+    getUserMock.mockReturnValue({ role: 'user', is_superuser: false })
+    const w = mountComp()
+    await flushPromises()
+    expect((w.vm as any).canCreateBackup).toBe(true)
+    expect((w.vm as any).canOperateBackup).toBe(false)
+    w.unmount()
+  })
+
+  it('admin / super_admin / is_superuser 均 canCreateBackup=true', async () => {
+    for (const user of [
+      { role: 'admin', is_superuser: false },
+      { role: 'super_admin', is_superuser: false },
+      { role: 'user', is_superuser: true },
+    ]) {
+      getUserMock.mockReturnValue(user)
+      const w = mountComp()
+      await flushPromises()
+      expect((w.vm as any).canCreateBackup).toBe(true)
+      w.unmount()
     }
-    fetchMock.mockResolvedValueOnce(okResponse)
-    globalThis.URL.createObjectURL = vi.fn(() => 'blob:mock')
-    globalThis.URL.revokeObjectURL = vi.fn()
-    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-    const wrapper = mountComp()
-    await flushPromises()
-    const vm = wrapper.vm as any
-    await vm.handleDownload({ file_name: 'bak.zip' })
-    expect(fetchMock).toHaveBeenCalled()
-    expect(ElMessage.error).not.toHaveBeenCalled()
-
-    fetchMock.mockRejectedValueOnce(new Error('net'))
-    await vm.handleDownload({ file_name: 'bak.zip' })
-    expect(ElMessage.error).toHaveBeenCalledWith('下载备份失败')
-    clickSpy.mockRestore()
-    delete (globalThis as any).URL.createObjectURL
-    delete (globalThis as any).URL.revokeObjectURL
-    vi.restoreAllMocks()
   })
 
-  it('导入备份包对话框模板事件：打开/取消/v-model/on-remove/密码输入', async () => {
-    mockGet.mockResolvedValueOnce({})
-    mockGet.mockResolvedValueOnce({})
-    mockGet.mockResolvedValueOnce({})
-    mockGet.mockResolvedValueOnce({ dirs: [], current: '' })
+  it('viewer 角色：canCreateBackup=false（只读角色不产生写副作用）', async () => {
+    getUserMock.mockReturnValue({ role: 'viewer', is_superuser: false })
+    const w = mountComp()
+    await flushPromises()
+    expect((w.vm as any).canCreateBackup).toBe(false)
+    w.unmount()
+  })
+
+  it('无 role 且非超管：canCreateBackup=false（role || "" 兜底）', async () => {
+    getUserMock.mockReturnValue({ is_superuser: false })
+    const w = mountComp()
+    await flushPromises()
+    expect((w.vm as any).canCreateBackup).toBe(false)
+    w.unmount()
+  })
+
+  it('getUser 抛错：canCreateBackup=true（后端权限兜底）', async () => {
+    getUserMock.mockImplementation(() => {
+      throw new Error('storage corrupted')
+    })
+    const w = mountComp()
+    await flushPromises()
+    expect((w.vm as any).canCreateBackup).toBe(true)
+    w.unmount()
+  })
+
+  it('user 页面：有「创建备份」，无下载/恢复/删除，且不显示只读标记', async () => {
+    getUserMock.mockReturnValue({ role: 'user', is_superuser: false })
+    const w = mountComp(fullStubs)
+    await flushPromises()
+
+    const texts = w.findAll('el-button-stub').map((b: any) => b.text().trim())
+    expect(texts).toContain('创建备份')
+    expect(texts).not.toContain('导入备份包')
+    expect(texts).not.toContain('下载')
+    expect(texts).not.toContain('恢复')
+    expect(texts).not.toContain('删除')
+    expect(w.find('.readonly-hint').exists()).toBe(true)
+    expect(w.find('.el-tag-stub').text()).not.toContain('只读模式')
+    w.unmount()
+  })
+
+  it('viewer 页面：无「创建备份」，显示只读标记', async () => {
+    getUserMock.mockReturnValue({ role: 'viewer', is_superuser: false })
+    const w = mountComp(fullStubs)
+    await flushPromises()
+
+    const texts = w.findAll('el-button-stub').map((b: any) => b.text().trim())
+    expect(texts).not.toContain('创建备份')
+    expect(texts).not.toContain('导入备份包')
+    expect(w.find('.el-tag-stub').text()).toContain('只读模式')
+    w.unmount()
+  })
+})
+
+function statsPayload(sufficient: boolean) {
+  return {
+    data: {
+      data: {
+        totalBackups: 1,
+        totalSize: 1024,
+        disk_space: {
+          threshold_mb: 500,
+          backup_dir: {
+            path: '/bak',
+            free_mb: sufficient ? 99999 : 12,
+            total_mb: 100000,
+            sufficient,
+          },
+          db_dir: {
+            path: '/db',
+            free_mb: sufficient ? 99999 : 12,
+            total_mb: 100000,
+            sufficient,
+          },
+        },
+      },
+    },
+  }
+}
+
+describe('BackupManagement 磁盘空间警告', () => {
+  it('低空间时显示警告 alert', async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === '/system/backup/stats') return statsPayload(false)
+      return { data: { data: { items: [] } } }
+    })
+
     const wrapper = mountComp()
     await flushPromises()
-    const vm = wrapper.vm as any
 
-    // L91 打开按钮 → importDialogVisible = true
-    await clickButton(wrapper, '导入备份包')
-    expect(vm.importDialogVisible).toBe(true)
-
-    // L260 el-dialog v-model 关闭
-    const dialogComps = wrapper.findAllComponents({ name: 'ElDialog' })
-    const importDialog = dialogComps[dialogComps.length - 1]
-    await importDialog.vm.$emit('update:modelValue', false)
-    await nextTick()
-    expect(vm.importDialogVisible).toBe(false)
-
-    // 重新打开后 L297 取消按钮 → 关闭
-    vm.importDialogVisible = true
-    await nextTick()
-    await clickDialogButton(wrapper, dialogComps.length - 1, '取消')
-    expect(vm.importDialogVisible).toBe(false)
-
-    // L289 el-input v-model 更新密码（导入对话框内的密码输入框）
-    vm.importDialogVisible = true
-    await nextTick()
-    const dialogComps2 = wrapper.findAllComponents({ name: 'ElDialog' })
-    const importDialogComp = dialogComps2[dialogComps2.length - 1]
-    const importInputs = importDialogComp.findAllComponents({ name: 'ElInput' })
-    expect(importInputs.length).toBeGreaterThan(0)
-    await importInputs[0].vm.$emit('update:modelValue', 'secret')
-    expect(vm.importForm.password).toBe('secret')
-
-    // L278 el-upload on-remove → importFile = null
-    vm.importFile = new File(['x'], 'a.zip')
-    const uploadComps = wrapper.findAllComponents({ name: 'ElUpload' })
-    if (uploadComps.length > 0) {
-      const removeHandler = uploadComps[uploadComps.length - 1].props('onRemove')
-      if (typeof removeHandler === 'function') {
-        removeHandler()
-        expect(vm.importFile).toBeNull()
-      } else {
-        uploadComps[uploadComps.length - 1].vm.$emit('remove')
-      }
-    }
+    // 页面另有固定 info 提示 alert（U 盘建议 / 恢复策略），故按警告文案断言磁盘告警本身
+    expect(wrapper.findAll('el-alert').length).toBeGreaterThan(0)
+    expect(wrapper.html()).toContain('磁盘剩余空间不足')
     wrapper.unmount()
+  })
+
+  it('充足空间时不显示警告', async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === '/system/backup/stats') return statsPayload(true)
+      return { data: { data: { items: [] } } }
+    })
+
+    const wrapper = mountComp()
+    await flushPromises()
+
+    expect(wrapper.html()).not.toContain('磁盘剩余空间不足')
+    wrapper.unmount()
+  })
+
+  it('diskSpaceWarning：db_dir 回退 / 无目录 / sufficient 缺省 / ?? 兜底 / 空间充足', async () => {
+    mockGet.mockResolvedValue({ data: { data: {} } })
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+
+    // diskSpace 为 null → 真侧
+    expect(vm.diskSpace).toBeNull()
+    expect(vm.diskSpaceWarning).toBeNull()
+
+    // 无 backup_dir 时回退 db_dir，且 threshold_mb 显式提供
+    vm.diskSpace = { threshold_mb: 200, db_dir: { path: '/db', free_mb: 10, sufficient: false } }
+    expect(vm.diskSpaceWarning).toBe('磁盘剩余空间不足（10MB < 200MB），备份/恢复可能被拒绝')
+
+    // 两个目录均缺省 → !dir 真侧
+    vm.diskSpace = { threshold_mb: 200 }
+    expect(vm.diskSpaceWarning).toBeNull()
+
+    // dir.sufficient === undefined → 第二操作数真侧
+    vm.diskSpace = { backup_dir: { path: '/bak', free_mb: 10 } }
+    expect(vm.diskSpaceWarning).toBeNull()
+
+    // free_mb 与 threshold_mb 均缺省 → 两个 ?? 右侧（-1 / 500）
+    vm.diskSpace = { backup_dir: { path: '/bak', sufficient: false } }
+    expect(vm.diskSpaceWarning).toBe('磁盘剩余空间不足（-1MB < 500MB），备份/恢复可能被拒绝')
+
+    // sufficient === true → 末尾 return null
+    vm.diskSpace = { backup_dir: { path: '/bak', free_mb: 999, sufficient: true } }
+    expect(vm.diskSpaceWarning).toBeNull()
+    wrapper.unmount()
+  })
+})
+
+describe('多数据空间改造（v1.19.12）', () => {
+  function tokenWithSpace(spaceId: string) {
+    const payload = btoa(JSON.stringify({ space_id: spaceId }))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '')
+    return `header.${payload}.sig`
+  }
+
+  it('canManageDataSpaces：无用户 / 普通管理员 / 非默认空间超管 → false、不渲染控制面', async () => {
+    getUserMock.mockReturnValue(null)
+    let w = mountComp()
+    await flushPromises()
+    expect((w.vm as any).canManageDataSpaces).toBe(false)
+    expect(w.find('.data-spaces-stub').exists()).toBe(false)
+    w.unmount()
+
+    getUserMock.mockReturnValue({ role: 'admin', is_superuser: false })
+    w = mountComp()
+    await flushPromises()
+    expect((w.vm as any).canManageDataSpaces).toBe(false)
+    expect(w.find('.data-spaces-stub').exists()).toBe(false)
+    w.unmount()
+
+    getTokenMock.mockReturnValue(tokenWithSpace('space-b'))
+    getUserMock.mockReturnValue({ role: 'super_admin', is_superuser: false })
+    w = mountComp()
+    await flushPromises()
+    expect((w.vm as any).canManageDataSpaces).toBe(false)
+    expect(w.find('.data-spaces-stub').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('canManageDataSpaces：默认空间超级管理员 → true、DataSpaces 嵌入、显示入口按钮', async () => {
+    getTokenMock.mockReturnValue(tokenWithSpace('default'))
+    getUserMock.mockReturnValue({ role: 'super_admin', is_superuser: false })
+    const w = mountComp()
+    await flushPromises()
+    const vm = w.vm as any
+    expect(vm.canManageDataSpaces).toBe(true)
+    expect(vm.canManageBackup).toBe(true)
+    expect(w.find('.data-spaces-stub').exists()).toBe(true)
+    expect(w.find('#data-space-management').exists()).toBe(true)
+    const texts = w.findAll('el-button-stub').map((b: any) => b.text().trim())
+    expect(texts.some((t: string) => t.includes('恢复为新空间'))).toBe(true)
+    w.unmount()
+  })
+
+  it('canManageDataSpaces：is_superuser 也算超管；无空间声明的令牌回退 default', async () => {
+    getUserMock.mockReturnValue({ role: 'user', is_superuser: true })
+    getTokenMock.mockReturnValue('')
+    const w = mountComp()
+    await flushPromises()
+    expect((w.vm as any).canManageDataSpaces).toBe(true)
+    expect(w.find('.data-spaces-stub').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('canManageDataSpaces / canManageBackup：getUser 抛错 → 各自 catch 返回 false', async () => {
+    getUserMock.mockImplementation(() => {
+      throw new Error('storage corrupted')
+    })
+    const w = mountComp()
+    await flushPromises()
+    const vm = w.vm as any
+    expect(vm.canManageDataSpaces).toBe(false)
+    expect(vm.canManageBackup).toBe(false)
+    expect(w.find('.data-spaces-stub').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('canManageBackup：is_superuser=true 也可下载/删除；旧整库恢复/上传恢复入口不存在', async () => {
+    getUserMock.mockReturnValue({ role: 'user', is_superuser: true })
+    const w = mountComp()
+    await flushPromises()
+    const vm = w.vm as any
+    expect(vm.canManageBackup).toBe(true)
+    const btns = w.findAll('el-button-stub').map((b: any) => b.text().trim())
+    expect(btns).toEqual(expect.arrayContaining(['下载', '删除']))
+    expect(btns).not.toContain('恢复')
+    expect(btns).not.toContain('导入备份包')
+    expect(vm.handleRestore).toBeUndefined()
+    expect(vm.confirmRestore).toBeUndefined()
+    expect(vm.confirmImportRestore).toBeUndefined()
+    expect(vm.importDialogVisible).toBeUndefined()
+    expect(w.text()).not.toContain('allow_key_mismatch')
+    w.unmount()
+  })
+
+  it('scrollToDataSpaces：点击「数据空间 / 恢复为新空间」滚动到控制面锚点', async () => {
+    getUserMock.mockReturnValue({ role: 'super_admin', is_superuser: false })
+    const anchor = document.createElement('div')
+    anchor.id = 'data-space-management'
+    const scrollIntoView = vi.fn()
+    anchor.scrollIntoView = scrollIntoView
+    document.body.appendChild(anchor)
+    const w = mountComp()
+    await flushPromises()
+    await clickButton(w, '恢复为新空间')
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth' })
+    anchor.remove()
+    w.unmount()
+  })
+
+  it('scrollToDataSpaces：锚点不存在时安全短路（?.）', async () => {
+    getUserMock.mockReturnValue({ role: 'super_admin', is_superuser: false })
+    const w = mountComp()
+    await flushPromises()
+    expect(() => (w.vm as any).scrollToDataSpaces()).not.toThrow()
+    w.unmount()
+  })
+})
+
+// ===== 以下用例合并自已删除的 BackupManagementCov2.test.ts（v1.19.12 单一执行文件不变量） =====
+
+describe('模板 v-model 内联更新函数覆盖', () => {
+  it('自动备份表单：el-switch / el-radio-group / el-input-number 更新 autoBackupConfig', async () => {
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+
+    expect(vm.autoBackupConfig).toEqual({ enabled: false, frequency: 'daily', retentionCount: 7 })
+
+    // ElSwitch[0]=自动备份启用
+    wrapper.findAllComponents({ name: 'ElSwitch' })[0].vm.$emit('update:modelValue', true)
+    await nextTick()
+    expect(vm.autoBackupConfig.enabled).toBe(true)
+
+    // ElRadioGroup[0]=备份频率
+    wrapper.findAllComponents({ name: 'ElRadioGroup' })[0].vm.$emit('update:modelValue', 'weekly')
+    await nextTick()
+    expect(vm.autoBackupConfig.frequency).toBe('weekly')
+
+    // ElInputNumber[0]=保留份数
+    wrapper.findAllComponents({ name: 'ElInputNumber' })[0].vm.$emit('update:modelValue', 15)
+    await nextTick()
+    expect(vm.autoBackupConfig.retentionCount).toBe(15)
+    wrapper.unmount()
+  })
+
+  it('备份计划表单：el-switch / el-select / el-time-picker / el-input-number 更新 scheduleConfig', async () => {
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.scheduleConfig).toEqual({
+      enabled: true,
+      frequency: 'weekly',
+      backupTime: '03:30',
+      retentionCount: 10,
+    })
+
+    // ElSwitch[1]=启用定时备份
+    wrapper.findAllComponents({ name: 'ElSwitch' })[1].vm.$emit('update:modelValue', false)
+    await nextTick()
+    expect(vm.scheduleConfig.enabled).toBe(false)
+
+    // ElSelect[0]=备份频率
+    wrapper.findAllComponents({ name: 'ElSelect' })[0].vm.$emit('update:modelValue', 'monthly')
+    await nextTick()
+    expect(vm.scheduleConfig.frequency).toBe('monthly')
+
+    // ElTimePicker[0]=备份时间
+    wrapper.findAllComponents({ name: 'ElTimePicker' })[0].vm.$emit('update:modelValue', '05:45')
+    await nextTick()
+    expect(vm.scheduleConfig.backupTime).toBe('05:45')
+
+    // ElInputNumber[1]=保留份数
+    wrapper.findAllComponents({ name: 'ElInputNumber' })[1].vm.$emit('update:modelValue', 20)
+    await nextTick()
+    expect(vm.scheduleConfig.retentionCount).toBe(20)
+    wrapper.unmount()
+  })
+
+  it('创建备份对话框：el-dialog / el-input(描述) / el-switch(含上传) / el-input(密码)', async () => {
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.createDialogVisible).toBe(false)
+
+    // ElDialog[0]=创建备份对话框
+    wrapper.findAllComponents({ name: 'ElDialog' })[0].vm.$emit('update:modelValue', true)
+    await nextTick()
+    expect(vm.createDialogVisible).toBe(true)
+
+    // ElInput[1]=备份描述（备份目标输入框占用 [0]）
+    wrapper.findAllComponents({ name: 'ElInput' })[1].vm.$emit('update:modelValue', '周末备份')
+    await nextTick()
+    expect(vm.backupForm.description).toBe('周末备份')
+
+    // ElSwitch[2]=包含上传文件
+    wrapper.findAllComponents({ name: 'ElSwitch' })[2].vm.$emit('update:modelValue', false)
+    await nextTick()
+    expect(vm.backupForm.include_uploads).toBe(false)
+
+    // ElInput[2]=加密密码
+    wrapper.findAllComponents({ name: 'ElInput' })[2].vm.$emit('update:modelValue', 'pw!')
+    await nextTick()
+    expect(vm.backupForm.password).toBe('pw!')
+    wrapper.unmount()
+  })
+})
+
+describe('分支补满', () => {
+  it('weekly：周一上午（dayOfWeek=1 → daysUntilMonday=0 且 next<=now）→ +7 天', async () => {
+    const wrapper = mountComp()
+    await flushPromises()
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2024, 0, 1, 10, 0, 0)) // 2024-01-01 为周一
+    const vm = wrapper.vm as any
+    vm.autoBackupConfig.enabled = true
+    vm.autoBackupConfig.frequency = 'weekly'
+    // next=今日 02:00 已过期 → next.setDate(+7) → 下周一 2024-01-08
+    expect(vm.nextBackupTime).toContain('2024/1/8')
+    wrapper.unmount()
+  })
+
+  it('fetchBackupStats：resData 为空对象 → totalBackups ?? 0 右侧兜底', async () => {
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    mockGet.mockResolvedValueOnce({ data: { data: {} } })
+    await vm.fetchBackupStats()
+    expect(vm.backupStats).toEqual({
+      totalBackups: 0,
+      totalSize: 0,
+      lastBackup: null,
+      fullBackups: 0,
+      incrementalBackups: 0,
+      scheduleEnabled: false,
+    })
+    wrapper.unmount()
+  })
+
+  it('saveBackupTarget 失败无 detail / 异常为 null → e?.detail || 兜底文案', async () => {
+    mockPut.mockRejectedValueOnce({})
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.saveBackupTarget()
+    expect(ElMessage.error).toHaveBeenCalledWith('保存备份目标失败')
+    mockPut.mockRejectedValueOnce(null)
+    await vm.saveBackupTarget()
+    expect(ElMessage.error).toHaveBeenCalledWith('保存备份目标失败')
+    wrapper.unmount()
+  })
+
+  it('备份目标目录：可移动/可写两侧渲染 + 不可写文案 + tag 点击回填 + 目标输入框 v-model', async () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url === '/system/backup/dirs') {
+        return Promise.resolve({
+          dirs: [
+            { path: 'C:\\', type: 'fixed', available: true },
+            { path: 'D:\\', type: 'removable', available: false },
+            { path: 'E:\\', type: 'removable', available: true },
+          ],
+          current: '',
+        })
+      }
+      return defaultGetImpl(url)
+    })
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    // available 假侧：danger 类型 + '·不可写'；available 真侧：空文案
+    expect(wrapper.text()).toContain('·不可写')
+    expect(wrapper.text()).toContain('可移动')
+    // 磁盘 tag @click → 回填 backupTarget（取可移动且可写的 E:\）
+    const dirTag = wrapper
+      .findAllComponents({ name: 'ElTag' })
+      .find((t: any) => t.text().includes('E:\\'))
+    expect(dirTag, '磁盘目录 tag').toBeTruthy()
+    dirTag!.vm.$emit('click')
+    await nextTick()
+    expect(vm.backupTarget).toBe('E:\\')
+    // 备份目标输入框 v-model（ElInput[0]）
+    wrapper.findAllComponents({ name: 'ElInput' })[0].vm.$emit('update:modelValue', 'E:\\bk')
+    await nextTick()
+    expect(vm.backupTarget).toBe('E:\\bk')
+    wrapper.unmount()
+  })
+
+  it('AuthStorage.getUser 非函数 → 四个权限 computed 走 typeof 兼容兜底分支', async () => {
+    const storage = AuthStorage as any
+    const original = storage.getUser
+    storage.getUser = undefined
+    try {
+      const w = mountComp()
+      await flushPromises()
+      const vm = w.vm as any
+      expect(vm.canManageDataSpaces).toBe(false)
+      expect(vm.canOperateBackup).toBe(true)
+      expect(vm.canManageBackup).toBe(false)
+      expect(vm.canCreateBackup).toBe(true)
+      expect(w.find('.data-spaces-stub').exists()).toBe(false)
+      w.unmount()
+    } finally {
+      storage.getUser = original
+    }
   })
 })

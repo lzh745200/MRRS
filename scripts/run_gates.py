@@ -85,6 +85,8 @@ GATES: List[Gate] = [
     _gate("route_auth", "../scripts/check_route_auth.py", backend=True, why="路由认证覆盖"),
     _gate("permission_catalog", "../scripts/check_permission_catalog.py", backend=True,
           why="动作权限目录：页面/模块/别名/敏感越权一致"),
+    _gate("account_package_freeze", "scripts/check_account_package_freeze.py",
+          why="账号开通包 F1–F12 零影响冻结；仅 F9 组织通行码白名单允许 diff"),
     _gate("action_coverage", "../scripts/check_action_coverage.py", backend=True,
           why="动作守卫覆盖棘轮：已挂守卫路由只增、未覆盖只减、权限码合法"),
     _gate("boundary_crs", "scripts/check_boundary_crs.py",

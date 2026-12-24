@@ -46,7 +46,14 @@
 
     <el-table v-loading="loading" :data="users" border>
       <el-table-column type="index" label="序号" width="72" align="center" />
-      <el-table-column prop="username" label="用户名" min-width="120" />
+      <el-table-column prop="username" label="用户名" min-width="160">
+        <template #default="{ row }">
+          <span>{{ row.username }}</span>
+          <el-tag v-if="row.is_shadow_local_admin" type="warning" size="small" class="shadow-tag">
+            本地超管代理
+          </el-tag>
+        </template>
+      </el-table-column>
       <el-table-column prop="full_name" label="姓名" min-width="100">
         <template #default="{ row }">
           {{ desensitize(row.full_name, 'name') }}
@@ -100,9 +107,19 @@
       </el-table-column>
       <el-table-column v-if="isAdmin" label="操作" width="320" align="center" fixed="right">
         <template #default="{ row }">
-          <div class="action-buttons">
+          <span v-if="row.is_shadow_local_admin" class="shadow-protected">
+            系统预留账号，受保护不可操作
+          </span>
+          <div v-else class="action-buttons">
             <el-button text type="primary" @click="emit('edit', row)">编辑</el-button>
-            <el-button text type="warning" @click="emit('reset-password', row)">重置密码</el-button>
+            <el-button
+              v-if="canResetPassword(row)"
+              text
+              type="warning"
+              @click="emit('reset-password', row)"
+            >
+              重置密码
+            </el-button>
             <el-button text type="success" @click="emit('role-permission', row)"
               >角色/权限</el-button
             >
@@ -162,6 +179,8 @@ defineProps<{
     value: string | number | null | undefined,
     type: 'phone' | 'idCard' | 'name' | 'bankCard' | 'email' | 'address' | 'amount' | 'militaryID'
   ) => string
+  /** 与后端重置密码规则对齐的按行可见性判定（父组件注入） */
+  canResetPassword: (row: any) => boolean
 }>()
 
 const emit = defineEmits<{
@@ -217,6 +236,15 @@ function onPermCommand(command: string) {
 .role-default-text {
   color: var(--color-text-secondary);
   font-size: 13px;
+}
+
+.shadow-tag {
+  margin-left: 6px;
+}
+
+.shadow-protected {
+  color: var(--color-text-secondary);
+  font-size: 12px;
 }
 
 .header-actions {

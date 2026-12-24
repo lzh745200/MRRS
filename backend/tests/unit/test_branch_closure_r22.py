@@ -254,66 +254,18 @@ class TestEncryptedUploadCleanup:
 
 
 class TestBackupUploadCleanup:
-    @staticmethod
-    def _valid_zip():
-        import zipfile
-
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w") as zf:
-            zf.writestr("data/rural_revitalization.db", b"db")
-        return buf.getvalue()
-
-    def _call(self, monkeypatch, *, get_backup_side_effect=None,
-              makedirs_side_effect=None, restore_side_effect=None, exists=None):
+    def test_legacy_upload_restore_is_disabled(self):
+        """旧覆盖式上传恢复已下线：不读取上传、不写库，统一 403 + 中文提示。"""
         from app.api.v1.system import backup as mod
-        from app.utils import paths as paths_mod
-        from app.core import database as db_mod
 
-        monkeypatch.setattr(db_mod, "check_disk_space", lambda **kw: {"sufficient": True})
-        if get_backup_side_effect is not None:
-            monkeypatch.setattr(paths_mod, "get_backup_path", MagicMock(side_effect=get_backup_side_effect))
-        else:
-            monkeypatch.setattr(paths_mod, "get_backup_path", lambda: CWD_TMP)
-        if makedirs_side_effect is not None:
-            monkeypatch.setattr(mod.os, "makedirs", MagicMock(side_effect=makedirs_side_effect))
-        if exists is not None:
-            monkeypatch.setattr(mod.os.path, "exists", lambda p: exists)
-        if restore_side_effect is not None:
-            monkeypatch.setattr(mod, "get_backup_service", lambda db: MagicMock(
-                restore_backup=MagicMock(side_effect=restore_side_effect)))
-        content = self._valid_zip()
-        upload = SimpleNamespace(filename="b.zip", read=AsyncMock(side_effect=[content, b""]))
-        return mod, upload
-
-    def test_value_error_before_path(self, monkeypatch):
-        mod_, upload = self._call(monkeypatch, get_backup_side_effect=ValueError("disk"))
         with pytest.raises(HTTPException) as ei:
-            asyncio.run(mod_.upload_and_restore(file=upload, password=None, db=MagicMock(), current_user=_admin()))
-        assert ei.value.status_code == 400
-
-    def test_http_exception_before_path(self, monkeypatch):
-        mod_, upload = self._call(monkeypatch, makedirs_side_effect=HTTPException(status_code=409, detail="x"))
-        with pytest.raises(HTTPException) as ei:
-            asyncio.run(mod_.upload_and_restore(file=upload, password=None, db=MagicMock(), current_user=_admin()))
-        assert ei.value.status_code == 409
-
-    def test_generic_before_path(self, monkeypatch):
-        mod_, upload = self._call(monkeypatch, makedirs_side_effect=RuntimeError("boom"))
-        with pytest.raises(HTTPException) as ei:
-            asyncio.run(mod_.upload_and_restore(file=upload, password=None, db=MagicMock(), current_user=_admin()))
-        assert ei.value.status_code == 500
-
-    def test_value_error_with_missing_file(self, monkeypatch, tmp_path):
-        mod_, upload = self._call(monkeypatch, restore_side_effect=ValueError("bad"), exists=False)
-        with pytest.raises(HTTPException) as ei:
-            asyncio.run(mod_.upload_and_restore(file=upload, password=None, db=MagicMock(), current_user=_admin()))
-        assert ei.value.status_code == 400
-
-    def test_generic_with_missing_file(self, monkeypatch):
-        mod_, upload = self._call(monkeypatch, restore_side_effect=RuntimeError("boom"), exists=False)
-        with pytest.raises(HTTPException) as ei:
-            asyncio.run(mod_.upload_and_restore(file=upload, password=None, db=MagicMock(), current_user=_admin()))
-        assert ei.value.status_code == 500
+            asyncio.run(mod.upload_and_restore(
+                request=SimpleNamespace(client=None, headers={}),
+                db=MagicMock(),
+                current_user=_admin(),
+            ))
+        assert ei.value.status_code == 403
+        assert "已禁用" in ei.value.detail
 
 
 class TestConfigLogFileRelative:
