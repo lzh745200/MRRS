@@ -24,6 +24,10 @@
 - **账号包预览信息不完整**：系统管理与登录页补充签发公钥、指纹和信任状态说明，超管登记信任沿用现有受保护接口；签发单下载只含包标识、指纹、公钥等公开材料，不带口令。
 - **独立部署运维缺口**：补齐离线重置脚本的幂等清理、root 包装/权限、停服安全、备份命名与状态通知；修复权限包/账号包页面相关旧测试桩和挂载方式，保持原有覆盖门禁。
 - **门禁脚本未跟上「恢复为新空间」语义**：`check_crud_smoke.py` 仍断言旧覆盖恢复返回 200，且只隔离业务库导致控制面 `control/control.db`、备份包与上传文件写进仓库目录。改为按新语义走通「显式口令备份 → 旧 `/system/backup/restore` 403 + 中文引导 → `/system/spaces/restore` 202 作业 → 轮询 `completed` → 新空间与复核列表可查 → 原空间数据未被覆盖」，并把控制面/空间/备份/上传/导出目录隔离到临时目录；`check_endpoint_500.py`、`check_write_500.py` 同步隔离，三个门禁自测补断言新环境变量。
+- **首轮 CI 回归修复（安全依赖）**：前端 `axios` 从 `^1.19.1` 升至 `^1.23.0`（锁文件解析 1.23.0），修复 `npm audit --omit=dev --audit-level=high` 报出的高危险请求处理问题；`request` 拦截器回归 146 例通过。
+- **首轮 CI 回归修复（Linux 专项）**：`test_space_restore.py::test_validation_helpers_edges` 原先用不可移除的 `<db>-wal` 目录触发 checkpoint 清理告警，在 Linux 上先让 SQLite 报 `unable to open database file`。改为先正常 checkpoint，再用只读连接替身在关闭时制造告警分支，Windows/Linux 均可稳定覆盖该分支。
+- **首轮 CI 回归修复（仅装 Alembic 的迁移健康检查）**：`org_code_backfill_001.py` 顶层 `from app.services ...` 会加载整个服务包并依赖 fastapi，导致 static-analysis 的 Alembic 迁移健康检查 `No module named 'fastapi'`。改为在 `upgrade`/`downgrade` 内懒加载回填服务；以 `fastapi` 不可导入环境验证 `check_migrations.py` 通过且仍为单 head。
+- **首轮 CI 回归修复（E2E 语义对齐）**：`frontend/tests/e2e/flows/backup-restore.spec.ts` 仍点击已下线的行内「恢复」并期待旧覆盖警告。重写为创建备份 → 列表显示记录且无旧恢复按钮 → 进入「数据空间 / 恢复为新空间」 → 空提交被「请先选择备份包」拦截（不真正执行恢复）。
 
 ### Changed
 

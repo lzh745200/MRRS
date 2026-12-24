@@ -15,8 +15,6 @@ import logging
 
 from alembic import op
 
-from app.services import org_code_backfill_service as backfill_service
-
 revision = "org_code_backfill_001"
 down_revision = "perf_link_deadline_indexes_001"
 branch_labels = None
@@ -25,7 +23,21 @@ depends_on = None
 logger = logging.getLogger(__name__)
 
 
+def _backfill_service():
+    """懒加载回填服务。
+
+    ``from app.services import org_code_backfill_service`` 会触发
+    ``app/services/__init__.py`` 的整包导入（连带 fastapi 等运行期依赖）。
+    CI 的 Alembic 迁移健康检查只安装 alembic，顶层导入会让迁移目录解析
+    直接失败；因此改为在 upgrade/downgrade 内按需导入。
+    """
+    from app.services import org_code_backfill_service
+
+    return org_code_backfill_service
+
+
 def upgrade() -> None:
+    backfill_service = _backfill_service()
     bind = op.get_bind()
     if not backfill_service.has_organizations_table(bind):
         logger.warning(
@@ -51,4 +63,5 @@ def upgrade() -> None:
 def downgrade() -> None:
     # 已回填的编码无法还原原先为 NULL 还是空白，且非空 code 不允许再 UPDATE；
     # 因此回滚只记录说明，不做数据回退。
+    backfill_service = _backfill_service()
     logger.info("组织编码补齐迁移 org_code_backfill_001 downgrade: no-op；%s", backfill_service.IRREVERSIBLE_NOTE)

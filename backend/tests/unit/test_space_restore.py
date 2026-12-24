@@ -937,12 +937,29 @@ def test_validation_helpers_edges(env, monkeypatch):
         svc._disable_restored_superadmins(no_users)
     assert ei.value.code == "BACKUP_SCHEMA_UNSUPPORTED"
 
-    # checkpoint with a blocking directory named <db>-wal hits the warning path
+    # checkpoint normally works; a sidecar that cannot be removed only warns
     ck = env.tmp_path / "ck.sqlite"
     shutil.copyfile(env.default_db, ck)
-    (Path(str(ck) + "-wal")).mkdir()
     svc._checkpoint_database(ck)
-    shutil.rmtree(Path(str(ck) + "-wal"))
+    blocked_wal = Path(str(ck) + "-wal")
+    blocked_wal.mkdir()
+
+    class _CheckpointOnlyConnection:
+        """Make sqlite ignore the blocking directory; close() creates the sidecar."""
+
+        def execute(self, _sql: str) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    real_connect = svc.sqlite3.connect
+    monkeypatch.setattr(svc.sqlite3, "connect", lambda *a, **k: _CheckpointOnlyConnection())
+    try:
+        svc._checkpoint_database(ck)
+    finally:
+        monkeypatch.setattr(svc.sqlite3, "connect", real_connect)
+    blocked_wal.rmdir()
 
     # older alembic revision is upgraded via the isolated config
     from alembic import command as alembic_command
