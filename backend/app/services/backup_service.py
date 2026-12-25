@@ -65,6 +65,7 @@ class BackupIncompleteError(Exception):
 KEY_FINGERPRINT_FIELD = "key_fingerprint"
 # 备份携带的 PII 密钥原始 secret（恢复时用于跨密钥接管；旧包无此字段）
 PII_KEY_SECRET_FIELD = "pii_key_secret"
+FERNET_KEY_FIELD = "fernet_key"
 
 KEY_MISMATCH_MESSAGE = (
     "备份来自不同密钥的机器，恢复后敏感字段（身份证号/联系电话等）将不可读；"
@@ -132,6 +133,33 @@ def _read_runtime_pii_secret() -> Optional[str]:
         # 处理，调用方据此跳过回滚，不会掩盖真正的编程错误。
         logger.warning("读取运行时 PII 密钥失败，失败回滚可能不可用", exc_info=True)
         return None
+
+
+def _read_runtime_fernet_secret() -> Optional[str]:
+    """读取运行时 ENCRYPTION_FERNET_KEY（不创建、不抛错），用于失败回滚。"""
+    try:
+        from app.utils.runtime_secrets import get_secret
+
+        return (get_secret("ENCRYPTION_FERNET_KEY") or "").strip() or None
+    except OSError:
+        logger.warning("读取运行时 Fernet 密钥失败，失败回滚可能不可用", exc_info=True)
+        return None
+
+
+def _restore_runtime_fernet_secret(previous_secret: Optional[str]) -> bool:
+    """回滚恢复前接管前的 Fernet 密钥；绝不向外抛异常。"""
+    if not previous_secret:
+        return True
+    try:
+        from app.services.encryption_service import _reset_cipher_cache
+        from app.utils.runtime_secrets import set_secret
+
+        set_secret("ENCRYPTION_FERNET_KEY", previous_secret)
+        _reset_cipher_cache()
+        return True
+    except (RuntimeError, OSError):
+        logger.critical("回滚 Fernet 密钥失败：现场库已回滚但 Fernet 密钥可能未恢复", exc_info=True)
+        return False
 
 
 def _restore_runtime_pii_secret(previous_secret: Optional[str]) -> bool:
@@ -585,6 +613,7 @@ class BackupService:
                     _pii_secret = None
                 if _pii_secret:
                     backup_info[PII_KEY_SECRET_FIELD] = _pii_secret
+                self._attach_fernet_key(backup_info)
                 # 写合法 JSON（历史用 str(dict)，preview/verify 的 json.loads 必然失败）
                 zipf.writestr(
                     "backup_info.json",
@@ -1116,6 +1145,22 @@ class BackupService:
         return None
 
     @staticmethod
+    def _read_backup_fernet_secret(zip_path: str) -> Optional[str]:
+        """读取备份包携带的 Fernet 密钥；旧包/无该字段返回 None。"""
+        try:
+            with zipfile.ZipFile(zip_path, "r") as zipf:
+                raw = read_zip_member(zipf, "backup_info.json")
+        except Exception:  # noqa: BLE001
+            return None
+        info = _parse_backup_info(raw)
+        if not info:
+            return None
+        secret = info.get(FERNET_KEY_FIELD)
+        if isinstance(secret, str) and secret.strip():
+            return secret.strip()
+        return None
+
+    @staticmethod
     def _read_backup_key_fingerprint(zip_path: str) -> Optional[str]:
         """读取备份包记录的本机 PII 密钥指纹；无法读到则返回 None。
 
@@ -1353,6 +1398,7 @@ class BackupService:
         # 必须在 try 之前初始化：闸门自身抛错时 except 分支仍要读它，
         # 否则 NameError 会顶替掉真正的 409/失败原因。
         adopted_previous_secret: Optional[str] = None
+        adopted_previous_fernet: Optional[str] = None
 
         try:
             # 密钥一致性闸门（批次 2）：**必须在建快照与覆盖生产库之前**。
@@ -1366,6 +1412,7 @@ class BackupService:
             adopted_previous_secret = (
                 key_mismatch.pop("_previous_secret", None) if key_mismatch else None
             )
+            adopted_previous_fernet = self._adopt_fernet_from_backup(restore_source)
 
             # 快照必须建在 try 内：否则它在磁盘写满/文件被占用时抛错，
             # 后面的 finally 不会执行 —— restore_XXXX 临时目录与（加密备份解密出的）
@@ -1385,6 +1432,7 @@ class BackupService:
                 # 旧备份可能落后当前代码；恢复后立即迁移，避免进程按旧 schema
                 # 提供接口。失败会进入下方通用 except → 回滚 pre_restore 快照。
                 self._migrate_restored_database()
+            self._verify_restored_pii_decryptable()
             if not database_restored:
                 # fail-loud：备份包缺库、或恢复后完整性校验未通过时，生产库可能已被
                 # 替换为不可用文件。原实现丢弃该返回值照样返回 success=True，
@@ -1443,14 +1491,12 @@ class BackupService:
             # （被下方通用分支包装成 BackupRestoreError 会丢掉 409 语义）。
             # 闸门内部已自行回滚接管失败的密钥；此处仅兜底"接管成功但随后
             # 仍判不一致"的极端分支，确保现场密钥不会停留在未验证的新值上。
-            if adopted_previous_secret:
-                _restore_runtime_pii_secret(adopted_previous_secret)
+            self._rollback_adopted_keys(adopted_previous_secret, adopted_previous_fernet)
             raise
 
         except Exception as e:
             # 密钥已接管但恢复失败 → 先把 PII 密钥换回接管前的值，与数据回滚保持一致。
-            if adopted_previous_secret:
-                _restore_runtime_pii_secret(adopted_previous_secret)
+            self._rollback_adopted_keys(adopted_previous_secret, adopted_previous_fernet)
             if getattr(self, "_db_replaced", False):
                 self._rollback_to_snapshots(snapshot_db_path, snapshot_uploads_dir)
                 raise BackupRestoreError(f"恢复失败，已回滚到原始状态: {e}")
@@ -1461,6 +1507,82 @@ class BackupService:
 
         finally:
             self._cleanup_temp(temp_dir, decrypted_temp_path)
+
+    def _attach_fernet_key(self, backup_info: dict) -> None:
+        """把当前 Fernet 密钥写入备份元信息（取不到则省略，恢复端按旧包兼容）。"""
+        try:
+            from app.services.encryption_service import export_fernet_secret
+
+            backup_info[FERNET_KEY_FIELD] = export_fernet_secret()
+        except Exception:  # noqa: BLE001
+            pass
+
+    @staticmethod
+    def _rollback_adopted_keys(pii_prev: Optional[str], fernet_prev: Optional[str]) -> None:
+        """恢复失败时把已接管的两个密钥还原到接管前状态。"""
+        if pii_prev:
+            _restore_runtime_pii_secret(pii_prev)
+        if fernet_prev:
+            _restore_runtime_fernet_secret(fernet_prev)
+
+    def _adopt_fernet_from_backup(self, restore_source: str) -> Optional[str]:
+        """自动接管备份携带的 Fernet 密钥；返回接管前本机密钥（供失败回滚），未接管返回 None。"""
+        secret = self._read_backup_fernet_secret(restore_source)
+        if not secret:
+            return None
+        from app.services.encryption_service import export_fernet_secret, fernet_fingerprint, adopt_fernet_secret
+
+        try:
+            if fernet_fingerprint(export_fernet_secret()) == fernet_fingerprint(secret):
+                return None
+        except Exception:  # noqa: BLE001 - 本机当前不可读时也尝试接管
+            pass
+        previous = _read_runtime_fernet_secret()
+        adopt_fernet_secret(secret)
+        logger.info("已自动接管备份包内的 Fernet 密钥（用于 TOTP 等加密字段）")
+        return previous
+
+    def _verify_restored_pii_decryptable(self) -> None:
+        """恢复后扫描全部 EncryptedText 列密文，验证备份密钥能解开；失败抛错触发整体回滚。"""
+        import sqlite3 as _sqlite3
+
+        from app.models import Base
+        from app.models.base import EncryptedText
+        from app.core.pii_crypto import decrypt_pii, is_encrypted
+
+        targets = []
+        for tname, table in Base.metadata.tables.items():
+            for col in table.columns:
+                if isinstance(col.type, EncryptedText):
+                    targets.append((tname, col.name))
+        conn = _sqlite3.connect(f"file:{self.database_path}?mode=ro", uri=True)
+        failed = 0
+        checked = 0
+        try:
+            for tname, cname in targets:
+                tnames = {r[0] for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+                if tname not in tnames:
+                    continue
+                cols = {r[1] for r in conn.execute(f'PRAGMA table_info("{tname}")').fetchall()}
+                if cname not in cols:
+                    continue
+                rows = conn.execute(
+                    f'SELECT DISTINCT "{cname}" FROM "{tname}" WHERE "{cname}" IS NOT NULL LIMIT 200'
+                ).fetchall()
+                for (val,) in rows:
+                    if isinstance(val, str) and is_encrypted(val):
+                        checked += 1
+                        dec = decrypt_pii(val)
+                        if not dec or is_encrypted(dec):
+                            failed += 1
+        finally:
+            conn.close()
+        if failed:
+            raise BackupRestoreError(
+                f"敏感字段解密验证失败（已检查 {checked} 个密文，{failed} 个无法解密）："
+                "备份未携带可用密钥或源机密钥不一致。已自动回滚，未改动现场数据。"
+            )
 
     def _migrate_restored_database(self) -> None:
         """恢复后把备份库迁移到当前 head。

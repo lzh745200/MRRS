@@ -230,6 +230,60 @@ def _reset_cipher_cache():
     _cipher_cache = None
 
 
+def fernet_fingerprint(secret: str) -> str:
+    """Fernet 密钥指纹（SHA-256 前 16 位），用于比对是否需接管。"""
+    import hashlib
+
+    return hashlib.sha256(secret.encode("utf-8")).hexdigest()[:16]
+
+
+def export_fernet_secret() -> str:
+    """返回当前生效的 Fernet 密钥原文（供备份携带）；失败抛异常由调用方降级。"""
+    from app.core.config import settings
+
+    key = getattr(settings, "ENCRYPTION_KEY", None)
+    if key:
+        try:
+            Fernet(key.encode() if isinstance(key, str) else key)
+            return key
+        except ValueError:
+            pass
+    from app.utils.runtime_secrets import get_or_create_secret
+
+    return get_or_create_secret(
+        "ENCRYPTION_FERNET_KEY",
+        generate=lambda: Fernet.generate_key().decode(),
+        require_persisted=True,
+    )
+
+
+def adopt_fernet_secret(secret: str) -> str:
+    """接管备份携带的 Fernet 密钥：写入运行时密钥存储、清缓存并返回指纹。
+
+    若本机通过 ENCRYPTION_KEY 环境变量固定了另一把合法 Fernet 密钥，抛 RuntimeError
+    （环境变量优先，写入运行时文件也不会生效）。
+    """
+    value = (secret or "").strip()
+    if not value:
+        raise ValueError("备份包携带的 Fernet 密钥为空")
+    Fernet(value.encode())  # 非法密钥格式直接抛 ValueError，调用方据此报错
+    from app.core.config import settings
+
+    env_key = (getattr(settings, "ENCRYPTION_KEY", None) or "").strip()
+    if env_key:
+        try:
+            Fernet(env_key.encode())
+            if env_key != value:
+                raise RuntimeError("本机 ENCRYPTION_KEY 环境变量固定了不同的 Fernet 密钥，无法自动接管")
+        except ValueError:
+            pass
+    from app.utils.runtime_secrets import set_secret
+
+    set_secret("ENCRYPTION_FERNET_KEY", value)
+    _reset_cipher_cache()
+    return fernet_fingerprint(value)
+
+
 def encrypt_field(data: str) -> str:
     """
     加密单个字段数据
