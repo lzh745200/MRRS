@@ -172,13 +172,16 @@ async def resolve(db: Session, user: Any) -> EffectivePermissions:
     # active 是硬开关：active 但 levels 为空（授权被清空 / 账号包只激活版本）
     # 同样必须裁剪，否则会退回 RBAC 全量。
     if matrix_active:
-        # 矩阵是账号包单位（无超管）的授权来源：模块 edit 必须能推导出写动作，
-        # 否则 role=user 的业务员即使被授予“可操作”，动作守卫仍会 403。
+        # 权威映射（评审 #14）：编辑级模块只推导显式声明的动作，**不**机械套用
+        # write/delete/manage_roles —— delete 仅白名单业务模块、manage_roles 永不
+        # 由矩阵推导（必须显式 RBAC 授予）。见 app/core/action_guard_map.py。
+        from app.core.action_guard_map import edit_derived_actions
+
         derived: Set[str] = set()
         for module, level in levels.items():
             if level != "edit":
                 continue
-            for action in ("write", "delete", "manage_roles"):
+            for action in edit_derived_actions(module):
                 code = f"{module}:{action}"
                 if catalog.is_known(code):
                     derived.add(code)
