@@ -55,6 +55,13 @@ class RestoreRequest(BaseModel):
     note: Optional[str] = None
 
 
+class RestorePrecheckRequest(BaseModel):
+    """恢复前只读预检请求：只带备份文件名与可选预授权号，**不接收口令/密钥**。"""
+
+    backup_filename: str
+    grant_id: Optional[Union[str, int]] = None
+
+
 class RestoreAuthorizationCreateRequest(BaseModel):
     grantee_user_id: Optional[int] = None
     grantee_username: Optional[str] = None
@@ -172,6 +179,26 @@ async def restore_from_backup(
         restore_service.run_restore_job, job["id"], password=payload.password
     )
     return success_response(_job_payload(job), message="恢复任务已受理")
+
+
+@router.post("/restore/precheck")
+async def precheck_restore_endpoint(
+    payload: RestorePrecheckRequest,
+    request: Request,
+    current_user=Depends(get_current_user),
+    _perm=Depends(require_action(READ_PERMISSION, module=SYSTEM_MODULE)),
+):
+    """恢复前只读预检：只回布尔提示，不接收/不记录口令与密钥，不改任何状态。"""
+    try:
+        result = restore_service.precheck_backup_file(
+            current_user,
+            payload.backup_filename,
+            grant_id=payload.grant_id,
+            actor_space_id=get_current_space_id(),
+        )
+    except SpaceRestoreError as exc:
+        raise _http_error(exc) from None
+    return success_response(result, message="预检完成")
 
 
 @router.post("/restore/upload", status_code=202)

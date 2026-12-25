@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any, Optional, cast
 
 from sqlalchemy import delete, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.constants import normalize_role
@@ -384,6 +384,18 @@ def write_control_audit(
         logger.warning("写入控制面审计失败: action=%s", action, exc_info=True)
 
 
+def _audit_best_effort(db: Session, **kwargs: Any) -> None:
+    """同事务写控制面审计；审计通道故障只告警，不得阻断状态落库。
+
+    审计写入失败若让整个状态事务回滚，作业会卡在 pending/activating，
+    补偿清理也做不掉——这正是「审计写入失败」必须兜住的失败路径。
+    """
+    try:
+        write_control_audit(db=db, **kwargs)
+    except (SQLAlchemyError, OSError, RuntimeError, ValueError):
+        logger.warning("写入控制面审计失败（不阻断状态落库: %s）", kwargs.get("action"), exc_info=True)
+
+
 def _audit_space_event(
     action: str,
     *,
@@ -543,6 +555,62 @@ def precheck_restore_request(
             or _as_naive_utc(row.expires_at) <= now
         ):
             raise SpaceRestoreError("RESTORE_AUTHZ_INVALID", None, 403)
+
+
+def _pii_metadata_valid(info: dict[str, Any]) -> bool:
+    """备份元数据是否携带自洽的 PII 密钥（只比对指纹，不返回/记录任何密钥材料）。"""
+    from app.core.pii_crypto import _fingerprint_of
+
+    secret = info.get("pii_key_secret")
+    declared = info.get("key_fingerprint")
+    if not isinstance(secret, str) or not secret.strip():
+        return False
+    if not isinstance(declared, str) or not declared.strip():
+        return False
+    return _fingerprint_of(secret.strip()) == declared.strip()
+
+
+def precheck_backup_file(
+    actor: Any,
+    backup_filename: str,
+    *,
+    grant_id: Optional[Any] = None,
+    actor_space_id: Optional[str] = None,
+) -> dict[str, Any]:
+    """恢复前只读预检：仅返回布尔提示。
+
+    安全约束（评审要求）：
+    - **只读**：不写库、不建作业、不改空间/作业状态、不写审计、不落任何文件；
+    - **最小信息**：只返回 ``available / encrypted / pii_key_valid`` 三个提示，
+      不含指纹、路径、密钥、口令等任何材料；
+    - **仅授权者**：默认空间本地超管或持有有效恢复预授权的账号（其余 403，
+      不泄露备份存在与否）；
+    - **不接收/不记录口令、密钥或口令比对结果**：本函数签名没有口令参数，
+      也不写任何日志/审计详情。
+    """
+    precheck_restore_request(actor, grant_id=grant_id, actor_space_id=actor_space_id)
+    from app.services.backup_origin import read_backup_info
+    from app.services.backup_service import BackupService
+
+    filename = validate_backup_filename(backup_filename)
+    source = get_space_paths(DEFAULT_SPACE_ID).backups / filename
+    result: dict[str, Any] = {
+        "available": False,
+        "encrypted": False,
+        "pii_key_valid": None,
+    }
+    if not source.is_file():
+        return result
+    result["available"] = True
+    result["encrypted"] = BackupService._is_encrypted(str(source))
+    if result["encrypted"]:
+        # 未解密无法读取元数据；预检不接收口令 → 以 null 表示"未知"
+        return result
+    info = read_backup_info(str(source))
+    if not info:
+        return result
+    result["pii_key_valid"] = _pii_metadata_valid(info)
+    return result
 
 
 def _validate_authorization(
@@ -1334,7 +1402,8 @@ def _compensate_activation(
                 job.updated_at = now
                 if job.started_at is None:
                     job.started_at = now
-            write_control_audit(
+            _audit_best_effort(
+                db,
                 action="space_restore_rolled_back",
                 target_type="restore_job",
                 target_id=job_id,
@@ -1347,7 +1416,6 @@ def _compensate_activation(
                 actor_user_id=requested_by_user_id,
                 actor_username=requested_by_username,
                 actor_space_id=DEFAULT_SPACE_ID,
-                db=db,
             )
             db.commit()
         return True
@@ -1451,7 +1519,8 @@ def _finalize_failed(job_id: str, code: str, message: str) -> None:
             job.updated_at = now
             if job.started_at is None:
                 job.started_at = now
-            write_control_audit(
+            _audit_best_effort(
+                db,
                 action="space_restore_failed",
                 target_type="restore_job",
                 target_id=job_id,
@@ -1463,7 +1532,6 @@ def _finalize_failed(job_id: str, code: str, message: str) -> None:
                 actor_user_id=job.requested_by_user_id,
                 actor_username=job.requested_by_username,
                 actor_space_id=DEFAULT_SPACE_ID,
-                db=db,
             )
             db.commit()
             _audit_space_event(
@@ -2127,6 +2195,7 @@ __all__ = [
     "list_restore_jobs",
     "list_space_reviews",
     "list_spaces_view",
+    "precheck_backup_file",
     "precheck_restore_request",
     "register_uploaded_job",
     "review_restored_superadmin",
