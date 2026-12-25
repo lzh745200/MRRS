@@ -45,18 +45,35 @@ def _setting(name: str, fallback: str) -> str:
     return normalize_mode(getattr(settings, name, fallback), fallback)
 
 
+def emergency_disabled() -> bool:
+    """环境级紧急回退开关是否生效（``GUARD_EMERGENCY_DISABLED``）。
+
+    为 True 时三个守卫一律按 ``off`` 处理（见各 ``*_mode`` 函数）：这是
+    enforce 期间出现异常拦截时的止血手段，不改变代码、只改环境变量即可生效。
+    """
+    from app.core.config import settings
+
+    return bool(getattr(settings, "GUARD_EMERGENCY_DISABLED", False))
+
+
 def grant_mode() -> str:
-    """R33 写守卫模式。"""
+    """R33 写守卫模式（紧急回退开启时恒 off）。"""
+    if emergency_disabled():
+        return MODE_OFF
     return _setting("GRANT_GUARD_MODE", _DEFAULT_GRANT)
 
 
 def action_mode() -> str:
-    """动作权限守卫模式（默认 shadow：只记日志不拦截）。"""
+    """动作权限守卫模式（默认 shadow：只记日志不拦截；紧急回退时 off）。"""
+    if emergency_disabled():
+        return MODE_OFF
     return _setting("ACTION_GUARD_MODE", _DEFAULT_ACTION)
 
 
 def read_mode() -> str:
-    """读接口守卫模式（默认 off：观察期按需开启 shadow）。"""
+    """读接口守卫模式（默认 off：观察期按需开启 shadow；紧急回退时 off）。"""
+    if emergency_disabled():
+        return MODE_OFF
     return _setting("READ_GUARD_MODE", _DEFAULT_READ)
 
 

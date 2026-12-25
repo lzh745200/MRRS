@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 # 视为"写入"的 HTTP 方法
@@ -142,6 +143,107 @@ MODULE_RULES: tuple = (
 
 # 按前缀长度降序，保证更具体的规则优先命中
 _SORTED_RULES = tuple(sorted(MODULE_RULES, key=lambda item: len(item[0]), reverse=True))
+
+# 路由别名 / 前缀规则的权威覆盖表：键 = FastAPI 路由模板（或具体路径）。
+# 运行时判定优先用命中路由的**模板**（`scope["route"].path`）而非原始 URL 前缀，
+# 这里放前缀规则无法表达或可能误判的别名；命中即以此为准。
+ROUTE_MODULE_OVERRIDES: dict = {
+    "/api/v1/system/spaces/restore": "system",
+    "/api/v1/system/spaces/restore/upload": "system",
+    "/api/v1/system/spaces/restore/precheck": "system",
+}
+
+# 只读 POST 的显式分类（查询 / 预检 / 校验 / 预览 / 试运行）。
+# 评审要求「明确哪些 POST 是查询或预检接口」：只有列在这里的路由模板才被写守卫
+# 视作读取（跳过模块写授权）；未列出的 POST 一律按写入裁决（fail-closed）。
+# 仅收“无持久化业务写入”的接口；二次确认/幂等写、登录验证、审计落库等不计入。
+READ_ONLY_POST_ROUTES: frozenset = frozenset(
+    {
+        "/api/v1/account-packages/preview",
+        "/api/v1/ai-enhanced/anomaly-detection",
+        "/api/v1/ai-enhanced/nlp-query",
+        "/api/v1/ai/analyze",
+        "/api/v1/batch/validate",
+        "/api/v1/control-packages/import-preview",
+        "/api/v1/data-packages/decrypt-preview/{package_id}",
+        "/api/v1/data-packages/incremental/detect-changes",
+        "/api/v1/data-packages/preview",
+        "/api/v1/data-packages/{package_id}/dry-run",
+        "/api/v1/data-packages/{package_id}/validate",
+        "/api/v1/data-quality/full-check",
+        "/api/v1/data-quality/validate",
+        "/api/v1/data-quality/validate-rules",
+        "/api/v1/import/preview",
+        "/api/v1/import/validate",
+        "/api/v1/rbac/check",
+        "/api/v1/reports/analytics/compare-villages",
+        "/api/v1/supported-villages/{village_id}/yearly/{year}/validate",
+        "/api/v1/system/backup/verify/{filename}",
+        "/api/v1/system/spaces/restore/precheck",
+        "/api/v1/validation/query-check",
+        "/api/v1/validation/validate",
+    }
+)
+
+
+def _template_to_regex(template: str) -> "re.Pattern[str]":
+    """把路由模板（`{param}` 段）转为精确匹配的正则（无路由对象时的兜底）。"""
+    parts = [
+        r"[^/]+" if (seg.startswith("{") and seg.endswith("}")) else re.escape(seg)
+        for seg in template.split("/")
+    ]
+    return re.compile("^" + "/".join(parts) + "$")
+
+
+_READ_ONLY_POST_REGEXES = tuple(
+    _template_to_regex(tpl) for tpl in sorted(READ_ONLY_POST_ROUTES)
+)
+
+
+def _scope_route_template(request) -> Optional[str]:
+    """命中路由的模板路径（`scope["route"].path`）；无路由对象（单测替身等）返回 None。"""
+    scope = getattr(request, "scope", None)
+    if not isinstance(scope, dict):
+        return None
+    route = scope.get("route")
+    template = getattr(route, "path", None)
+    return template if isinstance(template, str) and template else None
+
+
+def is_read_only_post(request) -> bool:
+    """该请求是否为已声明的只读 POST（查询/预检/校验/预览/试运行）。
+
+    优先按命中路由模板精确判定；拿不到路由对象时按模板正则匹配具体路径。
+    """
+    if str(getattr(request, "method", "")).upper() != "POST":
+        return False
+    template = _scope_route_template(request)
+    if template is not None:
+        return template in READ_ONLY_POST_ROUTES
+    path = getattr(getattr(request, "url", None), "path", "") or ""
+    normalized = path.rstrip("/") or "/"
+    return any(rx.match(normalized) for rx in _READ_ONLY_POST_REGEXES)
+
+
+def resolve_module_for_request(request) -> Optional[str]:
+    """按**命中路由模板**归属模块（先查别名覆盖表，再按模板套规则）。
+
+    与 ``resolve_module(request.url.path)`` 的区别：不对具体 URL（含 id/额外段）
+    做前缀匹配，而是用 FastAPI 路由表的模板（`/api/v1/funds/{fund_id}`）；
+    覆盖路由别名、批量接口与导出接口时不会因路径段差异被归错模块。
+    """
+    template = _scope_route_template(request)
+    if template is not None:
+        override = ROUTE_MODULE_OVERRIDES.get(template)
+        if override is not None:
+            return override
+        return resolve_module(template)
+    path = getattr(getattr(request, "url", None), "path", "") or ""
+    normalized = path.rstrip("/") or "/"
+    override = ROUTE_MODULE_OVERRIDES.get(normalized)
+    if override is not None:
+        return override
+    return resolve_module(path)
 
 
 def is_write_method(method: str) -> bool:

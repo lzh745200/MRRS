@@ -231,6 +231,9 @@ class Settings(BaseSettings):
     READ_GUARD_MODE: str = "off"
     # 模块级灰度清单（逗号/分号分隔）：shadow 模式下命中的模块直接 enforce。
     PERM_ENFORCE_MODULES: str = ""
+    # 环境级紧急回退开关：true 时三个权限守卫（写/动作/读）一律降级为 off，
+    # 用于 enforce 期间出现异常拦截时的紧急止血（改环境变量/重启生效，不改代码）。
+    GUARD_EMERGENCY_DISABLED: bool = False
 
     # 组织模块策略执行模式（短期改进第 5 项，2026-10-31 全面审查报告）：
     # 按 org_module_policies.edit_mode 对写接口（POST/PUT/PATCH/DELETE）收窄：

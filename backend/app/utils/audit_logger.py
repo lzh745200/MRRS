@@ -121,6 +121,8 @@ class AuditAction(str, Enum):
     RBAC_GRANT_PERMISSIONS = "rbac_grant_permissions"
     RBAC_REVOKE_PERMISSIONS = "rbac_revoke_permissions"
     RBAC_SAVE_PERMISSIONS = "rbac_save_permissions"
+    # 单位授权矩阵启停（仅超级管理员；停用即 matrix.active=False 绕过写守卫）。
+    GRANT_MATRIX_TOGGLE = "grant_matrix_toggle"
 
 
 class AuditLevel(str, Enum):

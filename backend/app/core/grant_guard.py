@@ -29,12 +29,30 @@ from typing import Optional
 
 from fastapi import HTTPException, Request, status
 
+from app.core import guard_metrics
 from app.core.module_edit_rules import MODE_ENFORCE, MODE_OFF, MODE_SHADOW, VALID_MODES  # noqa: F401
-from app.core.write_route_map import is_exempt, is_write_method, resolve_module
+from app.core.write_route_map import (
+    is_exempt,
+    is_read_only_post,
+    is_write_method,
+    resolve_module,
+    resolve_module_for_request,
+)
 
 logger = logging.getLogger(__name__)
 
 _BEARER_PREFIX = "bearer "
+
+
+def _route_template(request, path: str) -> str:
+    """命中路由的模板路径（拿不到路由对象时退回具体路径）。"""
+    scope = getattr(request, "scope", None)
+    if isinstance(scope, dict):
+        route = scope.get("route")
+        template = getattr(route, "path", None)
+        if isinstance(template, str) and template:
+            return template
+    return path
 
 
 def current_mode() -> str:
@@ -76,14 +94,27 @@ def resolve_user(request: Request, db):
     return db.query(User).filter(User.username == username).first()
 
 
-def _deny(mode: str, request: Request, reason: str, module: Optional[str]) -> None:
-    """enforce 抛 403；shadow 只记日志。"""
+def _deny(mode: str, request: Request, reason: str, module: Optional[str], user=None) -> None:
+    """enforce 抛 403；shadow 只记日志（同时记入影子期结构化记录与指标）。"""
     detail = "无该模块的录入权限" if module else "该接口未配置模块授权映射"
+    path = request.url.path
+    guard_metrics.record_decision(
+        "write",
+        mode,
+        would_block=True,
+        blocked=(mode == MODE_ENFORCE),
+        module=module,
+        method=request.method,
+        route=_route_template(request, path),
+        path=path,
+        user=user,
+        reason=reason,
+    )
     logger.warning(
         "R33 授权守卫[%s] %s %s module=%s reason=%s",
         mode,
         request.method,
-        request.url.path,
+        path,
         module or "-",
         reason,
     )
@@ -92,6 +123,21 @@ def _deny(mode: str, request: Request, reason: str, module: Optional[str]) -> No
             status_code=status.HTTP_403_FORBIDDEN,
             detail=detail,
         )
+
+
+def _allow(mode: str, request: Request, module: Optional[str], user, path: str) -> None:
+    """放行也留影子记录（``would_block=False``），用于核对判定覆盖与白名单。"""
+    guard_metrics.record_decision(
+        "write",
+        mode,
+        would_block=False,
+        blocked=False,
+        module=module,
+        method=request.method,
+        route=_route_template(request, path),
+        path=path,
+        user=user,
+    )
 
 
 async def enforce_write_grant(request: Request) -> None:
@@ -105,6 +151,9 @@ async def enforce_write_grant(request: Request) -> None:
     path = request.url.path
     if is_exempt(path):
         return
+    # 查询/预检/校验/预览/试运行类 POST：显式分类为只读，不按写入裁决
+    if is_read_only_post(request):
+        return
 
     # 只有确定要裁决时才建会话（off / 读方法 / 豁免路径都不会走到这里）
     from app.core.database import SessionLocal
@@ -117,15 +166,15 @@ async def enforce_write_grant(request: Request) -> None:
             return
         matrix = get_grant_matrix(db, user)
         if not matrix.active:
-            # 单位未下发授权 → legacy，行为与升级前一致
+            # 单位未下发授权（或矩阵被超管停用）→ legacy，行为与升级前一致
             return
 
-        module = resolve_module(path)
+        module = resolve_module_for_request(request)
         if module is None:
-            _deny(mode, request, "unmapped", None)
+            _deny(mode, request, "unmapped", None, user)
             return
         if not matrix.can_edit(module):
-            _deny(mode, request, "level=%s" % matrix.level(module), module)
+            _deny(mode, request, "level=%s" % matrix.level(module), module, user)
             return
 
         # R48 阶段 4：与 org_module_policies 收敛。矩阵 active 时，同一写请求还要
@@ -135,7 +184,9 @@ async def enforce_write_grant(request: Request) -> None:
 
         policy_mode = evaluate_org_policy(db, user, module)
         if policy_mode:
-            _deny(mode, request, "org_policy:%s" % policy_mode, module)
+            _deny(mode, request, "org_policy:%s" % policy_mode, module, user)
+            return
+        _allow(mode, request, module, user, path)
     finally:
         db.close()
 

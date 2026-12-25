@@ -20,6 +20,7 @@ from app.core.database import engine
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.core.config import settings
+from app.api.v1.deps import require_action
 
 logger = logging.getLogger(__name__)
 
@@ -389,3 +390,41 @@ async def get_metrics_history(
                 "message": "历史指标数据暂不可用，请稍后重试",
             },
         }
+
+
+@router.get(
+    "/guards",
+    summary="获取权限守卫影子指标与紧急回退状态",
+    dependencies=[Depends(require_action("system:read", module="system"))],
+)
+async def get_guard_metrics(current_user=Depends(get_current_user)):
+    """权限守卫（写 / 动作 / 读）裁决计数与当前模式，附 401/403 状态计数。
+
+    - 计数来自 ``app.core.guard_metrics``：只含用户/角色/单位/方法/路由/模块/
+      是否本应拦截，**不含**密码、令牌或请求正文；
+    - ``auth_status`` 取自指标中间件 ``by_method_status``（观察 enforce 上线后
+      401/403 突增）。
+    """
+    from app.core import guard_metrics, perm_modes
+    from app.core.permission_utils import require_admin
+    from app.middleware.metrics_middleware import metrics_store
+
+    require_admin(current_user, error_message="仅管理员可查看守卫指标")
+    summary = metrics_store.get_summary()
+    by_status = summary.get("by_method_status", {})
+    return {
+        "success": True,
+        "data": {
+            "guards": guard_metrics.snapshot(),
+            "modes": {
+                "grant": perm_modes.grant_mode(),
+                "action": perm_modes.action_mode(),
+                "read": perm_modes.read_mode(),
+                "emergency_disabled": perm_modes.emergency_disabled(),
+            },
+            "auth_status": {
+                "401": sum(v for k, v in by_status.items() if k.endswith("_401")),
+                "403": sum(v for k, v in by_status.items() if k.endswith("_403")),
+            },
+        },
+    }

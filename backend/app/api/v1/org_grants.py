@@ -22,12 +22,18 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.api.v1.deps import get_current_active_user, get_db
+from app.api.v1.deps import (
+    get_current_active_user,
+    get_db,
+    require_action,
+    require_confirm_password,
+)
 from app.core.config import settings
 from app.core.data_permission import _get_org_subtree, assert_org_reachable
-from app.core.permission_utils import require_admin
+from app.core.permission_utils import require_admin, require_superuser
 from app.core.response import success_response
 from app.core.transaction import safe_commit
 from app.models.org_grant import VALID_GRANT_LEVELS, OrgGrant
@@ -71,6 +77,12 @@ class GrantSetRequest(BaseModel):
     """直接设置授权矩阵的请求体。"""
 
     grants: dict[str, str]
+
+
+class GrantActiveRequest(BaseModel):
+    """启停单位授权矩阵（仅超级管理员可操作）。"""
+
+    active: bool
 
 
 def _require_admin_and_reach(db: Session, current_user, org_id: int, action: str) -> Organization:
@@ -413,6 +425,15 @@ def set_org_grants(
     """上级在线配置单位矩阵（替换语义）。导入后的下级侧不应调用本端点。"""
     org = _require_admin_and_reach(db, current_user, org_id, "设置单位授权")
 
+    if not body.grants:
+        # 空矩阵会把该单位的全部模块置为 none（菜单/写接口全被收窄），且一旦
+        # grant_version 递增后无法回落到 legacy —— 启停矩阵是超级管理员的
+        # 高风险操作，不能由普通管理员用「清空矩阵」变相停用。
+        raise HTTPException(
+            status_code=400,
+            detail="授权矩阵不能为空；如需停用/启用该单位矩阵，请由超级管理员使用启停接口",
+        )
+
     for key, level in body.grants.items():
         if not key or level not in VALID_GRANT_LEVELS:
             raise HTTPException(
@@ -454,4 +475,88 @@ def set_org_grants(
         data={"organization_id": org_id, "grant_version": org.grant_version,
               "modules": len(body.grants)},
         message="授权矩阵已更新",
+    )
+
+
+@router.post(
+    "/{org_id}/active",
+    summary="启停单位授权矩阵（仅超级管理员）",
+    dependencies=[Depends(require_action("system:write", module="system-permission-packs"))],
+)
+def set_org_grant_active(
+    org_id: int,
+    body: GrantActiveRequest,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_active_user),
+    _confirm=Depends(require_confirm_password),
+):
+    """启用 / 停用某单位的授权矩阵（高风险）。
+
+    停用后该单位 ``matrix.active=False``，写守卫按 legacy 行为放行（等于绕过写守卫）。
+    因此：**仅超级管理员**可操作（普通管理员 403）、**二次确认**（请求头
+    ``X-Confirm-Password``，缺失 428 / 错误 400）、**写审计**（work_log + 审计日志）。
+    """
+    require_superuser(current_user, error_message="仅超级管理员可启停单位授权矩阵")
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if org is None:
+        raise HTTPException(status_code=404, detail="单位不存在")
+
+    from app.models.system_config import SystemConfig
+    from app.services.effective_grant_service import (
+        clear_cache,
+        is_org_grant_suspended,
+        suspended_config_key,
+    )
+
+    was_suspended = is_org_grant_suspended(db, org_id)
+    want_suspended = not body.active
+    key = suspended_config_key(org_id)
+    row = db.query(SystemConfig).filter(SystemConfig.key == key).first()
+    if want_suspended:
+        if row is None:
+            db.add(
+                SystemConfig(
+                    key=key,
+                    value="1",
+                    description="单位授权矩阵已停用（仅超级管理员可恢复）",
+                )
+            )
+        else:
+            row.value = "1"
+    elif row is not None:
+        db.delete(row)
+    safe_commit(db)
+    clear_cache()
+
+    changed = was_suspended != want_suspended
+    state = "停用" if want_suspended else "启用"
+    try:
+        write_work_log(
+            db, "system_config", "grant_active", org_id,
+            "%s单位授权矩阵（原状态：%s）" % (state, "停用" if was_suspended else "启用"),
+            user_id=getattr(current_user, "id", None),
+            username=getattr(current_user, "username", ""),
+        )
+    except (SQLAlchemyError, OSError, ValueError, TypeError):
+        logger.warning("记录授权矩阵启停审计日志失败", exc_info=True)
+
+    from app.utils.audit_logger import AuditAction, AuditLevel, AuditLogger
+
+    AuditLogger.log_safely(
+        action=AuditAction.GRANT_MATRIX_TOGGLE,
+        user_id=getattr(current_user, "id", None),
+        username=getattr(current_user, "username", ""),
+        resource_type="organization",
+        resource_id=org_id,
+        details={
+            "organization_id": org_id,
+            "active": not want_suspended,
+            "changed": changed,
+        },
+        level=AuditLevel.WARNING,
+    )
+
+    return success_response(
+        data={"organization_id": org_id, "active": not want_suspended, "changed": changed},
+        message="单位授权矩阵已%s" % state,
     )

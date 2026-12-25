@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-24T00:37:14+00:00",
+  "generated_at": "2026-12-25T14:33:11+00:00",
   "description": "F1-F12 账号开通包零影响冻结基线；仅 F9 组织通行码白名单允许定向 diff，基线更新必须记录评审原因",
   "entries": {
     "F1.ACCOUNT_PACKAGE_ROLES": {
@@ -41,7 +41,7 @@
     "F4.write_route_map": {
       "path": "backend/app/core/write_route_map.py",
       "symbol": null,
-      "sha256": "923f6bdb44a05ac695361cfd59eeb0548a3faa465d4234bfbdcf76adfd66ad8e",
+      "sha256": "fdb371de37d00cc29f38ceae70a832504080b6a18ba290235c9ab5d332309013",
       "allow_diff": false,
       "reason": ""
     },
@@ -254,6 +254,13 @@
       "reason": "v1.19.12 第一轮复核：F9 白名单内 _verify_pass_code_impl 抽取组织记录判定助手 _reject_organization_record 以降低圈复杂度（C901 17→≤16），设备通行码路径与行为不变；其余 F1–F12 冻结面零变化",
       "changed_entries": [
         "F9.machine_verify_pass_code_impl"
+      ]
+    },
+    {
+      "at": "2026-12-25T14:33:11+00:00",
+      "reason": "写守卫判定入口增强（评审 #14）：write_route_map 新增 ROUTE_MODULE_OVERRIDES / READ_ONLY_POST_ROUTES / resolve_module_for_request / is_read_only_post（仅新增符号与只读 POST 分类），MODULE_RULES 与既有 resolve_module 语义未变；账号开通包冻结行为不变",
+      "changed_entries": [
+        "F4.write_route_map"
       ]
     }
   ]

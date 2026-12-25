@@ -129,6 +129,35 @@ class GrantMatrix:
 
 INACTIVE = GrantMatrix(active=False)
 
+# 单位授权矩阵「停用」标记（system_configs 键前缀，值为 "1"）。
+# 停用后该单位的矩阵视为未激活（matrix.active=False → 写守卫回落 legacy）。
+# 只有超级管理员可切换（见 org_grants.set_org_grant_active）：普通管理员不能自行
+# 停用矩阵来绕过写守卫。
+GRANT_SUSPENDED_PREFIX = "org_grant_suspended:"
+
+
+def suspended_config_key(org_id: int) -> str:
+    """单位矩阵停用标记的配置键。"""
+    return f"{GRANT_SUSPENDED_PREFIX}{org_id}"
+
+
+def is_org_grant_suspended(db: Session, org_id: int) -> bool:
+    """该单位的授权矩阵是否被超管停用（读失败按未停用处理，不阻断主流程）。"""
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.models.system_config import SystemConfig
+
+    try:
+        row = (
+            db.query(SystemConfig)
+            .filter(SystemConfig.key == suspended_config_key(org_id))
+            .first()
+        )
+    except SQLAlchemyError:
+        logger.warning("读取单位授权矩阵停用标记失败，按未停用处理: org=%s", org_id)
+        return False
+    return getattr(row, "value", None) == "1"
+
 
 def get_grant_matrix_for_org(db: Session, org: Organization) -> GrantMatrix:
     """解析**指定单位**的有效授权矩阵（含来源）。
@@ -136,7 +165,11 @@ def get_grant_matrix_for_org(db: Session, org: Organization) -> GrantMatrix:
     与 :func:`get_grant_matrix` 共用同一套合并规则（根→叶覆盖、`inherit_from_parent`
     截断、环检测），区别只在于入口是单位而不是用户 —— 上级做「组织策略树」配置时
     需要计算任意节点的有效值，批量导出也以它为准。
+
+    被超管停用的单位一律返回 INACTIVE（矩阵不生效、写守卫回落 legacy）。
     """
+    if is_org_grant_suspended(db, org.id):
+        return INACTIVE
     chain = _org_chain(db, org)
     merged: Dict[str, str] = {}
     sources: Dict[str, str] = {}
