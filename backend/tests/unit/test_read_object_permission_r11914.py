@@ -54,8 +54,10 @@ def seeded(client):
     db = _session(client)
     from app.models.audit import AuditLog
     from app.models.export_task import ExportTask
+    from app.models.fund import Fund
     from app.models.household import Household
     from app.models.organization import Organization
+    from app.models.project import Project
     from app.models.supported_village import SupportedVillage
     from app.models.user import User
 
@@ -76,6 +78,8 @@ def seeded(client):
                 id=1, supported_village_id=1, household_name="甲户",
                 organization_id=1, is_active=True,
             ),
+            Fund(id=1, organization_id=1, amount=10, created_by=11),
+            Project(id=1, name="甲项目", organization_id=1, created_by=11, is_active=True),
             AuditLog(id=101, user_id=11, username="u_org1", action="login", status="success"),
             ExportTask(
                 id=1, task_id="t-other", user_id=99, export_type="reports", status="completed"
@@ -153,3 +157,25 @@ def test_pii_key_status_admin_only():
     with pytest.raises(HTTPException) as exc:
         pii_api.get_pii_key_status(current_user=normal)
     assert exc.value.status_code == 403
+
+
+# ── 财务：经费 / 项目按 ID 查询跨组织 ──────────────────────────────────────
+
+
+def test_fund_detail_cross_org_denied(client, seeded, as_user):
+    as_user(_stub(21, 2, role="user", username="u_org2"))
+    resp = client.get("/api/v1/funds/1")
+    assert resp.status_code in (403, 404), resp.text[:200]
+
+
+def test_project_detail_cross_org_denied(client, seeded, as_user):
+    as_user(_stub(21, 2, role="user", username="u_org2"))
+    resp = client.get("/api/v1/projects/1")
+    assert resp.status_code in (403, 404), resp.text[:200]
+
+
+def test_same_org_fund_detail_still_readable(client, seeded, as_user):
+    """同组织用户仍可读取（防止「全部 403」的假通过）。"""
+    as_user(_stub(11, 1, role="user", username="u_org1"))
+    resp = client.get("/api/v1/funds/1")
+    assert resp.status_code == 200, resp.text[:200]

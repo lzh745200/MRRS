@@ -295,3 +295,94 @@ class TestGuardMetricsEndpoint:
                 current_user=SimpleNamespace(id=2, role="user", is_superuser=False)
             )
         assert exc.value.status_code == 403
+
+
+# ── 读守卫：模板解析与统一指标（评审 #12/#13/#14 补齐） ───────────────────
+
+
+class TestReadGuardObservability:
+    def _patch(self, monkeypatch, mode="shadow"):
+        monkeypatch.setattr(
+            "app.core.config.settings",
+            SimpleNamespace(
+                READ_GUARD_MODE=mode, PERM_ENFORCE_MODULES="",
+                GUARD_EMERGENCY_DISABLED=False,
+            ),
+        )
+
+    async def test_read_guard_uses_route_template_and_records_allow(self, monkeypatch):
+        from app.services.effective_grant_service import GrantMatrix
+
+        self._patch(monkeypatch, "shadow")
+        user = SimpleNamespace(id=5, username="u5", role="user", organization_id=2)
+        monkeypatch.setattr(gg, "resolve_user", lambda _r, _d: user)
+        monkeypatch.setattr(
+            "app.services.effective_grant_service.get_grant_matrix",
+            lambda _db, _u: GrantMatrix(active=True, levels={"projects": "view"}),
+        )
+        # 模板归 projects（view 可见），原始路径前缀是 funds（矩阵无该键 → none）
+        # 若仍按路径前缀判定会被误拦；按模板判定应放行且记录 read allow。
+        request = _req(
+            method="GET", path="/api/v1/funds/1",
+            route=SimpleNamespace(path="/api/v1/projects/{project_id}"),
+        )
+        await gg.enforce_read_grant(request)
+        snap = gm.snapshot()["read"]
+        assert snap["decisions"] == 1 and snap["would_block"] == 0
+        assert snap["recent"][0]["module"] == "projects"
+        assert snap["recent"][0]["route"] == "/api/v1/projects/{project_id}"
+
+    async def test_read_guard_deny_records_would_block_and_blocks_in_enforce(self, monkeypatch):
+        from fastapi import HTTPException
+        from app.services.effective_grant_service import GrantMatrix
+
+        self._patch(monkeypatch, "enforce")
+        user = SimpleNamespace(id=6, username="u6", role="user", organization_id=2)
+        monkeypatch.setattr(gg, "resolve_user", lambda _r, _d: user)
+        monkeypatch.setattr(
+            "app.services.effective_grant_service.get_grant_matrix",
+            lambda _db, _u: GrantMatrix(active=True, levels={"projects": "none"}),
+        )
+        request = _req(
+            method="GET", path="/api/v1/projects/1",
+            route=SimpleNamespace(path="/api/v1/projects/{project_id}"),
+        )
+        with pytest.raises(HTTPException) as exc:
+            await gg.enforce_read_grant(request)
+        assert exc.value.status_code == 403
+        snap = gm.snapshot()["read"]
+        assert snap["would_block"] == 1 and snap["blocked"] == 1
+        assert snap["by_module"]["projects"]["would_block"] == 1
+
+    async def test_read_guard_unmapped_counts_without_would_block(self, monkeypatch):
+        self._patch(monkeypatch, "shadow")
+        request = _req(method="GET", path="/api/v1/nope")
+        await gg.enforce_read_grant(request)
+        snap = gm.snapshot()["read"]
+        assert snap["decisions"] == 1 and snap["would_block"] == 0
+        assert snap["recent"][0]["reason"] == "unmapped"
+
+
+def test_read_only_post_route_classification_covers_query_endpoints():
+    """评审 #14：查询/预检类 POST 显式分类（含报表筛选/钻取、分析对比、AI 计算、对比图）。"""
+    for path in (
+        "/api/v1/reports/analytics/filter",
+        "/api/v1/reports/analytics/drill-down",
+        "/api/v1/analytics/comparison",
+        "/api/v1/analytics/generate-report",
+        "/api/v1/media/photos/compare-image",
+        "/api/v1/ai/analyze",
+        "/api/v1/ai/recommendations",
+        "/api/v1/ai-enhanced/predict",
+        "/api/v1/ai-enhanced/recommendations/fund-allocation",
+        "/api/v1/system-health/integrity-check",
+    ):
+        assert path in wrm.READ_ONLY_POST_ROUTES
+        assert wrm.is_read_only_post(_req(path=path)) is True
+    # 写入类 POST 不得被误分类
+    for path in (
+        "/api/v1/effectiveness/evaluate",
+        "/api/v1/data-quality/clean",
+        "/api/v1/org-grants/1/export",
+    ):
+        assert path not in wrm.READ_ONLY_POST_ROUTES

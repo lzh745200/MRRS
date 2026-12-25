@@ -203,13 +203,18 @@ def require_action(permission: str, *, module: Optional[str] = None):
     """
     module_key = module or permission.partition(":")[0]
 
-    async def dependency(current_user=Depends(get_current_user)):
-        from app.core import perm_modes
+    async def dependency(request: Request, current_user=Depends(get_current_user)):
+        from app.core import guard_metrics, perm_modes
 
         mode = perm_modes.action_mode_for(module_key)
         if mode == perm_modes.MODE_OFF:
             return current_user
         if is_superuser(current_user):
+            # 超管豁免：只计数不逐条打日志（action 默认 shadow，正常请求量大）
+            guard_metrics.record_request_decision(
+                "action", mode, request, would_block=False, blocked=False,
+                module=module_key, user=current_user, reason="superuser", log=False,
+            )
             return current_user
 
         resource, _sep, action = permission.partition(":")
@@ -219,11 +224,20 @@ def require_action(permission: str, *, module: Optional[str] = None):
             # 脏数据/替身对象的 permissions 不可迭代：按无权限处理（shadow 仅记日志）
             allowed = False
         if allowed:
+            guard_metrics.record_request_decision(
+                "action", mode, request, would_block=False, blocked=False,
+                module=module_key, user=current_user, log=False,
+            )
             return current_user
 
         logger.warning(
             "动作守卫[%s] permission=%s user=%s module=%s denied",
             mode, permission, getattr(current_user, "username", "-"), module_key,
+        )
+        guard_metrics.record_request_decision(
+            "action", mode, request, would_block=True,
+            blocked=(mode == perm_modes.MODE_ENFORCE), module=module_key,
+            user=current_user, reason="denied",
         )
         if mode == perm_modes.MODE_ENFORCE:
             raise HTTPException(status_code=403, detail=f"缺少权限: {permission}")

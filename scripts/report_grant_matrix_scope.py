@@ -31,8 +31,12 @@ VALID_LEVELS = ("view", "edit", "none")
 
 
 def _connect_ro(db_path: str) -> sqlite3.Connection:
-    """以只读模式打开 SQLite（绝不写库）。"""
-    uri = "file:%s?mode=ro" % Path(db_path).as_posix()
+    """以只读模式打开 SQLite（绝不写库）。
+
+    用 ``Path.as_uri()`` 生成 URI：路径含空格 / ``#`` / 中文时可正确转义；
+    手工拼 ``file:<path>?mode=ro`` 会在 ``#`` 处截断而打开错误路径。
+    """
+    uri = Path(db_path).resolve().as_uri() + "?mode=ro"
     return sqlite3.connect(uri, uri=True)
 
 
@@ -163,8 +167,9 @@ def _print_text(report: dict) -> None:
             ",".join(item["enforce_would_block_modules"]) or "-",
         ))
     print("")
-    print("说明：enforce 后，上表单位内**非超管**用户对 view/none 模块的写接口将返回 403；")
-    print("      edit 模块放行。建议先用 GRANT_GUARD_MODE=shadow 观察 would_block 指标再切换。")
+    print("说明：enforce 后，上表单位内**非超管**用户对 view 模块与**矩阵未声明的模块**")
+    print("      （默认按 none 裁决）的写接口将返回 403；仅 edit 模块放行。")
+    print("      建议先用 GRANT_GUARD_MODE=shadow 观察 would_block 指标再切换。")
 
 
 def main(argv: list[str] | None = None) -> int:

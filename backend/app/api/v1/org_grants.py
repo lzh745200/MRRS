@@ -42,6 +42,7 @@ from app.services.effective_grant_service import (
     VISIBLE_LEVELS,
     clear_cache,
     get_grant_matrix_for_org,
+    is_org_grant_suspended,
 )
 from app.services.org_grant_tree_service import (
     matrix_of,
@@ -409,6 +410,9 @@ def get_org_grants(
             # 前端四态编辑需要同时看到"我写了什么"和"最终生效什么"。
             "grants": matrix_of(db, org_id),
             "active": matrix.active,
+            # 超管停用标记与 active 分开返回：停用后 active=False 但显式矩阵仍在，
+            # 界面/运维可据此区分「未下发」与「被超管停用」。
+            "suspended": is_org_grant_suspended(db, org_id),
             "effective": dict(matrix.levels) if matrix.active else {},
             "sources": dict(matrix.sources) if matrix.active else {},
         }

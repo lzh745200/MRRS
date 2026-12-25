@@ -122,3 +122,24 @@ def test_compensate_activation_survives_audit_failure(env, monkeypatch):
         assert db.query(RestoredSuperadminReview).filter_by(space_id=target).count() == 0
         assert db.query(SpacePiiKey).filter_by(space_id=target).count() == 0
         assert db.get(RestoreJob, job_id).status == "failed"
+
+
+def test_fail_restore_job_marks_failed_even_if_audit_write_fails(env, monkeypatch):
+    """上传失败等路径的 fail_restore_job：审计写入失败不得回滚 failed 状态。"""
+    _make_backup(env, "good.zip")
+    job = _accept(env, "good.zip")
+    staging = svc.get_staging_dir(job["id"])
+    staging.mkdir(parents=True, exist_ok=True)
+    (staging / "half.bin").write_bytes(b"x")
+
+    def boom(*_a, **_kw):
+        raise RuntimeError("audit storage broken")
+
+    monkeypatch.setattr(svc, "write_control_audit", boom)
+    svc.fail_restore_job(job["id"], "RESTORE_UPLOAD_FAILED")
+
+    done = _job(job["id"])
+    assert done["status"] == "failed"
+    assert done["error_code"] == "RESTORE_UPLOAD_FAILED"
+    assert _lock_holder() is None
+    assert not staging.exists()

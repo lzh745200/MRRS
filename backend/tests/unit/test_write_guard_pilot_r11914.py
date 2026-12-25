@@ -156,3 +156,49 @@ def test_emergency_switch_disables_write_guard(imported, guard, monkeypatch):
     request, _ = guard("enforce", "POST", f"{READ_ONLY_PATH}/1")
     assert gg.current_mode() == gg.MODE_OFF
     assert _run(gg.enforce_write_grant(request)) is None
+
+
+def test_real_http_pilot_positive_negative_and_read_only_post(client, monkeypatch):
+    """试点单位真实 HTTP 链路（评审 #15/#16）：经 FastAPI 依赖与路由表裁决。
+
+    正例：edit 模块写请求进入端点（非 403）；
+    反例：view 模块写请求被 403 拦下；
+    只读 POST（新增分类的查询接口）在 enforce 下不被写守卫拦截。
+    """
+    from app.core.database import get_db
+    from app.core.security import create_access_token
+    from app.models.org_grant import OrgGrant
+    from app.models.organization import Organization
+    from app.models.user import User
+    from app.services import effective_grant_service as grants
+
+    gen = client.app.dependency_overrides[get_db]()
+    db = next(gen)
+    db.add_all(
+        [
+            Organization(id=1, name="试点单位", code="C900"),
+            User(
+                id=11, username="staff", hashed_password="x", role="user",
+                organization_id=1, is_active=True,
+            ),
+            OrgGrant(organization_id=1, module_key="projects", level="view"),
+            OrgGrant(organization_id=1, module_key="villages", level="edit"),
+        ]
+    )
+    db.commit()
+    grants.clear_cache()
+    monkeypatch.setattr(settings, "GRANT_GUARD_MODE", "enforce")
+
+    headers = {"Authorization": f"Bearer {create_access_token({'sub': 'staff'})}"}
+
+    denied = client.post("/api/v1/projects", json={"name": "x"}, headers=headers)
+    assert denied.status_code == 403, denied.text[:200]
+    assert "录入权限" in denied.text
+
+    allowed = client.post("/api/v1/supported-villages", json={}, headers=headers)
+    assert allowed.status_code != 403, allowed.text[:200]
+
+    query_post = client.post(
+        "/api/v1/reports/analytics/filter", json={"filters": {}}, headers=headers
+    )
+    assert query_post.status_code != 403, query_post.text[:200]

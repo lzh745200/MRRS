@@ -35,7 +35,6 @@ from app.core.write_route_map import (
     is_exempt,
     is_read_only_post,
     is_write_method,
-    resolve_module,
     resolve_module_for_request,
 )
 
@@ -216,9 +215,14 @@ async def enforce_read_grant(request: Request) -> None:
     if is_exempt(path):
         return
 
-    module = resolve_module(path)
+    module = resolve_module_for_request(request)
     mode = perm_modes.effective_mode(base_mode, module)
     if module is None:
+        # 未映射路径观察期放行（不计入 would_block）；仍留一条计数便于补映射
+        guard_metrics.record_request_decision(
+            "read", mode, request, would_block=False, blocked=False,
+            module=None, reason="unmapped", log=False,
+        )
         logger.warning(
             "读守卫[%s] %s %s module=- reason=unmapped", mode, request.method, path
         )
@@ -236,11 +240,21 @@ async def enforce_read_grant(request: Request) -> None:
         if not matrix.active:
             return
         if not matrix.can_view(module):
+            reason = "level=%s" % matrix.level(module)
+            guard_metrics.record_request_decision(
+                "read", mode, request, would_block=True,
+                blocked=(mode == MODE_ENFORCE), module=module, user=user, reason=reason,
+            )
             logger.warning(
-                "读守卫[%s] %s %s module=%s reason=level=%s",
-                mode, request.method, path, module, matrix.level(module),
+                "读守卫[%s] %s %s module=%s reason=%s",
+                mode, request.method, path, module, reason,
             )
             if mode == MODE_ENFORCE:
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权访问该模块")
+        else:
+            guard_metrics.record_request_decision(
+                "read", mode, request, would_block=False, blocked=False,
+                module=module, user=user, log=False,
+            )
     finally:
         db.close()

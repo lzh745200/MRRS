@@ -79,11 +79,15 @@ def record_decision(
     path: str,
     user: Any = None,
     reason: str = "",
+    log: bool = True,
 ) -> dict[str, Any]:
     """记录一次守卫裁决并返回脱敏后的记录（不含任何凭据/正文）。
 
     ``would_block``：若为 enforce 本应拦截；``blocked``：本次真的拦了。
     影子期两者不同（只记不拦），enforce 期拦截为 True。
+    ``log``：是否写一行 ``guard_decision`` 结构化日志。计数与 recent 始终更新；
+    默认放行（如动作守卫默认 shadow 下的正常请求）可传 ``log=False`` 只计数，
+    避免把每次正常请求都打成 WARNING 淹没现场日志。
     """
     entry: dict[str, Any] = {
         "guard": guard,
@@ -111,8 +115,49 @@ def record_decision(
         _inc_dist(bucket["by_route"], entry["route"] or entry["method"], would_block)
         _inc_dist(bucket["by_module"], module or "-", would_block)
         bucket["recent"].append(entry)
-    logger.warning("guard_decision %s", json.dumps(entry, ensure_ascii=False, default=str))
+    if log:
+        logger.warning("guard_decision %s", json.dumps(entry, ensure_ascii=False, default=str))
     return entry
+
+
+def _route_template(request: Any, path: str) -> str:
+    """命中路由的模板路径；拿不到路由对象（单测替身）退回具体路径。"""
+    scope = getattr(request, "scope", None)
+    if isinstance(scope, dict):
+        route = scope.get("route")
+        template = getattr(route, "path", None)
+        if isinstance(template, str) and template:
+            return template
+    return path
+
+
+def record_request_decision(
+    guard: str,
+    mode: str,
+    request: Any,
+    *,
+    would_block: bool,
+    blocked: bool,
+    module: Optional[str] = None,
+    user: Any = None,
+    reason: str = "",
+    log: bool = True,
+) -> dict[str, Any]:
+    """按 Request 记录一次守卫裁决（方法/路由模板/路径由 request 提取）。"""
+    path = getattr(getattr(request, "url", None), "path", "") or ""
+    return record_decision(
+        guard,
+        mode,
+        would_block=would_block,
+        blocked=blocked,
+        module=module,
+        method=str(getattr(request, "method", "") or ""),
+        route=_route_template(request, path),
+        path=path,
+        user=user,
+        reason=reason,
+        log=log,
+    )
 
 
 def snapshot() -> dict[str, Any]:

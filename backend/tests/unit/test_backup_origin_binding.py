@@ -267,3 +267,31 @@ def test_verify_backup_origin_rejects_non_dict_binding(tmp_path, monkeypatch):
     assert bo.get_or_create_identity() is not None
     path = _write_zip(tmp_path / "bad-binding.zip", {"origin_binding": "not-a-dict"})
     assert bo.verify_backup_origin(path) is False
+
+
+def test_fernet_adopt_rejected_for_unverified_origin(tmp_path, monkeypatch):
+    """未通过来源认证的备份包不得替换本机 Fernet 密钥。"""
+    from app.services import encryption_service as enc
+
+    zip_path = _write_zip(
+        tmp_path / "unsigned-fernet.zip",
+        {"format_version": 2, "created_at": "x", "fernet_key": "f" * 44},
+    )
+    monkeypatch.setattr(enc, "export_fernet_secret", lambda: "old-fernet")
+    monkeypatch.setattr(enc, "fernet_fingerprint", lambda v: "cur" if v == "old-fernet" else "other")
+    monkeypatch.setattr(enc, "adopt_fernet_secret", lambda _v: pytest.fail("未认证不得接管 Fernet 密钥"))
+    assert _svc()._adopt_fernet_from_backup(zip_path) is None
+
+
+def test_fernet_adopt_succeeds_for_verified_origin(tmp_path, monkeypatch):
+    """本机签名且验签通过的备份包：接管 Fernet 密钥并返回接手前值供回滚。"""
+    from app.services import encryption_service as enc
+
+    zip_path, _info = _signed_zip(tmp_path, monkeypatch)
+    adopted: list[str] = []
+    monkeypatch.setattr(enc, "export_fernet_secret", lambda: "old-fernet")
+    monkeypatch.setattr(enc, "fernet_fingerprint", lambda v: "cur" if v == "old-fernet" else "backup-fp")
+    monkeypatch.setattr(enc, "adopt_fernet_secret", lambda v: adopted.append(v))
+    monkeypatch.setattr(bs, "_read_runtime_fernet_secret", lambda: "old-runtime")
+    assert _svc()._adopt_fernet_from_backup(zip_path) == "old-runtime"
+    assert adopted == ["f" * 44]

@@ -72,9 +72,12 @@ def _read_identity() -> Optional[dict[str, str]]:
     secret = data.get("secret")
     if not isinstance(installation_id, str) or not installation_id.strip():
         return None
-    if not isinstance(secret, str) or len(secret) < 32:
+    if not isinstance(secret, str):
         return None
-    return {"installation_id": installation_id.strip(), "secret": secret.strip()}
+    cleaned_secret = secret.strip()
+    if len(cleaned_secret) < 32:
+        return None
+    return {"installation_id": installation_id.strip(), "secret": cleaned_secret}
 
 
 def get_or_create_identity() -> Optional[dict[str, str]]:

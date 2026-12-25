@@ -797,7 +797,9 @@ def fail_restore_job(
                 job.finished_at = now
                 if job.started_at is None:
                     job.started_at = now
-                write_control_audit(
+                # 审计失败不得回滚失败状态（否则作业永久卡 pending）
+                _audit_best_effort(
+                    db,
                     action="space_restore_failed",
                     target_type="restore_job",
                     target_id=job_id,
@@ -805,7 +807,6 @@ def fail_restore_job(
                     actor_user_id=job.requested_by_user_id,
                     actor_username=job.requested_by_username,
                     actor_space_id=DEFAULT_SPACE_ID,
-                    db=db,
                 )
                 db.commit()
     except Exception:  # noqa: BLE001 - 兜底失败必须留痕并隔离，不能收窄为单一异常

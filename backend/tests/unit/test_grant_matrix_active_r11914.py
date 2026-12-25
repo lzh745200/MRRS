@@ -313,3 +313,56 @@ def test_report_script_is_read_only_and_lists_active_orgs(tmp_path, capsys):
     text = capsys.readouterr().out
     assert "单位授权矩阵生效范围" in text and "C001" in text
     assert mod.main(["--db", str(tmp_path / "missing.db")]) == 2
+
+
+def test_report_script_leaves_db_bytes_untouched_and_handles_space_hash_path(tmp_path, capsys):
+    """只读报告：含空格/# 的库路径可正确打开，且运行前后库文件字节不变。"""
+    import hashlib
+    import importlib.util
+    from pathlib import Path
+
+    script_path = Path(__file__).resolve().parents[3] / "scripts" / "report_grant_matrix_scope.py"
+    spec = importlib.util.spec_from_file_location("report_grant_matrix_scope2", script_path)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(mod)
+
+    folder = tmp_path / "report dir #1"
+    folder.mkdir()
+    db_path = folder / "scope db#a.sqlite"
+    engine = create_engine(f"sqlite:///{db_path.as_posix()}")
+    Base.metadata.create_all(
+        engine,
+        tables=[Organization.__table__, OrgGrant.__table__, SystemConfig.__table__],
+    )
+    with sessionmaker(bind=engine)() as s:
+        org = Organization(name="甲单位", code="C001", grant_version=1)
+        s.add(org)
+        s.commit()
+        s.add(OrgGrant(organization_id=org.id, module_key="projects", level="edit"))
+        s.commit()
+    engine.dispose()
+    before = hashlib.sha256(db_path.read_bytes()).hexdigest()
+
+    assert mod.main(["--db", str(db_path), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["active_org_count"] == 1
+    assert hashlib.sha256(db_path.read_bytes()).hexdigest() == before
+
+
+def test_get_org_grants_exposes_suspended_flag(db):
+    """停用后 active=False 但显式矩阵仍在；GET 返回 suspended=True 以区分「未下发」。"""
+    session, _calls = db
+    org = _org(session, version=1)
+    session.add(OrgGrant(organization_id=org.id, module_key="projects", level="edit"))
+    session.commit()
+    before = api.get_org_grants(org.id, db=session, current_user=SUPER)["data"]
+    assert before["active"] is True and before["suspended"] is False
+
+    api.set_org_grant_active(
+        org.id, api.GrantActiveRequest(active=False), db=session,
+        current_user=SUPER, _confirm=None,
+    )
+    after = api.get_org_grants(org.id, db=session, current_user=SUPER)["data"]
+    assert after["active"] is False and after["suspended"] is True
+    assert after["grants"] == {"projects": "edit"}

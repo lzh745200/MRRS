@@ -88,6 +88,12 @@
 - **生产建议**：先 `GRANT_GUARD_MODE=shadow` 观察 1~2 周，确认"将被拦"清单符合预期后再切 `enforce`；
   不要直接把默认值改为 enforce（会把存量权限配置问题一次性暴露成 403）。
 - 切换只需改环境变量并重启后端，无需改代码。
+- **紧急回退**：enforce 期间若出现异常拦截，设 `GUARD_EMERGENCY_DISABLED=true` 并重启，三个守卫
+  （写/动作/读）一律降级为 `off`，无需改代码即止血。
+- **矩阵启停（仅超级管理员）**：`POST /api/v1/org-grants/{org_id}/active`（请求体 `{"active": false|true}`，
+  需请求头 `X-Confirm-Password` 二次确认，写工作日志与审计）；停用后该单位矩阵按未下发回落 legacy，
+  普通管理员无权停用（403）。进入 enforce 前可用 `scripts/report_grant_matrix_scope.py --db <库>` 只读查看
+  已激活矩阵的单位与预计拦截模块；`GET /api/v1/system/metrics/guards` 查看影子期 `would_block` 与 401/403 计数。
 
 ### 5. `/uploads` 在非回环部署下的边界（2026-11-22 复核）
 
