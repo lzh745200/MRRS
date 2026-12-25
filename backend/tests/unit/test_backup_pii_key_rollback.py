@@ -82,6 +82,7 @@ def test_mismatched_secret_fingerprint_never_adopts(tmp_path, monkeypatch):
         {bs.KEY_FINGERPRINT_FIELD: backup_fp, bs.PII_KEY_SECRET_FIELD: secret},
     )
     monkeypatch.setattr(bs, "_current_key_fingerprint", lambda: CURRENT_FP)
+    monkeypatch.setattr(bs, "verify_backup_origin", lambda _p: True)
     adopt_calls = []
 
     def fake_adopt(value):
@@ -104,6 +105,7 @@ def test_mismatched_secret_fingerprint_forced_also_does_not_adopt(tmp_path, monk
         {bs.KEY_FINGERPRINT_FIELD: backup_fp, bs.PII_KEY_SECRET_FIELD: secret},
     )
     monkeypatch.setattr(bs, "_current_key_fingerprint", lambda: CURRENT_FP)
+    monkeypatch.setattr(bs, "verify_backup_origin", lambda _p: True)
     adopt_calls = []
     monkeypatch.setattr(
         pii_crypto, "adopt_secret", lambda value: adopt_calls.append(value) or "whatever"
@@ -138,6 +140,7 @@ def test_failed_restore_after_adoption_restores_previous_pii_key(tmp_path, mock_
     svc = _make_svc(mock_db, bdir, db_path, up_dir)
 
     # 备份包缺数据库（后续步骤会失败），但携带可接管的新密钥
+    monkeypatch.setattr(bs, "verify_backup_origin", lambda _p: True)
     zip_path = _zip_with_info(
         tmp_path,
         {
@@ -318,6 +321,7 @@ def test_adopted_success_message_does_not_claim_cross_key_unreadable(tmp_path, m
 
 def test_adopt_raises_restores_previous_secret(tmp_path, monkeypatch):
     """adopt_secret 抛错时，闸门必须先把本机密钥换回去再抛 409。"""
+    monkeypatch.setattr(bs, "verify_backup_origin", lambda _p: True)
     secret = "backup-secret-" + "e" * 40
     zip_path = _zip_with_info(
         tmp_path,
@@ -344,6 +348,7 @@ def test_adopt_raises_restores_previous_secret(tmp_path, monkeypatch):
 
 def test_adopt_returns_unexpected_fingerprint_rolls_back(tmp_path, monkeypatch):
     """adopt 成功但返回指纹仍与备份不符 → 回滚本机密钥，绝不停留在未验证的新值上。"""
+    monkeypatch.setattr(bs, "verify_backup_origin", lambda _p: True)
     secret = "backup-secret-" + "g" * 40
     zip_path = _zip_with_info(
         tmp_path,
@@ -409,6 +414,7 @@ def test_key_mismatch_error_after_adoption_restores_secret(tmp_path, mock_db, mo
 
 def test_adopt_raises_without_previous_secret_skips_rollback(tmp_path, monkeypatch):
     """本机尚无运行时密钥 + 接管失败 → 无可回滚对象，直接抛 409（不写回 None）。"""
+    monkeypatch.setattr(bs, "verify_backup_origin", lambda _p: True)
     secret = "backup-secret-" + "h" * 40
     zip_path = _zip_with_info(
         tmp_path,

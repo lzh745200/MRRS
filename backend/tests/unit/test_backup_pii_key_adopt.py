@@ -54,6 +54,8 @@ def test_backup_with_pii_key_adopts_on_mismatch(tmp_path, monkeypatch):
         return backup_fp
 
     monkeypatch.setattr(pii_crypto, "adopt_secret", fake_adopt)
+    # 本机来源认证通过（来源绑定/完整性/防篡改）才允许自动接管密钥
+    monkeypatch.setattr(bs, "verify_backup_origin", lambda _p: True)
     result = _svc()._enforce_key_fingerprint(zip_path, zip_path, allow_key_mismatch=False)
     assert result is not None and result.get("adopted") is True
     assert calls == [secret]
@@ -90,6 +92,7 @@ def test_adopt_failure_still_rejects(tmp_path, monkeypatch):
         raise RuntimeError("ENCRYPTION_KEY 冲突")
 
     monkeypatch.setattr(pii_crypto, "adopt_secret", boom)
+    monkeypatch.setattr(bs, "verify_backup_origin", lambda _p: True)
     with pytest.raises(BackupKeyMismatchError):
         _svc()._enforce_key_fingerprint(zip_path, zip_path, allow_key_mismatch=False)
 

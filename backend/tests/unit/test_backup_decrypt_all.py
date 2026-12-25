@@ -176,8 +176,17 @@ def test_fernet_adopt_different_key_returns_previous(tmp_path, monkeypatch):
     zpath = _zip_with_info(tmp_path / "b.zip", {bs.FERNET_KEY_FIELD: "new-key"})
     monkeypatch.setattr(es, "export_fernet_secret", lambda: "old-key")
     monkeypatch.setattr(es, "adopt_fernet_secret", lambda s: "new-fp")
+    monkeypatch.setattr(bs, "verify_backup_origin", lambda _p: True)
     monkeypatch.setattr("app.services.backup_service._read_runtime_fernet_secret", lambda: "prev")
     assert BackupService.__new__(BackupService)._adopt_fernet_from_backup(zpath) == "prev"
+
+
+def test_fernet_adopt_rejects_unverified_origin(tmp_path, monkeypatch):
+    """来源认证不通过（非本机生成/被篡改/缺签名）→ 不得替换本机 Fernet 密钥。"""
+    zpath = _zip_with_info(tmp_path / "b.zip", {bs.FERNET_KEY_FIELD: "new-key"})
+    monkeypatch.setattr(es, "export_fernet_secret", lambda: "old-key")
+    monkeypatch.setattr(es, "adopt_fernet_secret", lambda s: pytest.fail("不应调用"))
+    assert BackupService.__new__(BackupService)._adopt_fernet_from_backup(zpath) is None
 
 
 def test_fernet_adopt_without_backup_secret_skips(tmp_path):
@@ -194,6 +203,7 @@ def test_fernet_adopt_export_failure_still_adopts(tmp_path, monkeypatch):
 
     monkeypatch.setattr(es, "export_fernet_secret", boom)
     monkeypatch.setattr(es, "adopt_fernet_secret", lambda s: adopted.append(s) or "fp")
+    monkeypatch.setattr(bs, "verify_backup_origin", lambda _p: True)
     monkeypatch.setattr("app.services.backup_service._read_runtime_fernet_secret", lambda: "prev")
     assert BackupService.__new__(BackupService)._adopt_fernet_from_backup(zpath) == "prev"
     assert adopted == ["new-key"]

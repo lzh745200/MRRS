@@ -34,6 +34,7 @@ from app.utils.upload_helper import read_zip_member
 from app.core.transaction import retry_on_deadlock, safe_commit
 from app.utils.time_utils import as_utc, utcnow
 from app.utils.env_utils import parse_env_int
+from app.services.backup_origin import sign_backup_origin, verify_backup_origin
 
 logger = logging.getLogger(__name__)
 
@@ -615,6 +616,8 @@ class BackupService:
                 if _pii_secret:
                     backup_info[PII_KEY_SECRET_FIELD] = _pii_secret
                 self._attach_fernet_key(backup_info)
+                # 本机来源绑定 + 防篡改签名：只有通过验签的包才允许恢复端自动接管密钥
+                sign_backup_origin(backup_info)
                 # 写合法 JSON（历史用 str(dict)，preview/verify 的 json.loads 必然失败）
                 zipf.writestr(
                     "backup_info.json",
@@ -1267,6 +1270,13 @@ class BackupService:
             operator=operator,
         )
         secret = self._read_backup_pii_secret(restore_source)
+        if secret and not verify_backup_origin(restore_source):
+            # 非本机生成 / 缺来源绑定 / 完整性或防篡改校验不通过：不得把本机密钥换成包内密钥
+            logger.warning(
+                "备份包未通过本机来源认证（非本机生成/来源绑定缺失/完整性或防篡改校验失败），"
+                "拒绝自动接管 PII 密钥: %s", filename,
+            )
+            secret = None
         if secret:
             from app.core.pii_crypto import _fingerprint_of, adopt_secret
 
@@ -1543,6 +1553,10 @@ class BackupService:
             logger.warning("读取本机 Fernet 密钥失败，继续尝试接管备份内密钥", exc_info=True)
             current_fp = None
         if current_fp is not None and current_fp == fernet_fingerprint(secret):
+            return None
+        if not verify_backup_origin(restore_source):
+            # 非本机生成 / 缺来源绑定 / 校验不通过：不得替换本机 Fernet 密钥
+            logger.warning("备份包未通过本机来源认证，拒绝自动接管 Fernet 密钥")
             return None
         previous = _read_runtime_fernet_secret()
         adopt_fernet_secret(secret)
