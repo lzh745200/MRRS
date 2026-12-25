@@ -1586,7 +1586,7 @@ class BackupService:
                 if cname not in cols:
                     continue
                 rows = conn.execute(
-                    f'SELECT DISTINCT "{cname}" FROM "{tname}" WHERE "{cname}" IS NOT NULL LIMIT 200'
+                    f"SELECT DISTINCT \"{cname}\" FROM \"{tname}\" LIMIT 200"  # nosec B608 - 模型元数据表列名
                 ).fetchall()
                 for (val,) in rows:
                     if not isinstance(val, str) or not is_encrypted(val):
