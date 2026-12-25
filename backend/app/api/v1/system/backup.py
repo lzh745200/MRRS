@@ -44,6 +44,10 @@ router = APIRouter(prefix="/backup", tags=["备份管理"])
 
 _ZIP_DB_MEMBER = "data/rural_revitalization.db"
 
+# 旧覆盖式恢复入口（/restore 与 /upload-restore）统一 403 文案：两处同一口径，
+# 避免同一类被禁用的旧入口出现两套提示（用户以为其中一个是不同功能）。
+LEGACY_RESTORE_DISABLED_DETAIL = "旧的覆盖式恢复入口已禁用，请使用“恢复为新空间”功能。"
+
 
 def _check_database_included(file_path: str, is_encrypted: bool):
     """检查备份包内是否真实包含数据库文件。
@@ -856,7 +860,7 @@ async def restore_backup(
     raise_feature_disabled(
         db,
         FEATURE_BACKUP_RESTORE,
-        "旧的覆盖式恢复入口已禁用，请使用“恢复为新空间”功能。",
+        LEGACY_RESTORE_DISABLED_DETAIL,
         current_user=current_user,
         request=request,
     )
@@ -878,7 +882,7 @@ async def upload_and_restore(
     raise_feature_disabled(
         db,
         FEATURE_BACKUP_UPLOAD_RESTORE,
-        "旧的上传覆盖式恢复入口已禁用，请使用“恢复为新空间”功能。",
+        LEGACY_RESTORE_DISABLED_DETAIL,
         current_user=current_user,
         request=request,
     )
