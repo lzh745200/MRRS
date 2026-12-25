@@ -5,7 +5,7 @@
 ![Version](https://img.shields.io/badge/version-1.19.12-blue)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20ARM64-orange)
-![Tests](https://img.shields.io/badge/tests-24%2C891-brightgreen)
+![Tests](https://img.shields.io/badge/tests-24%2C922-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
 
 ## 本版亮点（v1.19.12）
@@ -27,7 +27,7 @@
 - 🧱 **防回归与收缩**：组织通行码/自助注册入口在保留菜单键与旧路由的前提下隐藏或拒绝；
   影子超级管理员在列表中明确标识且不可登录、重置密码或降权；新增账号包冻结门禁（F1–F12）、
   组织编码安全回填迁移、空间隔离与恢复安全测试、重置 CLI 与安装包契约测试。
-- 🧪 后端 **17,096** / 前端 **355 files / 7,795 tests** / Electron **24** 全绿；静态门禁全部通过。详见 `CHANGELOG.md` 的 1.19.12 段与发布说明。
+- 🧪 后端 **17,127** / 前端 **355 files / 7,795 tests** / Electron **24** 全绿；静态门禁全部通过。详见 `CHANGELOG.md` 的 1.19.12 段与发布说明。
 
 ## 历史亮点（v1.19.11）
 
@@ -457,7 +457,7 @@
 
 | 指标 | 结果 |
 |------|------|
-| 后端测试 | **17,096 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
+| 后端测试 | **17,127 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
 | 前端测试 | **7,795 passed**（355 个 `.test.ts`），0 失败 |
 | 后端覆盖率 | **100%**（可覆盖集口径，门禁 `backend/.coveragerc` fail_under=100） |
 | 分支覆盖 | **100%**（`.coveragerc` `branch=True` 严格门禁 + 棘轮基线 100.0） |
@@ -478,7 +478,7 @@
 | 深审台账 | OCR 2026-09-17 全量审查的 358 条 critical/high 已逐条复核（LIVE 337 条），本轮处置与遗留见 `deliverables/ocr-findings-ledger-2026-09-30.md` |
 | 真实 HTTP 探测 | 11 个探针脚本（`backend/tests/probe/`，覆盖认证/帮扶村/学校/经费/项目/政策/组织/报表/备份/审批/数据包），**与运行时刻/时区无关**（v1.12.11 起 `probe_r10` 的 `next_send_at` 断言按本地语义解析带偏移的 ISO） |
 
-> **本次全量验证**: 2026-12-24（v1.19.12 发布前复检）— 后端 **17,096** 用例（本地 12 段等价，0 skipped）、
+> **本次全量验证**: 2026-12-24（v1.19.12 发布前复检）— 后端 **17,127** 用例（本地 12 段等价，0 skipped）、
 > 前端 **355 个 `.test.ts` / 7,795 用例**、
 > Electron 外壳 **24 用例**；质量门禁脚本全绿。
 > 覆盖率门禁：后端行+分支 **100%**、前端 12 组 glob 阈值 **100%**（CI 实测，精确分母以 CI 报告为准）。
@@ -568,7 +568,7 @@ cd frontend && npm install && npm run dev
 
 | 测试类型 | 工具 | 数量 | 覆盖范围 |
 |---------|------|------|---------|
-| 后端测试（全量） | pytest | 17,096（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
+| 后端测试（全量） | pytest | 17,127（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
 | 后端集成测试 | pytest | 8 套 | Auth/Users/Policies/Search/Audit/API |
 | 后端安全测试 | pytest | 3 套 | Data Isolation/Audit/Retry |
 | 前端单元测试 | Vitest | 7,795（355 文件） | API/Store/Component/Composable/Utils |
