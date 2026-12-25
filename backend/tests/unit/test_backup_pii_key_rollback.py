@@ -302,6 +302,7 @@ def test_adopted_success_message_does_not_claim_cross_key_unreadable(tmp_path, m
     monkeypatch.setattr(svc, "_validate_backup_schema_version", lambda *_a: None)
     monkeypatch.setattr(svc, "_restore_database_from_backup", lambda _d: True)
     monkeypatch.setattr(svc, "_migrate_restored_database", lambda: None)
+    monkeypatch.setattr(svc, "_verify_restored_pii_decryptable", lambda: None)
     monkeypatch.setattr(svc, "_restore_uploads_from_backup", lambda _d: True)
 
     result = svc.restore_backup(_zip_with_info(tmp_path, {}, with_db=True))

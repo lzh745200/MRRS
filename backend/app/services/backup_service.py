@@ -15,6 +15,7 @@ import shutil
 import sqlite3
 import tempfile
 import zipfile
+import zlib
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -1150,7 +1151,8 @@ class BackupService:
         try:
             with zipfile.ZipFile(zip_path, "r") as zipf:
                 raw = read_zip_member(zipf, "backup_info.json")
-        except Exception:  # noqa: BLE001
+        except (OSError, EOFError, KeyError, ValueError, zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error):
+            # 坏包/缺成员与指纹读取同口径：读不到按旧包处理（不携带该字段）
             return None
         info = _parse_backup_info(raw)
         if not info:
@@ -1428,16 +1430,17 @@ class BackupService:
                 self._validate_backup_schema_version(backup_db_path)
 
             database_restored = self._restore_database_from_backup(temp_dir)
-            if database_restored:
-                # 旧备份可能落后当前代码；恢复后立即迁移，避免进程按旧 schema
-                # 提供接口。失败会进入下方通用 except → 回滚 pre_restore 快照。
-                self._migrate_restored_database()
-            self._verify_restored_pii_decryptable()
             if not database_restored:
                 # fail-loud：备份包缺库、或恢复后完整性校验未通过时，生产库可能已被
                 # 替换为不可用文件。原实现丢弃该返回值照样返回 success=True，
                 # 还会删掉唯一回滚快照，导致「恢复失败却报成功且再无退路」。
                 raise BackupRestoreError("数据库恢复失败（备份包缺少数据库文件或完整性校验未通过）")
+            # 旧备份可能落后当前代码；恢复后立即迁移，避免进程按旧 schema
+            # 提供接口。失败会进入下方通用 except → 回滚 pre_restore 快照。
+            self._migrate_restored_database()
+            # 恢复后的库必须能用当前生效密钥解开全部 PII 密文；失败则抛错触发
+            # 下方回滚（密钥 + 数据），避免“恢复成功但敏感字段全不可读”。
+            self._verify_restored_pii_decryptable()
 
             uploads_restored = self._restore_uploads_from_backup(temp_dir)
 
@@ -1514,8 +1517,9 @@ class BackupService:
             from app.services.encryption_service import export_fernet_secret
 
             backup_info[FERNET_KEY_FIELD] = export_fernet_secret()
-        except Exception:  # noqa: BLE001
-            pass
+        except (RuntimeError, OSError) as exc:
+            # 导出失败不阻断备份创建；恢复端按未携带该字段的旧包兼容处理
+            logger.warning("备份未携带 Fernet 密钥（导出失败: %s）", exc)
 
     @staticmethod
     def _rollback_adopted_keys(pii_prev: Optional[str], fernet_prev: Optional[str]) -> None:
@@ -1533,10 +1537,13 @@ class BackupService:
         from app.services.encryption_service import export_fernet_secret, fernet_fingerprint, adopt_fernet_secret
 
         try:
-            if fernet_fingerprint(export_fernet_secret()) == fernet_fingerprint(secret):
-                return None
-        except Exception:  # noqa: BLE001 - 本机当前不可读时也尝试接管
-            pass
+            current_fp: Optional[str] = fernet_fingerprint(export_fernet_secret())
+        except (RuntimeError, OSError, ValueError):
+            # 本机当前密钥不可读（如密钥文件损坏）时仍尝试接管备份密钥
+            logger.warning("读取本机 Fernet 密钥失败，继续尝试接管备份内密钥", exc_info=True)
+            current_fp = None
+        if current_fp is not None and current_fp == fernet_fingerprint(secret):
+            return None
         previous = _read_runtime_fernet_secret()
         adopt_fernet_secret(secret)
         logger.info("已自动接管备份包内的 Fernet 密钥（用于 TOTP 等加密字段）")
@@ -1544,11 +1551,18 @@ class BackupService:
 
     def _verify_restored_pii_decryptable(self) -> None:
         """恢复后扫描全部 EncryptedText 列密文，验证备份密钥能解开；失败抛错触发整体回滚。"""
+        import importlib
+        import pkgutil
         import sqlite3 as _sqlite3
 
-        from app.models import Base
-        from app.models.base import EncryptedText
+        import app.models as _models_pkg
         from app.core.pii_crypto import decrypt_pii, is_encrypted
+        from app.models.base import Base, EncryptedText
+
+        # app.models 是懒加载包：必须显式导入全部模型模块，否则 metadata 不全，
+        # 未加载模型的 EncryptedText 列会被漏检。
+        for _mod in pkgutil.iter_modules(_models_pkg.__path__):
+            importlib.import_module(f"app.models.{_mod.name}")
 
         targets = []
         for tname, table in Base.metadata.tables.items():
@@ -1559,10 +1573,14 @@ class BackupService:
         failed = 0
         checked = 0
         try:
+            tables = {
+                r[0]
+                for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
             for tname, cname in targets:
-                tnames = {r[0] for r in conn.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-                if tname not in tnames:
+                if tname not in tables:
                     continue
                 cols = {r[1] for r in conn.execute(f'PRAGMA table_info("{tname}")').fetchall()}
                 if cname not in cols:
@@ -1571,11 +1589,12 @@ class BackupService:
                     f'SELECT DISTINCT "{cname}" FROM "{tname}" WHERE "{cname}" IS NOT NULL LIMIT 200'
                 ).fetchall()
                 for (val,) in rows:
-                    if isinstance(val, str) and is_encrypted(val):
-                        checked += 1
-                        dec = decrypt_pii(val)
-                        if not dec or is_encrypted(dec):
-                            failed += 1
+                    if not isinstance(val, str) or not is_encrypted(val):
+                        continue
+                    checked += 1
+                    dec = decrypt_pii(val)
+                    if dec is None or is_encrypted(dec):
+                        failed += 1
         finally:
             conn.close()
         if failed:
