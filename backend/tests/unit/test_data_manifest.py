@@ -172,6 +172,22 @@ class TestBackupManifestWritten:
             assert info2["data_manifest"]["db"] is None
             assert info2["data_manifest"]["uploads"]["count"] == 0
 
+    def test_non_sqlite_payload_skips_db_manifest(self, tmp_path):
+        junk = tmp_path / "junk.db"
+        junk.write_bytes(b"not-a-sqlite-database" * 100)
+        bdir = tmp_path / "b2"
+        bdir.mkdir()
+        svc = BackupService(MagicMock())
+        svc.database_path = str(junk)
+        svc.uploads_dir = str(tmp_path / "no_up")
+        svc.backup_dir = str(bdir)
+        with patch("app.services.backup_service._current_key_fingerprint", return_value=None):
+            out = bdir / "junk.zip"
+            svc._write_backup_zip(str(out), str(junk), "ts", "d", False)
+        with zipfile.ZipFile(out) as zf:
+            info = json.loads(zf.read("backup_info.json"))
+        assert info["data_manifest"]["db"] is None
+
 
 class TestDrillManifestVerification:
     def test_manifest_pass_and_mismatch(self, tmp_path):
