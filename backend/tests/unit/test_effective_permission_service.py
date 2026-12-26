@@ -317,6 +317,32 @@ async def test_resolve_matrix_edit_derives_write_actions_for_business_user(monke
 
 
 @pytest.mark.asyncio
+async def test_resolve_matrix_edit_skips_derived_action_unknown_to_catalog(monkeypatch):
+    """权威映射推导出的动作码不在目录内时跳过（只加入已知动作码）。"""
+    real_catalog = svc.get_catalog()
+
+    class _SkipDeleteCatalog:
+        def __getattr__(self, name):
+            return getattr(real_catalog, name)
+
+        def is_known(self, code):
+            if code == "villages:delete":
+                return False
+            return real_catalog.is_known(code)
+
+    _patch_sources(
+        monkeypatch,
+        permissions=["villages:read"],
+        pages=["villages"],
+        matrix=_matrix(True, {"villages": "edit"}),
+    )
+    monkeypatch.setattr(svc, "get_catalog", lambda: _SkipDeleteCatalog())
+    resolved = await svc.resolve(None, _user())
+    assert "villages:write" in resolved.actions
+    assert "villages:delete" not in resolved.actions
+
+
+@pytest.mark.asyncio
 async def test_resolve_matrix_view_does_not_derive_write(monkeypatch):
     _patch_sources(
         monkeypatch,

@@ -258,6 +258,12 @@ class TestGuardRecording:
         route = SimpleNamespace(path="/api/v1/projects/{project_id}")
         assert gg._route_template(_req(route=route), "/api/v1/projects/1") == "/api/v1/projects/{project_id}"
         assert gg._route_template(_req(), "/api/v1/projects/1") == "/api/v1/projects/1"
+        # 路由对象存在但模板为空/非字符串 → 退回具体路径
+        assert gg._route_template(_req(route=SimpleNamespace(path="")), "/x") == "/x"
+        assert gg._route_template(_req(route=SimpleNamespace(path=None)), "/x") == "/x"
+        assert gm._route_template(_req(route=SimpleNamespace(path="")), "/x") == "/x"
+        assert gm._route_template(_req(route=SimpleNamespace(path=None)), "/x") == "/x"
+        assert gm._route_template(_req(), "/x") == "/x"
 
 
 # ── /system/metrics/guards ─────────────────────────────────────────────────

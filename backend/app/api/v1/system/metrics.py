@@ -18,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 from app.core.database import engine
 
 from app.core.database import get_db
+from app.core.response import success_response
 from app.core.security import get_current_user
 from app.core.config import settings
 from app.api.v1.deps import require_action
@@ -412,9 +413,8 @@ async def get_guard_metrics(current_user=Depends(get_current_user)):
     require_admin(current_user, error_message="仅管理员可查看守卫指标")
     summary = metrics_store.get_summary()
     by_status = summary.get("by_method_status", {})
-    return {
-        "success": True,
-        "data": {
+    return success_response(
+        data={
             "guards": guard_metrics.snapshot(),
             "modes": {
                 "grant": perm_modes.grant_mode(),
@@ -426,5 +426,5 @@ async def get_guard_metrics(current_user=Depends(get_current_user)):
                 "401": sum(v for k, v in by_status.items() if k.endswith("_401")),
                 "403": sum(v for k, v in by_status.items() if k.endswith("_403")),
             },
-        },
-    }
+        }
+    )

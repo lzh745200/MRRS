@@ -23,7 +23,7 @@
 
 ### 验证
 
-- 新增/扩充：`test_grant_matrix_active_r11914.py`（15 例）、`test_guard_observability_r11914.py`（22 例）、`test_write_guard_pilot_r11914.py`（9 例，含真实 HTTP 试点正反例与紧急回退）、`test_read_object_permission_r11914.py`（10 例）；后端 17,192 用例、前端 355 文件 / 7,795 用例；文档数字门禁同步（882 端点）。
+- 新增/扩充：`test_grant_matrix_active_r11914.py`（15 例）、`test_guard_observability_r11914.py`（22 例）、`test_write_guard_pilot_r11914.py`（9 例，含真实 HTTP 试点正反例与紧急回退）、`test_read_object_permission_r11914.py`（10 例）；后端 17,193 用例、前端 355 文件 / 7,795 用例；文档数字门禁同步（882 端点）。
 - 默认模式保持不拦截：`GRANT_GUARD_MODE=off`、`ACTION_GUARD_MODE=shadow`、`READ_GUARD_MODE=off`；试点验证记录见 `docs/04-部署文档/阶段3试点验证记录-v1.19.14.md`。
 
 ## [1.19.13] - 2026-12-26 — 恢复来源认证、只读预检与失败回滚兜底

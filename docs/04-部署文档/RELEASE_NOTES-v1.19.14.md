@@ -69,7 +69,7 @@
 - 新增/扩充：`test_grant_matrix_active_r11914.py`（15 例）、
   `test_guard_observability_r11914.py`（22 例）、`test_write_guard_pilot_r11914.py`
   （9 例）、`test_read_object_permission_r11914.py`（10 例）、`test_action_guard_deps.py`
-  扩充；后端 **17,192** 用例、前端 **355** 文件 / **7,795** 用例、静态门禁与
+  扩充；后端 **17,193** 用例、前端 **355** 文件 / **7,795** 用例、静态门禁与
   `run_gates.py --slow` 通过；详见本次 Release 页面与 CI 结果。
 - 版本 1.19.14 已由 `scripts/sync-version.js` 同步到各打包配置、应用内更新日志与
   `version.json`；更新日志和文档数字门禁通过。
