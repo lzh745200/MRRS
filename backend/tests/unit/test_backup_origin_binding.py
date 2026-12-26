@@ -224,3 +224,46 @@ def test_gate_adopts_when_origin_verified_end_to_end(tmp_path, monkeypatch):
     result = _svc()._enforce_key_fingerprint(zip_path, zip_path, allow_key_mismatch=False)
     assert result is not None and result.get("adopted") is True
     assert result.get("_previous_secret") == "old-secret"
+
+
+def test_read_identity_rejects_malformed_shapes(tmp_path, monkeypatch):
+    """身份文件结构异常（非字典/缺字段/密钥非字符串或过短）一律按无身份处理。"""
+    _use_identity(monkeypatch, tmp_path)
+    path = tmp_path / "id.json"
+    for raw in (
+        "[]",
+        '{"installation_id": "abc"}',
+        '{"installation_id": "abc", "secret": 123}',
+        '{"installation_id": "abc", "secret": "short"}',
+        '{"installation_id": "   ", "secret": "' + "s" * 40 + '"}',
+    ):
+        path.write_text(raw, encoding="utf-8")
+        assert bo._read_identity() is None
+
+
+def test_get_or_create_identity_warns_when_chmod_fails(tmp_path, monkeypatch):
+    """chmod 失败只告警不阻断：身份仍创建成功并落盘。"""
+    _use_identity(monkeypatch, tmp_path)
+
+    def _deny(*_args, **_kwargs):
+        raise OSError("denied")
+
+    monkeypatch.setattr(bo.os, "chmod", _deny)
+    data = bo.get_or_create_identity()
+    assert data is not None
+    assert (tmp_path / "id.json").is_file()
+
+
+def test_get_or_create_identity_cleans_up_when_write_and_unlink_fail(tmp_path, monkeypatch):
+    """写入与清理都失败时返回 None（不阻断备份创建），覆盖双层 OSError 分支。"""
+    _use_identity(monkeypatch, tmp_path)
+    (tmp_path / "id.json.tmp").mkdir()
+    assert bo.get_or_create_identity() is None
+
+
+def test_verify_backup_origin_rejects_non_dict_binding(tmp_path, monkeypatch):
+    """origin_binding 不是字典时 fail-closed。"""
+    _use_identity(monkeypatch, tmp_path)
+    assert bo.get_or_create_identity() is not None
+    path = _write_zip(tmp_path / "bad-binding.zip", {"origin_binding": "not-a-dict"})
+    assert bo.verify_backup_origin(path) is False
