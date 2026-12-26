@@ -125,6 +125,9 @@ class AuditAction(str, Enum):
     RBAC_SAVE_PERMISSIONS = "rbac_save_permissions"
     # 单位授权矩阵启停（仅超级管理员；停用即 matrix.active=False 绕过写守卫）。
     GRANT_MATRIX_TOGGLE = "grant_matrix_toggle"
+    # 启动时强制解除 admin 锁定（防止单机误锁死）；审计详情含原锁定截止时间、
+    # 失败次数、启动时间与执行来源。解锁后必须强制修改密码。
+    ADMIN_FORCED_UNLOCK = "admin_forced_unlock"
 
 
 class AuditLevel(str, Enum):

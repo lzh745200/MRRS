@@ -184,10 +184,13 @@ class LockoutService:
     def unlock_expired(
         self, db: Session, admin_username: str = "admin"
     ) -> int:
-        """解锁所有锁定已过期的账户。
+        """清理已过期锁，并强制解锁指定的启动管理员账户。
 
-        用于应用启动时自动清理过期的锁定记录。
-        admin 账户强制解锁（单机版误锁后无法远程解锁）。
+        单机版没有远程管理员可以解锁，启动时必须保证：
+        - admin 即使锁定未过期也强制解锁，置 ``must_change_password``，
+          并写 ``admin_forced_unlock`` 审计（原锁定截止时间、失败次数、启动时间、
+          执行来源）；
+        - 其他账户只清理已过期锁，未过期的锁继续生效。
 
         Args:
             db: 数据库会话
@@ -201,9 +204,37 @@ class LockoutService:
 
         now = datetime.now(timezone.utc)
         unlocked_count = 0
+        admin_audit: Optional[tuple[int, str, dict]] = None
 
-        # 1. 解锁所有过期锁定
+        # 1. admin 强制解锁（先处理并排除出通用查询，避免 autoflush=False 下重复计数）
+        admin_stmt = select(User).where(
+            User.username == admin_username,
+            User.locked_until.isnot(None),
+        )
+        admin_user = db.execute(admin_stmt).scalar_one_or_none()
+        if admin_user:
+            # 查询条件已限定 locked_until IS NOT NULL，此处必为非空时间
+            original_locked_until = admin_user.locked_until
+            failed_count_before = admin_user.failed_login_count or 0
+            admin_user.locked_until = None
+            admin_user.failed_login_count = 0
+            admin_user.must_change_password = True
+            unlocked_count += 1
+            admin_audit = (
+                admin_user.id,
+                admin_user.username,
+                {
+                    "original_locked_until": original_locked_until.isoformat(),
+                    "failed_login_count": failed_count_before,
+                    "startup_time": now.isoformat(),
+                    "source": "startup_seed",
+                },
+            )
+            logger.info("admin 账户强制解锁（单机版误锁保护）；已要求下次登录修改密码")
+
+        # 2. 解锁所有过期锁定（不包括已在上面强制解锁的 admin）
         stmt = select(User).where(
+            User.username != admin_username,
             User.locked_until.isnot(None),
             User.locked_until <= now,
         )
@@ -213,21 +244,23 @@ class LockoutService:
             unlocked_count += 1
             logger.info("启动时解锁过期账户: user=%s", user.username)
 
-        # 2. admin 强制解锁
-        admin_stmt = select(User).where(
-            User.username == admin_username,
-            User.locked_until.isnot(None),
-        )
-        admin_user = db.execute(admin_stmt).scalar_one_or_none()
-        if admin_user:
-            admin_user.locked_until = None
-            admin_user.failed_login_count = 0
-            unlocked_count += 1
-            logger.info("admin 账户强制解锁（单机版误锁保护）")
-
         if unlocked_count > 0:
             safe_commit(db)
             logger.info("共解锁 %d 个账户", unlocked_count)
+
+        if admin_audit is not None:
+            audit_user_id, audit_username, audit_details = admin_audit
+            from app.utils.audit_logger import AuditAction, AuditLevel, AuditLogger
+
+            AuditLogger.log_safely(
+                action=AuditAction.ADMIN_FORCED_UNLOCK,
+                user_id=audit_user_id,
+                username=audit_username,
+                resource_type="user",
+                resource_id=str(audit_user_id),
+                details=audit_details,
+                level=AuditLevel.WARNING,
+            )
 
         return unlocked_count
 

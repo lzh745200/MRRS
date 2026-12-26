@@ -16,15 +16,16 @@ DEFAULT_ADMIN_USERNAME = (
 
 
 def _seed_default_admin():
-    """确保默认管理员账户存在，并在启动时解锁所有被锁定的用户账户。
+    """确保默认管理员账户存在，并执行启动期账户锁定清理。
 
     首次启动时使用 DEFAULT_ADMIN_PASSWORD 环境变量；未设置时使用出厂默认
     密码 zgcZGC733035#（安装包开箱即用）。must_change_password=True 强制首次
     登录修改密码。
 
-    离线单机系统没有远程管理员可以手动解锁账户，因此每次启动时
-    自动重置所有用户的锁定状态，确保用户不会因上次会话的失败尝试
-    而被永久锁定。运行期间的锁定机制仍然正常生效。
+    离线单机系统没有远程管理员可以手动解锁账户：每次启动清理其他账户的
+    已过期锁，并仅对默认 admin 强制解锁（即使锁未过期），同时写审计并
+    置 must_change_password=True。其他账户未过期的锁继续生效；运行期间的
+    锁定机制仍正常。
     """
     from app.core.database import SessionLocal
     from app.models.user import User

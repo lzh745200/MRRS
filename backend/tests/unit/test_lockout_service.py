@@ -348,6 +348,11 @@ class TestClear:
 
 
 class TestUnlockExpired:
+    @pytest.fixture(autouse=True)
+    def _mock_unlock_audit(self):
+        with patch("app.utils.audit_logger.AuditLogger.log") as mock_log:
+            yield mock_log
+
     def test_no_locked_users_returns_zero(self, svc_default, db_session):
         """无锁定用户 → 返回 0。"""
         _make_user(db_session, username="active1", locked_until=None)
@@ -384,8 +389,8 @@ class TestUnlockExpired:
         db_session.refresh(u)
         assert u.locked_until is not None  # 仍锁定
 
-    def test_admin_force_unlocked(self, svc_default, db_session):
-        """admin 账户即使锁定未过期也强制解锁。"""
+    def test_admin_force_unlocked(self, svc_default, db_session, _mock_unlock_audit):
+        """admin 账户即使锁定未过期也强制解锁，并写审计、要求首登改密。"""
         future = datetime.now(timezone.utc) + timedelta(minutes=30)
         admin = _make_user(
             db_session,
@@ -393,11 +398,26 @@ class TestUnlockExpired:
             locked_until=future,
             failed_login_count=5,
         )
+        original_locked_until = admin.locked_until.isoformat()
         count = svc_default.unlock_expired(db_session)
         assert count == 1
         db_session.refresh(admin)
         assert admin.locked_until is None
         assert admin.failed_login_count == 0
+        assert admin.must_change_password is True
+
+        _mock_unlock_audit.assert_called_once()
+        call = _mock_unlock_audit.call_args
+        assert call.kwargs["action"].value == "admin_forced_unlock"
+        assert call.kwargs["user_id"] == admin.id
+        assert call.kwargs["username"] == "admin"
+        assert call.kwargs["resource_type"] == "user"
+        assert call.kwargs["level"].value == "warning"
+        details = call.kwargs["details"]
+        assert details["original_locked_until"] == original_locked_until
+        assert details["failed_login_count"] == 5
+        assert details["source"] == "startup_seed"
+        assert datetime.fromisoformat(details["startup_time"])
 
     def test_admin_and_expired_user_both_unlocked(self, svc_default, db_session):
         """admin + 普通过期账户同时存在 → 都解锁，返回 2。"""
@@ -460,17 +480,8 @@ class TestUnlockExpired:
             assert u.locked_until is None
             assert u.failed_login_count == 0
 
-    def test_expired_admin_unlocked_in_loop_and_admin_branch(self, svc_default, db_session):
-        """admin 锁定已过期 → 在 step1 过期循环中被解锁。
-
-        由于测试 fixture 使用 ``autoflush=False``，step1 的 ORM 修改
-        (``user.locked_until = None``) 不会立即同步到 DB，
-        step2 的 ``User.locked_until.isnot(None)`` 查询仍命中 admin，
-        因此 admin 被重复计数。最终 admin.locked_until 为 None。
-
-        生产环境（autoflush=True）中 step1 修改会自动 flush，
-        step2 查询不会再命中 admin，仅计数 1 次。
-        """
+    def test_expired_admin_unlocked_once(self, svc_default, db_session):
+        """admin 锁定已过期 → 仅按强制解锁分支计数一次（autoflush=False 下也不重复）。"""
         past = datetime.now(timezone.utc) - timedelta(minutes=5)
         admin = _make_user(
             db_session,
@@ -479,11 +490,11 @@ class TestUnlockExpired:
             failed_login_count=5,
         )
         count = svc_default.unlock_expired(db_session)
-        # autoflush=False: step1 + step2 均计数 admin
-        assert count == 2
+        assert count == 1
         db_session.refresh(admin)
         assert admin.locked_until is None
         assert admin.failed_login_count == 0
+        assert admin.must_change_password is True
 
 
 # ---------------------------------------------------------------------------
