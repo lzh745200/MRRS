@@ -282,7 +282,7 @@ def test_authorization_catalog_and_can_issue_routes(client, api_env):
         assert catalog.status_code == 200, catalog.text
         data = catalog.json()["data"]
         assert len(data["pages"]) == 54
-        assert len(data["modules"]) == 32
+        assert len(data["modules"]) == 33  # 含 B4 新增 units 模块
         assert data["catalog_version"]
 
         status = client.get("/api/v1/account-packages/can-issue")

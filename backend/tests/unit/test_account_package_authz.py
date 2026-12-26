@@ -33,7 +33,7 @@ def test_catalog_shape_and_modules_are_known() -> None:
     assert len(catalog["sections"]) == 8
     assert [s["key"] for s in catalog["sections"]][-1] == "module-grants"
     assert len(catalog["pages"]) == 54
-    assert len(catalog["modules"]) == 32
+    assert len(catalog["modules"]) == 33  # 含 B4 新增 units 模块
     assert len(catalog["catalog_version"]) == 64
 
     pages = {page["key"]: page for page in catalog["pages"]}

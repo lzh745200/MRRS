@@ -19,7 +19,7 @@ import pytest
 
 PKG = "app.api.v1"
 
-EXPECTED_BUSINESS_MODULE_COUNT = 51  # v1.18.50：+account_package；W27 起含 51 个
+EXPECTED_BUSINESS_MODULE_COUNT = 53  # v1.19.14（B4）：+center、+unit；此前 51
 
 
 def _fresh_pkg():
