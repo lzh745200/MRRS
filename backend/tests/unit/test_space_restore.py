@@ -15,7 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 import app.models
@@ -996,6 +996,76 @@ def test_validation_helpers_edges(env, monkeypatch):
         svc._migrate_staging_database(old_db)
     assert ei.value.code == "BACKUP_SCHEMA_UNSUPPORTED"
     monkeypatch.setattr(ScriptDirectory, "from_config", original_from_config)
+
+
+def test_verify_restored_audit_v2_chain(tmp_path):
+    from app.core.audit_v2 import append_audit_v2
+    from app.models.audit_v2 import AuditLogV2
+
+    empty_db = tmp_path / "audit-empty.sqlite"
+    empty_engine = create_engine(f"sqlite:///{empty_db.as_posix()}")
+    AuditLogV2.__table__.create(empty_engine)
+    empty_engine.dispose()
+    svc._verify_restored_audit_v2_chain(empty_db)
+
+    # 缺表/读库异常 → 映射为 BACKUP_AUDIT_CHAIN_BROKEN（不落通用 RESTORE_FAILED）
+    no_table_db = tmp_path / "audit-no-table.sqlite"
+    raw = sqlite3.connect(str(no_table_db))
+    try:
+        raw.execute("CREATE TABLE users (id INTEGER PRIMARY KEY)")
+        raw.commit()
+    finally:
+        raw.close()
+    with pytest.raises(svc.SpaceRestoreError) as no_table_err:
+        svc._verify_restored_audit_v2_chain(no_table_db)
+    assert no_table_err.value.code == "BACKUP_AUDIT_CHAIN_BROKEN"
+
+    ok_db = tmp_path / "audit-ok.sqlite"
+    ok_engine = create_engine(f"sqlite:///{ok_db.as_posix()}")
+    AuditLogV2.__table__.create(ok_engine)
+    Session = sessionmaker(bind=ok_engine, expire_on_commit=False)
+    with Session() as db:
+        append_audit_v2(action="login", session=db, user_id=1, username="admin")
+    ok_engine.dispose()
+    svc._verify_restored_audit_v2_chain(ok_db)
+
+    tampered_db = tmp_path / "audit-tampered.sqlite"
+    tampered_engine = create_engine(f"sqlite:///{tampered_db.as_posix()}")
+    AuditLogV2.__table__.create(tampered_engine)
+    TamperedSession = sessionmaker(bind=tampered_engine, expire_on_commit=False)
+    with TamperedSession() as db:
+        append_audit_v2(action="login", session=db, user_id=1, username="admin")
+        db.execute(AuditLogV2.__table__.update().values(action="tampered"))
+        db.commit()
+    tampered_engine.dispose()
+    with pytest.raises(svc.SpaceRestoreError) as ei:
+        svc._verify_restored_audit_v2_chain(tampered_db)
+    assert ei.value.code == "BACKUP_AUDIT_CHAIN_BROKEN"
+
+    # 真实库带 BEFORE UPDATE 触发器（audit_v2 TRIGGER_SQL）；高权限直接改库需先删触发器，
+    # 删触发后再篡改仍必须被哈希链校验发现。
+    from app.core.audit_v2 import TRIGGER_SQL
+
+    trigger_db = tmp_path / "audit-trigger-tampered.sqlite"
+    trigger_engine = create_engine(f"sqlite:///{trigger_db.as_posix()}")
+    AuditLogV2.__table__.create(trigger_engine)
+    TriggerSession = sessionmaker(bind=trigger_engine, expire_on_commit=False)
+    with TriggerSession() as db:
+        append_audit_v2(action="login", session=db, user_id=1, username="admin")
+        for trigger_name, trigger_sql in TRIGGER_SQL:
+            db.execute(text(trigger_sql))
+        db.commit()
+        with pytest.raises(Exception):
+            db.execute(AuditLogV2.__table__.update().values(action="tampered"))
+        db.rollback()
+        for trigger_name, _trigger_sql in TRIGGER_SQL:
+            db.execute(text(f"DROP TRIGGER IF EXISTS {trigger_name}"))
+        db.execute(AuditLogV2.__table__.update().values(action="tampered"))
+        db.commit()
+    trigger_engine.dispose()
+    with pytest.raises(svc.SpaceRestoreError) as trigger_err:
+        svc._verify_restored_audit_v2_chain(trigger_db)
+    assert trigger_err.value.code == "BACKUP_AUDIT_CHAIN_BROKEN"
 
 
 def test_snapshot_control_and_missing_upload(env, monkeypatch):

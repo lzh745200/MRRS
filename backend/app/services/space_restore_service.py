@@ -35,7 +35,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional, cast
 
-from sqlalchemy import delete, update
+from sqlalchemy import create_engine, delete, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -108,6 +108,7 @@ ERROR_MESSAGES: dict[str, str] = {
     "BACKUP_ENCRYPTED": "备份文件已加密，请提供备份解密密码",
     "BACKUP_PASSWORD_INVALID": "备份解密失败，请检查解密密码或备份文件是否损坏",
     "BACKUP_INTEGRITY_FAILED": "备份数据库完整性校验失败，无法恢复",
+    "BACKUP_AUDIT_CHAIN_BROKEN": "备份中的审计哈希链校验失败，无法恢复为新空间",
     "BACKUP_SCHEMA_UNSUPPORTED": "备份数据库版本与当前程序不兼容，无法恢复为新空间",
     "BACKUP_PII_KEY_MISSING": "备份缺少个人信息加密密钥信息，旧版本备份无法恢复为新空间",
     "BACKUP_PII_KEY_MISMATCH": "备份中的个人信息加密密钥校验不一致，无法恢复为新空间",
@@ -898,6 +899,34 @@ def _check_sqlite_integrity(db_path: Path) -> None:
         raise SpaceRestoreError("BACKUP_INTEGRITY_FAILED", None, 400) from None
 
 
+def _verify_restored_audit_v2_chain(db_path: Path) -> None:
+    """恢复切换前校验新审计哈希链（流式读取，避免大表全量入内存）。
+
+    读取/缺表等异常统一映射为 ``BACKUP_AUDIT_CHAIN_BROKEN``（fail-closed），
+    不把底层数据库异常泄漏成通用 ``RESTORE_FAILED``。
+    """
+    from app.core.audit_v2 import verify_chain
+    from app.models.audit_v2 import AuditLogV2
+
+    engine = create_engine(f"sqlite:///{db_path.as_posix()}")
+    try:
+        with Session(engine) as check_session:
+            statement = (
+                select(AuditLogV2)
+                .order_by(AuditLogV2.id.asc())
+                .execution_options(yield_per=500)
+            )
+            rows = check_session.execute(statement).scalars()
+            ok, _broken_id = verify_chain(rows)
+    except (SQLAlchemyError, sqlite3.DatabaseError, OSError):
+        logger.warning("恢复前审计哈希链读取失败: %s", db_path, exc_info=True)
+        raise SpaceRestoreError("BACKUP_AUDIT_CHAIN_BROKEN", None, 400) from None
+    finally:
+        engine.dispose()
+    if not ok:
+        raise SpaceRestoreError("BACKUP_AUDIT_CHAIN_BROKEN", None, 400)
+
+
 def _read_schema_revision(db_path: Path) -> Optional[str]:
     try:
         conn = sqlite3.connect(str(db_path), timeout=30)
@@ -1173,6 +1202,7 @@ def _run_validation(
         _check_sqlite_integrity(db_path)
         schema_revision = _migrate_staging_database(db_path)
         _check_sqlite_integrity(db_path)
+        _verify_restored_audit_v2_chain(db_path)
 
         info = _read_backup_info(extract)
         pii_fingerprint = _install_pii_key(info, stage_dir)
