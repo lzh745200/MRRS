@@ -5,7 +5,7 @@
 ![Version](https://img.shields.io/badge/version-1.19.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20ARM64-orange)
-![Tests](https://img.shields.io/badge/tests-24%2C922-brightgreen)
+![Tests](https://img.shields.io/badge/tests-24%2C926-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
 
 ## 本版亮点（v1.19.13）
@@ -14,7 +14,7 @@
 - 🔎 **恢复前只读预检**：仅本地超管或持有效预授权的账号可调用，只返回「备份可用 / 是否加密 / PII 密钥是否有效」三个布尔提示，不接收口令、不写库、不建作业、不记录口令或比对结果。
 - 🧯 **失败回滚兜底**：恢复补偿与失败收尾的审计写入改为 best-effort，审计通道故障不再让作业卡住或留下半成品空间；复制暂存失败自动清理暂存目录。
 - 📝 **文案与引导统一**：旧覆盖式恢复两个 403 入口提示统一；恢复页须知与登录后首用引导明确跨机无密钥旧包不承诺解密，备份步骤指向「数据空间 → 恢复为新空间」。
-- 🧪 后端 **17,127** / 前端 **355 files / 7,795 tests** / Electron **24** 全绿；静态门禁全部通过。详见 `CHANGELOG.md` 的 1.19.13 段与发布说明。
+- 🧪 后端 **17,131** / 前端 **355 files / 7,795 tests** / Electron **24** 全绿；静态门禁全部通过。详见 `CHANGELOG.md` 的 1.19.13 段与发布说明。
 
 ## 历史亮点（v1.19.12）
 
@@ -465,7 +465,7 @@
 
 | 指标 | 结果 |
 |------|------|
-| 后端测试 | **17,127 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
+| 后端测试 | **17,131 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
 | 前端测试 | **7,795 passed**（355 个 `.test.ts`），0 失败 |
 | 后端覆盖率 | **100%**（可覆盖集口径，门禁 `backend/.coveragerc` fail_under=100） |
 | 分支覆盖 | **100%**（`.coveragerc` `branch=True` 严格门禁 + 棘轮基线 100.0） |
@@ -576,7 +576,7 @@ cd frontend && npm install && npm run dev
 
 | 测试类型 | 工具 | 数量 | 覆盖范围 |
 |---------|------|------|---------|
-| 后端测试（全量） | pytest | 17,127（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
+| 后端测试（全量） | pytest | 17,131（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
 | 后端集成测试 | pytest | 8 套 | Auth/Users/Policies/Search/Audit/API |
 | 后端安全测试 | pytest | 3 套 | Data Isolation/Audit/Retry |
 | 前端单元测试 | Vitest | 7,795（355 文件） | API/Store/Component/Composable/Utils |
