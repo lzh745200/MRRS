@@ -553,6 +553,41 @@ class BackupService:
             logger.debug("读取备份 schema revision 失败", exc_info=True)
             return None
 
+    def _add_uploads_to_zip(self, zipf: zipfile.ZipFile) -> List[Dict]:
+        """把 uploads 写入 zip，并返回清单项列表（跳过不安全路径）。"""
+        from app.core.data_manifest import build_upload_entry
+
+        entries: List[Dict] = []
+        if not os.path.exists(self.uploads_dir):
+            return entries
+        for root, dirs, files in os.walk(self.uploads_dir):
+            for file in files:
+                file_path = os.path.join(root, file)
+                # 验证路径安全性，防止路径遍历攻击
+                if not self._validate_path(file_path):
+                    logger.warning(f"跳过不安全的路径: {file_path}")
+                    continue
+                rel_path = os.path.relpath(file_path, self.uploads_dir)
+                zipf.write(file_path, os.path.join("uploads", rel_path))
+                entries.append(build_upload_entry(rel_path, Path(file_path)))
+        return entries
+
+    def _build_data_manifest(self, source_path: Optional[str], upload_entries: List[Dict]) -> Dict:
+        """生成写进 backup_info 的数据清单（DB 摘要 + uploads 清单）。"""
+        from app.core.data_manifest import compute_db_manifest, finalize_uploads_manifest
+
+        db_manifest = None
+        if source_path:
+            try:
+                db_manifest = compute_db_manifest(source_path)
+            except sqlite3.DatabaseError as exc:
+                logger.warning("备份数据清单计算失败（非 SQLite 载荷，交由恢复性校验拦截）: %s", exc)
+        return {
+            "format": 1,
+            "db": db_manifest,
+            "uploads": finalize_uploads_manifest(upload_entries),
+        }
+
     def _write_backup_zip(
         self, backup_file_path: str, snapshot_path: Optional[str],
         timestamp: str, description: str, include_uploads: bool,
@@ -565,27 +600,21 @@ class BackupService:
         清理快照，行为与原实现一致。
         """
         part_path = backup_file_path + ".part"
+        manifest_source = None
         try:
             with zipfile.ZipFile(part_path, "w", zipfile.ZIP_DEFLATED) as zipf:
                 # 备份数据库（优先一致性快照，回退主库文件）
                 if snapshot_path and os.path.exists(snapshot_path):
                     zipf.write(snapshot_path, "data/rural_revitalization.db")
+                    manifest_source = snapshot_path
                 elif os.path.exists(self.database_path):
                     zipf.write(self.database_path, "data/rural_revitalization.db")
+                    manifest_source = self.database_path
 
-                # 备份上传文件
-                if include_uploads and os.path.exists(self.uploads_dir):
-                    for root, dirs, files in os.walk(self.uploads_dir):
-                        for file in files:
-                            file_path = os.path.join(root, file)
-
-                            # 验证路径安全性，防止路径遍历攻击
-                            if not self._validate_path(file_path):
-                                logger.warning(f"跳过不安全的路径: {file_path}")
-                                continue
-
-                            arcname = os.path.join("uploads", os.path.relpath(file_path, self.uploads_dir))
-                            zipf.write(file_path, arcname)
+                upload_entries = (
+                    self._add_uploads_to_zip(zipf) if include_uploads else []
+                )
+                data_manifest = self._build_data_manifest(manifest_source, upload_entries)
 
                 # 添加备份信息
                 backup_info = {
@@ -597,6 +626,7 @@ class BackupService:
                     "include_uploads": include_uploads,
                     "database_included": os.path.exists(self.database_path),
                     "created_at": datetime.now().isoformat(),
+                    "data_manifest": data_manifest,
                 }
                 # PII 密钥指纹：跨机/重装后判断"备份里的密文还能不能解"。
                 # 只写指纹（16 位十六进制），绝不写密钥材料本身；读不到指纹时

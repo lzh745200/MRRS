@@ -134,7 +134,7 @@ def _load_persisted_status() -> None:
 
 
 def _verify_restored_db(db_path: str) -> Dict[str, Any]:
-    """对还原库执行 integrity_check + foreign_key_check + 全表行数核对。校验失败抛异常。"""
+    """对还原库执行 integrity_check + foreign_key_check + 全表行数/摘要清单计算。"""
     conn = sqlite3.connect(db_path)
     try:
         result = conn.execute("PRAGMA integrity_check").fetchone()[0]
@@ -143,23 +143,57 @@ def _verify_restored_db(db_path: str) -> Dict[str, Any]:
         fk_violations = conn.execute("PRAGMA foreign_key_check").fetchall()
         if fk_violations:
             raise sqlite3.DatabaseError(f"foreign_key_check: {len(fk_violations)} violations")
-        tables = [
-            row[0]
-            for row in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
-            ).fetchall()
-        ]
-        total_rows = 0
-        for table in tables:
-            quoted = '"' + str(table).replace('"', '""') + '"'
-            # 表名来自 sqlite_master 自身枚举并已双引号转义，非外部输入。
-            count = conn.execute(f"SELECT COUNT(*) FROM {quoted}").fetchone()[0]  # nosec B608
-            total_rows += int(count or 0)
-            if table in _DRILL_SAMPLE_TABLES:
-                logger.info("恢复演练抽查: %s → %d 行", table, count)
-        return {"tables_checked": len(tables), "total_rows": total_rows}
     finally:
         conn.close()
+    from app.core.data_manifest import compute_db_manifest
+
+    manifest = compute_db_manifest(db_path)
+    for table in sorted(manifest["tables"]):
+        if table in _DRILL_SAMPLE_TABLES:
+            logger.info("恢复演练抽查: %s → %d 行", table, manifest["tables"][table]["rows"])
+    return {
+        "tables_checked": len(manifest["tables"]),
+        "total_rows": manifest["total_rows"],
+        "manifest": manifest,
+    }
+
+
+def _verify_manifest(zf, actual_db_manifest: Dict[str, Any], manifest: Dict[str, Any]) -> None:
+    """按 backup_info.data_manifest 核对还原库逐表摘要与 uploads 清单；不一致抛异常。"""
+    from app.core.data_manifest import (
+        compare_db_manifests,
+        compare_uploads_manifests,
+        uploads_manifest_from_zip,
+    )
+
+    failures = []
+    expected_db = manifest.get("db")
+    if expected_db:
+        failures.extend(compare_db_manifests(expected_db, actual_db_manifest))
+    expected_uploads = manifest.get("uploads")
+    if expected_uploads is not None:
+        failures.extend(compare_uploads_manifests(expected_uploads, uploads_manifest_from_zip(zf)))
+    if failures:
+        raise sqlite3.DatabaseError("数据清单对账失败: " + "; ".join(failures[:3]))
+
+
+def _resolve_drill_backup_dir(backup_dir: Optional[str]) -> str:
+    """解析演练用备份目录：显式参数 → 配置 backup_target_dir → 默认备份目录。"""
+    if backup_dir is not None:
+        return backup_dir
+    # 与 auto_backup_job 同口径：优先使用配置的外部备份目标目录
+    try:
+        from app.services.system_config_service import get_config
+
+        configured = (get_config("backup_target_dir", "") or "").strip()
+    except Exception as exc:  # noqa: BLE001 - 兜底但必须留痕
+        logger.warning('run_restore_drill 兜底失败（已降级）: %s', exc, exc_info=True)
+        configured = ""
+    if configured and os.path.isdir(configured):
+        return configured
+    from app.utils.paths import get_backup_path
+
+    return str(get_backup_path())
 
 
 def run_restore_drill(db=None, backup_dir: Optional[str] = None) -> Dict[str, Any]:
@@ -172,21 +206,7 @@ def run_restore_drill(db=None, backup_dir: Optional[str] = None) -> Dict[str, An
     Returns:
         :data:`RESTORE_DRILL_STATUS` 的快照（含本次演练结论）。
     """
-    if backup_dir is None:
-        # 与 auto_backup_job 同口径：优先使用配置的外部备份目标目录
-        try:
-            from app.services.system_config_service import get_config
-
-            configured = (get_config("backup_target_dir", "") or "").strip()
-        except Exception as exc:  # noqa: BLE001 - 兜底但必须留痕
-            logger.warning('run_restore_drill 兜底失败（已降级）: %s', exc, exc_info=True)
-            configured = ""
-        if configured and os.path.isdir(configured):
-            backup_dir = configured
-        else:
-            from app.utils.paths import get_backup_path
-
-            backup_dir = str(get_backup_path())
+    backup_dir = _resolve_drill_backup_dir(backup_dir)
 
     backup_file = _latest_backup_file(backup_dir)
     if not backup_file:
@@ -218,9 +238,12 @@ def run_restore_drill(db=None, backup_dir: Optional[str] = None) -> Dict[str, An
             source_path = decrypted_path
 
         with zipfile.ZipFile(source_path, "r") as zf:
+            from app.core.data_manifest import read_backup_manifest
+
             names = zf.namelist()
             if _DB_MEMBER not in names:
                 raise FileNotFoundError(f"备份包缺少 {_DB_MEMBER}")
+            manifest = read_backup_manifest(zf)
             try:
                 zf.extract(_DB_MEMBER, drill_dir)
             except RuntimeError as exc:
@@ -237,6 +260,8 @@ def run_restore_drill(db=None, backup_dir: Optional[str] = None) -> Dict[str, An
 
             restored_db = os.path.join(drill_dir, _DB_MEMBER.replace("/", os.sep))
             detail = _verify_restored_db(restored_db)
+            if manifest is not None:
+                _verify_manifest(zf, detail["manifest"], manifest)
             status = "ok_encrypted" if was_encrypted else "ok"
             _update_status(status, backup_file, None, detail["tables_checked"])
             logger.info(
