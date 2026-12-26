@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-26T11:47:56+00:00",
+  "generated_at": "2026-12-26T12:57:40+00:00",
   "description": "F1-F12 账号开通包零影响冻结基线；仅 F9 组织通行码白名单允许定向 diff，基线更新必须记录评审原因",
   "entries": {
     "F1.ACCOUNT_PACKAGE_ROLES": {
@@ -41,7 +41,7 @@
     "F4.write_route_map": {
       "path": "backend/app/core/write_route_map.py",
       "symbol": null,
-      "sha256": "bd633426477cbef729b12f1ad80861c8371dba43341977a5302a32dd54fb452b",
+      "sha256": "96de1293faef02454aa7f6913b7b0b5fb3edbf95afe25eea6a5e246b2e8928fe",
       "allow_diff": false,
       "reason": ""
     },
@@ -212,10 +212,10 @@
       "data",
       "system"
     ],
-    "catalog_version": "552ec4b040bf522af6c9be895e51f8352a4a08f8de4da41fb87bcec37415eb31",
-    "module_count": 32,
-    "module_rule_count": 82,
-    "module_rule_keys_sha256": "431b980cf3814261992b963300fc7b3a83430bb2dd3ea6f836e98f2957d3085b"
+    "catalog_version": "37fee00c0ff14fb00632152871e9a8205091cf40845b806cafff47f9c835a3ba",
+    "module_count": 33,
+    "module_rule_count": 84,
+    "module_rule_keys_sha256": "d140724878fbd48180a23cb10e88fff7eec997016b26c94f940105568382faa6"
   },
   "review_records": [
     {
@@ -275,6 +275,13 @@
       "reason": "B4: users 增加可空 principal_type/unit_id 列，不改变账号包导出/导入字段与兼容行为",
       "changed_entries": [
         "F10.users_model"
+      ]
+    },
+    {
+      "at": "2026-12-26T12:57:40+00:00",
+      "reason": "B4: write_route_map 新增 /api/v1/center、/api/v1/unit 归属 units 模块（新边界路由，不改账号包字段与行为）",
+      "changed_entries": [
+        "F4.write_route_map"
       ]
     }
   ]

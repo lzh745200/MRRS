@@ -1,0 +1,123 @@
+"""汇总中心端（B4）：单位注册与查询。
+
+- 仅 ``principal_type == center_admin`` 可访问（旧账号/超管不因角色放行）；
+- 新边界只读写 ``units`` 表，不读写旧 ``organizations``；
+- 新主体访问 legacy 路由由 ``compat_boundary`` 在鉴权链统一 403。
+"""
+
+from typing import Optional, cast
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.api.v1.deps import require_action
+from app.core.compat_boundary import require_center_principal
+from app.core.database import get_db
+from app.core.response import ok_list, success_response
+from app.core.security import get_current_user
+from app.core.transaction import safe_commit
+from app.models.unit import Unit
+from app.utils.audit_logger import AuditAction, log_audit
+
+router = APIRouter(prefix="/center", tags=["汇总中心"])
+
+
+class UnitCreateRequest(BaseModel):
+    """新建单位请求体（unit_code 创建后不可变）。"""
+
+    unit_code: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    name: str = Field(..., min_length=1, max_length=200)
+    unit_type: str = Field(..., pattern=r"^(center|grassroots)$")
+    parent_id: Optional[int] = None
+    legacy_organization_id: Optional[int] = None
+
+
+@router.get("/units", dependencies=[Depends(require_action("units:read", module="units"))])
+async def list_units(
+    unit_type: Optional[str] = None,
+    status: Optional[str] = None,
+    keyword: Optional[str] = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """分页查询单位主档（按 unit_code / name 关键字过滤）。"""
+    require_center_principal(current_user)
+
+    query = db.query(Unit)
+    if unit_type:
+        query = query.filter(Unit.unit_type == unit_type)
+    if status:
+        query = query.filter(Unit.status == status)
+    if keyword:
+        like = f"%{keyword}%"
+        query = query.filter((Unit.unit_code.like(like)) | (Unit.name.like(like)))
+    total = query.count()
+    rows = query.order_by(Unit.id.asc()).offset((page - 1) * page_size).limit(page_size).all()
+    return ok_list([row.to_dict() for row in rows], total, page, page_size)
+
+
+@router.post("/units", dependencies=[Depends(require_action("units:write", module="units"))])
+async def create_unit(
+    payload: UnitCreateRequest,
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """登记新单位（单位编码唯一；汇总中心不可挂上级；基层可挂到汇总中心）。"""
+    require_center_principal(current_user)
+
+    if db.query(Unit).filter(Unit.unit_code == payload.unit_code).first():
+        raise HTTPException(status_code=409, detail="单位编码已存在")
+    if payload.parent_id is not None:
+        parent = db.query(Unit).filter(Unit.id == payload.parent_id).first()
+        if parent is None:
+            raise HTTPException(status_code=404, detail="上级单位不存在")
+        if parent.unit_type != "center":
+            raise HTTPException(status_code=400, detail="上级单位必须为汇总中心")
+        if payload.unit_type != "grassroots":
+            raise HTTPException(status_code=400, detail="汇总中心不能指定上级单位")
+
+    unit = Unit(
+        unit_code=payload.unit_code,
+        name=payload.name,
+        unit_type=payload.unit_type,
+        parent_id=payload.parent_id,
+        legacy_organization_id=payload.legacy_organization_id,
+    )
+    db.add(unit)
+    try:
+        safe_commit(db)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="单位编码已存在")
+    db.refresh(unit)
+
+    log_audit(
+        cast(AuditAction, "unit_create"),
+        user_id=getattr(current_user, "id", None),
+        username=getattr(current_user, "username", None),
+        resource_type="unit",
+        resource_id=str(unit.id),
+        details={"unit_code": unit.unit_code, "unit_type": unit.unit_type},
+        principal_type="center_admin",
+        unit_code=unit.unit_code,
+    )
+    return success_response(unit.to_dict(), message="单位创建成功")
+
+
+@router.get("/units/{unit_id}", dependencies=[Depends(require_action("units:read", module="units"))])
+async def get_unit_detail(
+    unit_id: int,
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """查看单位详情。"""
+    require_center_principal(current_user)
+
+    unit = db.query(Unit).filter(Unit.id == unit_id).first()
+    if unit is None:
+        raise HTTPException(status_code=404, detail="单位不存在")
+    return success_response(unit.to_dict(), message="成功")

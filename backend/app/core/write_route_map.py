@@ -139,6 +139,9 @@ MODULE_RULES: tuple = (
     ("/api/v1/files", "media-library"),
     ("/api/v1/handover", "handover"),
     ("/api/v1/shutdown", "system-console-ops"),
+    # ── B4 新边界（中心/基层）：单位注册与本单位查询归属 units 模块 ──
+    ("/api/v1/center", "units"),
+    ("/api/v1/unit", "units"),
 )
 
 # 按前缀长度降序，保证更具体的规则优先命中

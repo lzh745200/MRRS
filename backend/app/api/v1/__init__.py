@@ -101,6 +101,8 @@ from app.api.v1 import (  # noqa: E402
     consumption,
     households,
     media,
+    center,
+    unit,
 )
 
 # ==================== 按序注册 ====================
@@ -140,6 +142,7 @@ _BUSINESS_MODULES = [
     subordinate_reports, files, permission_packs, pairing, donation,
     handover,
     consumption, households, media,
+    center, unit,
 ]
 
 for _mod in _BUSINESS_MODULES:

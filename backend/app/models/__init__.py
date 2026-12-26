@@ -92,6 +92,10 @@ _MODULE_MAP = {
     # W22（v1.14.0）：sentiment（舆情）模块已随需求移除，表由迁移 drop。
     # W18-P3-1（同批）：machine_code_permissions 亦未注册 —— 同属"新装缺表"。
     "MachineCodePermission": ".rbac",
+    # B4：中心/基层扁平单位（新边界只读 units；旧 organizations 不动）
+    "Unit": ".unit",
+    "UnitLegacyMap": ".unit",
+    "UnitGrant": ".unit",
 }
 
 import sys as _sys

@@ -104,3 +104,23 @@ def require_unit_scope(user, target_unit_id) -> None:
     own = getattr(user, "unit_id", None)
     if own is None or target_unit_id is None or str(own) != str(target_unit_id):
         raise HTTPException(status_code=403, detail="无权访问其他单位数据")
+
+
+def require_center_principal(user) -> None:
+    """``/center/*`` 路由级守卫：只认 ``principal_type == center_admin``。
+
+    旧账号（含超管/管理员）不因角色被放行——新端点的准入只看新主体类型，
+    ``is_admin`` 不构成旁路。
+    """
+    if get_principal_type(user) != "center_admin":
+        raise HTTPException(status_code=403, detail="仅汇总中心账号可访问该接口")
+
+
+def require_unit_principal(user) -> str:
+    """``/unit/*`` 路由级守卫：只认基层主体且必须已绑定单位；返回主体类型。"""
+    principal_type = get_principal_type(user)
+    if principal_type not in ("unit_admin", "filler"):
+        raise HTTPException(status_code=403, detail="仅基层单位账号可访问该接口")
+    if getattr(user, "unit_id", None) is None:
+        raise HTTPException(status_code=403, detail="当前账号未绑定单位")
+    return principal_type

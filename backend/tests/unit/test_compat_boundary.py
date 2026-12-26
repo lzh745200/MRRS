@@ -193,3 +193,23 @@ class TestGetCurrentUserIntegration:
         )
         result = await self._call(user, "/api/v1/supported-villages")
         assert result is user
+
+
+class TestPrincipalGuards:
+    def test_require_center_principal(self):
+        cb.require_center_principal(_user("center_admin"))
+        for user in (_user(), _user("unit_admin"), _user("filler")):
+            with pytest.raises(HTTPException) as exc:
+                cb.require_center_principal(user)
+            assert exc.value.status_code == 403
+
+    def test_require_unit_principal(self):
+        assert cb.require_unit_principal(_user("unit_admin", unit_id=10)) == "unit_admin"
+        assert cb.require_unit_principal(_user("filler", unit_id=10)) == "filler"
+        for user in (_user("center_admin", unit_id=10), _user()):
+            with pytest.raises(HTTPException) as exc:
+                cb.require_unit_principal(user)
+            assert exc.value.status_code == 403
+        with pytest.raises(HTTPException) as exc:
+            cb.require_unit_principal(_user("unit_admin", unit_id=None))
+        assert exc.value.status_code == 403
