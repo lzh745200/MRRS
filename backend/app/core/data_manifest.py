@@ -159,8 +159,10 @@ def compare_uploads_manifests(expected: Dict[str, Any], actual: Dict[str, Any]) 
 
 def read_backup_manifest(zf: Any) -> Optional[Dict[str, Any]]:
     """从备份 zip 的 backup_info.json 读取 data_manifest；缺失/非法返回 None。"""
+    from app.utils.upload_helper import read_zip_member
+
     try:
-        raw = zf.read("backup_info.json")
+        raw = read_zip_member(zf, "backup_info.json")
     except KeyError:
         return None
     try:
