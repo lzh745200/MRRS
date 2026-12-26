@@ -26,6 +26,8 @@ export interface AuthData {
     must_change_password?: boolean
     is_superuser?: boolean
     permission_pack_id?: number | null
+    principal_type?: string | null
+    unit_id?: number | null
   }
   refreshToken?: string
 }

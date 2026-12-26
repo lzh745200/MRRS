@@ -143,6 +143,15 @@ vi.mock('@/views/system/GrantImport.vue', () => ({
   default: { name: 'GrantImportCoverageStub' },
 }))
 
+// 中心/基层单位独立页（B4）：专属测试 tests/unit/views/units/*.test.ts 深挂载全部分支；
+// 此处仅桩替换避免 fnMap 分片合并错位，懒加载函数本体仍被执行。
+vi.mock('@/views/units/CenterUnits.vue', () => ({
+  default: { name: 'CenterUnitsCoverageStub' },
+}))
+vi.mock('@/views/units/UnitMe.vue', () => ({
+  default: { name: 'UnitMeCoverageStub' },
+}))
+
 import router, { routes } from '@/router'
 
 // ==================== Helpers ====================

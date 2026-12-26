@@ -10,6 +10,13 @@ const whiteList = ['/login', '/forgot-password']
 // 强制改密期间允许访问的路由
 const changePasswordWhitelist = ['/change-password', '/logout']
 
+// B4 新主体（中心/基层）：各自独立页面的登录落地路由；其余路由一律收口到该页
+const NEW_PRINCIPAL_LANDING: Record<string, string> = {
+  center_admin: '/center/units',
+  unit_admin: '/unit/me',
+  filler: '/unit/me',
+}
+
 /**
  * 读取锁屏标记（自动/手动锁屏置 '1'，登录成功后由 authStore.unlockSession 清除）。
  *
@@ -77,6 +84,19 @@ export const routeGuard = async (to: any, _from: any, next: any) => {
   const user = AuthStorage.getUser() as Record<string, any> | null
   if (user?.must_change_password === true && !changePasswordWhitelist.includes(to.path)) {
     next('/change-password')
+    return
+  }
+
+  // B4 新主体收口：只允许进入各自独立页与改密页，其余（含 /dashboard）重定向回落地页。
+  // 后端 compat_boundary 仍会对 legacy/跨端接口 403，此处只是前端导航收口。
+  const principalType = user?.principal_type as string | undefined
+  const principalLanding = principalType ? NEW_PRINCIPAL_LANDING[principalType] : undefined
+  if (principalLanding) {
+    if (to.path !== principalLanding && to.path !== '/change-password') {
+      next(principalLanding)
+      return
+    }
+    next()
     return
   }
 

@@ -301,3 +301,48 @@ describe('强制改密（must_change_password）路由收口', () => {
     expect(next).not.toHaveBeenCalledWith('/403')
   })
 })
+
+describe('B4 新主体（中心/基层）路由收口', () => {
+  beforeEach(() => {
+    mockCanAccess.mockReset()
+    mockFetchMenus.mockReset()
+    mockGetToken.mockReturnValue('tok')
+    sessionStorage.clear()
+    localStorage.clear()
+  })
+
+  it('center_admin 访问 /dashboard → 重定向 /center/units', async () => {
+    mockGetUser.mockReturnValue({ role: 'user', principal_type: 'center_admin' })
+    const next = vi.fn()
+    await routeGuard({ meta: { menuKey: 'dashboard' }, path: '/dashboard' } as any, {} as any, next)
+    expect(next).toHaveBeenCalledWith('/center/units')
+  })
+
+  it('unit_admin 访问 legacy 路由 → 重定向 /unit/me', async () => {
+    mockGetUser.mockReturnValue({ role: 'user', principal_type: 'unit_admin' })
+    const next = vi.fn()
+    await routeGuard({ meta: { menuKey: 'audit' }, path: '/system/audit' } as any, {} as any, next)
+    expect(next).toHaveBeenCalledWith('/unit/me')
+  })
+
+  it('filler 访问自己的落地页 → 放行', async () => {
+    mockGetUser.mockReturnValue({ role: 'user', principal_type: 'filler' })
+    const next = vi.fn()
+    await routeGuard({ meta: {}, path: '/unit/me' } as any, {} as any, next)
+    expect(next).toHaveBeenCalledWith()
+  })
+
+  it('center_admin 访问 /change-password → 放行（允许改密）', async () => {
+    mockGetUser.mockReturnValue({ role: 'user', principal_type: 'center_admin' })
+    const next = vi.fn()
+    await routeGuard({ meta: {}, path: '/change-password' } as any, {} as any, next)
+    expect(next).toHaveBeenCalledWith()
+  })
+
+  it('未识别 principal_type 不进入新主体收口（按旧账号逻辑放行）', async () => {
+    mockGetUser.mockReturnValue({ role: 'user', principal_type: 'legacy' })
+    const next = vi.fn()
+    await routeGuard({ meta: {}, path: '/dashboard' } as any, {} as any, next)
+    expect(next).toHaveBeenCalledWith()
+  })
+})

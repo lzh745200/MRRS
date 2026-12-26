@@ -45,6 +45,19 @@ export const routes: RouteRecordRaw[] = [
     component: () => retryImport(() => import('@/views/bigscreen/BigScreen.vue')),
     meta: { menuKey: 'bigscreen', title: '汇报大屏' },
   },
+  // ── 中心/基层单位（B4 新主体独立全屏页，无旧导航栏）──
+  {
+    path: '/center/units',
+    name: 'CenterUnits',
+    component: () => retryImport(() => import('@/views/units/CenterUnits.vue')),
+    meta: { title: '单位管理' },
+  },
+  {
+    path: '/unit/me',
+    name: 'UnitMe',
+    component: () => retryImport(() => import('@/views/units/UnitMe.vue')),
+    meta: { title: '我的单位' },
+  },
   // ── 主布局（带侧边导航栏）──
   {
     path: '/',
