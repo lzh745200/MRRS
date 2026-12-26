@@ -118,7 +118,7 @@ def test_startup_stamp_aligns_missing_sync_version_columns(tmp_path, monkeypatch
             assert "sync_version" in _columns(engine, table), table
         with engine.connect() as conn:
             assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == (
-                "audit_v2_001"  # 当前 head（org_code_backfill_001 之后新增 audit_logs_v2）
+                "user_principal_001"  # 当前 head（audit_v2_001 之后新增 users.principal_type/unit_id）
             )
 
         session = sessionmaker(bind=engine)()

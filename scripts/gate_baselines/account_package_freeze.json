@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-25T14:54:17+00:00",
+  "generated_at": "2026-12-26T11:47:56+00:00",
   "description": "F1-F12 账号开通包零影响冻结基线；仅 F9 组织通行码白名单允许定向 diff，基线更新必须记录评审原因",
   "entries": {
     "F1.ACCOUNT_PACKAGE_ROLES": {
@@ -97,7 +97,7 @@
     "F10.users_model": {
       "path": "backend/app/models/user.py",
       "symbol": null,
-      "sha256": "789fb3a275d5a9a15406e3095e3a2a2cd7f1a638d5f0cfcf5eba245b8a76bc92",
+      "sha256": "9abbddd03b9e8631b440c54af6d4f654974d4a1824f0db417f1daa7d071260b2",
       "allow_diff": false,
       "reason": ""
     },
@@ -268,6 +268,13 @@
       "reason": "评审#14：write_route_map.READ_ONLY_POST_ROUTES 补齐查询/预检类只读 POST（报表筛选/钻取、分析对比与报表生成、对比图、AI 计算与推荐、健康完整性检查），不改变既有前缀规则与写模块映射",
       "changed_entries": [
         "F4.write_route_map"
+      ]
+    },
+    {
+      "at": "2026-12-26T11:47:56+00:00",
+      "reason": "B4: users 增加可空 principal_type/unit_id 列，不改变账号包导出/导入字段与兼容行为",
+      "changed_entries": [
+        "F10.users_model"
       ]
     }
   ]

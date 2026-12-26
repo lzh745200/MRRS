@@ -59,6 +59,11 @@ class User(Base):
         nullable=True,
         comment="所属组织ID",
     )
+    # B4 新主体字段：为空表示旧账号（兼容期按旧角色/旧组织口径运行）
+    principal_type = Column(
+        String(32), nullable=True, index=True, comment="新主体类型：center_admin/unit_admin/filler"
+    )
+    unit_id = Column(Integer, nullable=True, index=True, comment="新主体所属单位ID（旧账号为空）")
     data_scope = Column(
         String(20),
         default="org",

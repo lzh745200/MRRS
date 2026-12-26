@@ -4,12 +4,14 @@
 is_admin/is_superuser 不构成旁路、审计失败不改变拒绝结论、单位归属校验。
 """
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy.orm import Session
 
 from app.core import compat_boundary as cb
+from app.core import security as sec
 
 
 def _user(principal_type=None, **kwargs):
@@ -140,3 +142,54 @@ class TestUnitScope:
     def test_unit_principal_missing_own_unit_denied(self):
         with pytest.raises(HTTPException):
             cb.require_unit_scope(_user("filler"), 10)
+
+
+class TestGetCurrentUserIntegration:
+    """路由依赖层集成：get_current_user 实际调用兼容边界（is_admin 不旁路）。"""
+
+    def _db_with(self, user):
+        db = MagicMock(spec=Session)
+        db.query.return_value.filter.return_value.first.return_value = user
+        return db
+
+    async def _call(self, user, path):
+        db = self._db_with(user)
+        req = SimpleNamespace(url=SimpleNamespace(path=path))
+        with patch.object(
+            sec, "decode_token", return_value={"sub": user.username, "type": "access"}
+        ):
+            return await sec.get_current_user(
+                credentials=SimpleNamespace(credentials="tok"), db=db, request=req
+            )
+
+    @pytest.mark.asyncio
+    async def test_new_principal_on_legacy_route_403_and_audited(self):
+        user = SimpleNamespace(
+            id=1, username="u1", role="super_admin", is_superuser=True, is_active=True,
+            must_change_password=False, token_version_safe=0, principal_type="filler",
+        )
+        with patch("app.core.audit_v2.append_audit_v2_safe") as audit_v2, \
+                patch("app.utils.audit_logger.log_audit") as audit_old:
+            with pytest.raises(HTTPException) as exc:
+                await self._call(user, "/api/v1/supported-villages")
+        assert exc.value.status_code == 403
+        assert audit_v2.call_args.kwargs["action"] == "compat_denied"
+        assert audit_old.call_args[0][0] == "compat_denied"
+
+    @pytest.mark.asyncio
+    async def test_new_principal_on_own_namespace_allowed(self):
+        user = SimpleNamespace(
+            id=2, username="u2", role="user", is_superuser=False, is_active=True,
+            must_change_password=False, token_version_safe=0, principal_type="center_admin",
+        )
+        result = await self._call(user, "/api/v1/center/units")
+        assert result is user
+
+    @pytest.mark.asyncio
+    async def test_legacy_account_unaffected(self):
+        user = SimpleNamespace(
+            id=3, username="legacy", role="admin", is_superuser=False, is_active=True,
+            must_change_password=False, token_version_safe=0,
+        )
+        result = await self._call(user, "/api/v1/supported-villages")
+        assert result is user
