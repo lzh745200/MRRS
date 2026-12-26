@@ -5412,4 +5412,51 @@ VERSION_HISTORY_DATA = [
             ),
         ],
     },
+    {
+        "version": "1.19.14",
+        "date": "2026-12-26",
+        "description": "写守卫按单位灰度、动作守卫权威映射与读接口对象级权限",
+        "features": [
+            (
+                "写守卫按单位启停（仅超级管理员）：新增 POST /api/v1/org-grants/{org_id}/active 停用/恢复单位授权矩阵；停用后该单位 matrix.active=F"
+                "alse，写守卫回落 legacy（等于绕过写守卫）…"
+            ),
+            (
+                "影子期记录与指标：新增 core/guard_metrics 结构化 guard_decision 日志与计数（用户、角色、单位、方法、路由模板、模块、是否本应拦截；字段白名单，不含口令、"
+                "令牌、请求正文），by_route/by_module 有界；写守卫、动作守卫、读守卫每次拦截/放行均记录。"
+            ),
+            "环境级紧急回退开关：GUARD_EMERGENCY_DISABLED=true 时 grant / action / read 三守卫一律降级为 off，不改代码即可回退。",
+            (
+                "统一判定入口：write_route_map 新增 ROUTE_MODULE_OVERRIDES（路由别名覆盖）、READ_ONLY_POST_ROUTES（查询/预检/校验/预览/试运行"
+                "类只读 POST 显式分类）、resolve_module_for_request（优先使用命中路由模板而非原始 URL 前缀）与 is_read_only_post；写守卫改用路由模板判"
+                "定并跳过只读 POST，覆盖路由别名、批量接口与导出接口。"
+            ),
+            (
+                "只读影响范围脚本：新增 scripts/report_grant_matrix_scope.py（SQLite mode=ro 只读打开），输出当前激活矩阵单位清单、模块级别、非超管活跃用"
+                "户数与 enforce 预计被拦模块，支持 --json；与 get_grant_matrix_for_org 同口径（上级链合并、截断与环检测、超管停用排除）。"
+            ),
+            (
+                "动作守卫权威映射：新增 core/action_guard_map——模块 edit 默认只推导 write；delete 仅对白名单业务数据模块开放；manage_roles 永不由矩阵"
+                "推导（必须显式 RBAC 授权）；effective_permission_service 改用该映射，替换原先 write/delete/manage_roles 三件套机械展开。"
+            ),
+            (
+                "读接口对象级权限回归：新增真实 TestClient + 内存库用例，覆盖用户/组织/住户/审计日志详情按所属组织收口（跨组织 403/404）、异步导出任务状态与下载仅任务所有者或超管、"
+                "备份下载/预览与 PII 密钥状态仅超管/管理员、财务对象跨组织回归。"
+            ),
+            (
+                "动作/读守卫指标恒为 0：require_action 与 enforce_read_grant 接入 guard_metrics，记录 would_block / blocked 与按路"
+                "由/模块计数；默认 shadow 放行时 log=False，避免刷屏 WARNING。"
+            ),
+            "读守卫依赖路径前缀：改为按命中路由模板解析模块（resolve_module_for_request），未映射路径只计数不标 would_block。",
+            (
+                "只读 POST 分类遗漏：READ_ONLY_POST_ROUTES 补齐报表筛选/钻取、分析对比与报表生成、对比图、AI 计算与推荐、健康完整性检查等纯查询 POST；冻结基线按门禁流程"
+                "更新（仅新增符号与只读 POST 分类，MODULE_RULES 与既有 resolve_module 未变）。"
+            ),
+            "恢复失败审计故障：fail_restore_job 写审计改为 best-effort，审计故障不再回滚 failed 状态。",
+            (
+                "影响范围脚本路径截断：report_grant_matrix_scope.py 改用 Path.as_uri() 只读 URI，修复含空格或 # 路径截断；文本补充未声明模块按 none "
+                "裁决说明。"
+            ),
+        ],
+    },
 ]

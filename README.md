@@ -1,14 +1,22 @@
 # 帮扶管理信息系统
 
-> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.13
+> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.14
 
-![Version](https://img.shields.io/badge/version-1.19.13-blue)
+![Version](https://img.shields.io/badge/version-1.19.14-blue)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20ARM64-orange)
-![Tests](https://img.shields.io/badge/tests-24%2C983-brightgreen)
+![Tests](https://img.shields.io/badge/tests-24%2C987-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
 
-## 本版亮点（v1.19.13）
+## 本版亮点（v1.19.14）
+
+- 🛡 **写守卫按单位灰度**：超级管理员可停用/恢复某单位的授权矩阵（`POST /org-grants/{org_id}/active`），停用后该单位回落 legacy；仅超管可操作、需二次确认并写审计，普通管理员不能绕过。默认 `GRANT_GUARD_MODE=off` 不拦截，按单位观察后再启用。
+- 📊 **影子期可观测与紧急回退**：结构化 `guard_decision` 日志（白名单字段，不含口令/令牌/正文）与 `GET /api/v1/system/metrics/guards` 指标（`would_block`、按路由/模块分布、401/403 计数）；`GUARD_EMERGENCY_DISABLED=true` 一键降级三守卫，不改代码即可回退。
+- 🎯 **统一判定入口与动作守卫权威映射**：写守卫按命中路由模板解析模块（别名覆盖、只读 POST 显式分类，查询/预检类 POST 不被误拦）；动作守卫 `edit` 默认只推导 `write`，`delete` 仅白名单业务模块，`manage_roles` 永不由矩阵推导。
+- 🔎 **读接口对象级权限**：用户/组织/住户/审计/异步导出/备份/财务跨组织或跨用户越权用例全部按既有口径返回 403/404，不扩大到全部 GET。
+- 🧪 后端 **17,192** / 前端 **355 files / 7,795 tests** / Electron **24** 全绿；新增只读影响范围脚本 `scripts/report_grant_matrix_scope.py`；详见 `CHANGELOG.md` 的 1.19.14 段与发布说明。
+
+## 历史亮点（v1.19.13）
 
 - 🛡 **密钥自动接管收紧来源认证**：只有本机签名绑定（`installation_id` + HMAC-SHA256）且 zip 完整性校验通过的备份包，才会在恢复时自动接管本机 PII / Fernet 密钥；跨机、伪造或被篡改的包一律拒绝自动接管，本机密钥不会被替换。
 - 🔎 **恢复前只读预检**：仅本地超管或持有效预授权的账号可调用，只返回「备份可用 / 是否加密 / PII 密钥是否有效」三个布尔提示，不接收口令、不写库、不建作业、不记录口令或比对结果。
@@ -35,7 +43,7 @@
 - 🧱 **防回归与收缩**：组织通行码/自助注册入口在保留菜单键与旧路由的前提下隐藏或拒绝；
   影子超级管理员在列表中明确标识且不可登录、重置密码或降权；新增账号包冻结门禁（F1–F12）、
   组织编码安全回填迁移、空间隔离与恢复安全测试、重置 CLI 与安装包契约测试。
-- 🧪 后端 **17,188** / 前端 **355 files / 7,795 tests** / Electron **24** 全绿；静态门禁全部通过。详见 `CHANGELOG.md` 的 1.19.12 段与发布说明。
+- 🧪 后端 **17,127** / 前端 **355 files / 7,795 tests** / Electron **24** 全绿；静态门禁全部通过。详见 `CHANGELOG.md` 的 1.19.12 段与发布说明。
 
 ## 历史亮点（v1.19.11）
 
@@ -465,7 +473,7 @@
 
 | 指标 | 结果 |
 |------|------|
-| 后端测试 | **17,188 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
+| 后端测试 | **17,192 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
 | 前端测试 | **7,795 passed**（355 个 `.test.ts`），0 失败 |
 | 后端覆盖率 | **100%**（可覆盖集口径，门禁 `backend/.coveragerc` fail_under=100） |
 | 分支覆盖 | **100%**（`.coveragerc` `branch=True` 严格门禁 + 棘轮基线 100.0） |
@@ -576,7 +584,7 @@ cd frontend && npm install && npm run dev
 
 | 测试类型 | 工具 | 数量 | 覆盖范围 |
 |---------|------|------|---------|
-| 后端测试（全量） | pytest | 17,188（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
+| 后端测试（全量） | pytest | 17,192（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
 | 后端集成测试 | pytest | 8 套 | Auth/Users/Policies/Search/Audit/API |
 | 后端安全测试 | pytest | 3 套 | Data Isolation/Audit/Retry |
 | 前端单元测试 | Vitest | 7,795（355 文件） | API/Store/Component/Composable/Utils |

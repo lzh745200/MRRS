@@ -1,3 +1,31 @@
+## [1.19.14] - 2026-12-26 — 写守卫按单位灰度、动作守卫权威映射与读接口对象级权限
+
+> 安全版本：写守卫/动作守卫/读接口分级防护与可观测闭环。默认仍为不拦截态（写守卫 `off`、动作守卫 `shadow`、读守卫 `off`），按单位灰度启用。
+
+### Added
+
+- **写守卫按单位启停（仅超级管理员）**：新增 `POST /api/v1/org-grants/{org_id}/active` 停用/恢复单位授权矩阵；停用后该单位 `matrix.active=False`，写守卫回落 legacy（等于绕过写守卫），因此仅超级管理员可操作（普通管理员 403）、必须通过 `X-Confirm-Password` 二次确认（缺失 428 / 错误 400）并写审计（work_log + `AuditLogger` `grant_matrix_toggle`）。停用标记存 `system_configs` 的 `org_grant_suspended:<org_id>=1`（不改表结构、无迁移）；`GET /org-grants/{id}` 返回 `suspended` 区分未下发与已停用；`PUT /org-grants/{id}` 拒绝空矩阵，防止普通管理员用清空矩阵变相停用或锁死单位。
+- **影子期记录与指标**：新增 `core/guard_metrics` 结构化 `guard_decision` 日志与计数（用户、角色、单位、方法、路由模板、模块、是否本应拦截；字段白名单，不含口令、令牌、请求正文），`by_route`/`by_module` 有界；写守卫、动作守卫、读守卫每次拦截/放行均记录。新增 `GET /api/v1/system/metrics/guards`（管理员）返回三守卫快照、当前模式、紧急回退状态与 401/403 状态计数。
+- **环境级紧急回退开关**：`GUARD_EMERGENCY_DISABLED=true` 时 grant / action / read 三守卫一律降级为 `off`，不改代码即可回退。
+- **统一判定入口**：`write_route_map` 新增 `ROUTE_MODULE_OVERRIDES`（路由别名覆盖）、`READ_ONLY_POST_ROUTES`（查询/预检/校验/预览/试运行类只读 POST 显式分类）、`resolve_module_for_request`（优先使用命中路由模板而非原始 URL 前缀）与 `is_read_only_post`；写守卫改用路由模板判定并跳过只读 POST，覆盖路由别名、批量接口与导出接口。
+- **只读影响范围脚本**：新增 `scripts/report_grant_matrix_scope.py`（SQLite `mode=ro` 只读打开），输出当前激活矩阵单位清单、模块级别、非超管活跃用户数与 enforce 预计被拦模块，支持 `--json`；与 `get_grant_matrix_for_org` 同口径（上级链合并、截断与环检测、超管停用排除）。
+- **动作守卫权威映射**：新增 `core/action_guard_map`——模块 `edit` 默认只推导 `write`；`delete` 仅对白名单业务数据模块开放；`manage_roles` 永不由矩阵推导（必须显式 RBAC 授权）；`effective_permission_service` 改用该映射，替换原先 `write/delete/manage_roles` 三件套机械展开。
+- **读接口对象级权限回归**：新增真实 `TestClient` + 内存库用例，覆盖用户/组织/住户/审计日志详情按所属组织收口（跨组织 403/404）、异步导出任务状态与下载仅任务所有者或超管、备份下载/预览与 PII 密钥状态仅超管/管理员、财务对象跨组织回归。
+
+### Fixed
+
+- **动作/读守卫指标恒为 0**：`require_action` 与 `enforce_read_grant` 接入 `guard_metrics`，记录 `would_block` / `blocked` 与按路由/模块计数；默认 shadow 放行时 `log=False`，避免刷屏 WARNING。
+- **读守卫依赖路径前缀**：改为按命中路由模板解析模块（`resolve_module_for_request`），未映射路径只计数不标 `would_block`。
+- **只读 POST 分类遗漏**：`READ_ONLY_POST_ROUTES` 补齐报表筛选/钻取、分析对比与报表生成、对比图、AI 计算与推荐、健康完整性检查等纯查询 POST；冻结基线按门禁流程更新（仅新增符号与只读 POST 分类，`MODULE_RULES` 与既有 `resolve_module` 未变）。
+- **恢复失败审计故障**：`fail_restore_job` 写审计改为 best-effort，审计故障不再回滚 `failed` 状态。
+- **影响范围脚本路径截断**：`report_grant_matrix_scope.py` 改用 `Path.as_uri()` 只读 URI，修复含空格或 `#` 路径截断；文本补充未声明模块按 `none` 裁决说明。
+- **来源认证边界**：`_read_identity` 先 strip 再判最小长度；补 Fernet 接管正反例、写守卫真实 HTTP 试点正反例与财务对象级跨组织用例。
+
+### 验证
+
+- 新增/扩充：`test_grant_matrix_active_r11914.py`（15 例）、`test_guard_observability_r11914.py`（22 例）、`test_write_guard_pilot_r11914.py`（9 例，含真实 HTTP 试点正反例与紧急回退）、`test_read_object_permission_r11914.py`（10 例）；后端 17,192 用例、前端 355 文件 / 7,795 用例；文档数字门禁同步（882 端点）。
+- 默认模式保持不拦截：`GRANT_GUARD_MODE=off`、`ACTION_GUARD_MODE=shadow`、`READ_GUARD_MODE=off`；试点验证记录见 `docs/04-部署文档/阶段3试点验证记录-v1.19.14.md`。
+
 ## [1.19.13] - 2026-12-26 — 恢复来源认证、只读预检与失败回滚兜底
 
 > 补丁版本：只包含备份恢复正确性、安全加固与文案修正，不含安全守卫灰度、组件拆分或地图资产变更。
