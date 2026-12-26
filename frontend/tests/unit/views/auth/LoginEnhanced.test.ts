@@ -861,6 +861,13 @@ describe('LoginEnhanced.vue', () => {
       expect('created_at' in vm.publicConfig.spaces[1]).toBe(false)
       expect(vm.publicConfig.spaces[1].is_default).toBe(false)
       expect(w.find('[data-testid="restore-default-space"]').exists()).toBe(true)
+      // 首页说明文字已移除；导入入口与恢复默认空间功能保留
+      expect(w.find('.login-import-guide').exists()).toBe(false)
+      expect(w.text()).not.toContain('登录到所选数据空间')
+      expect(w.text()).not.toContain('各空间的账号与凭据相互隔离')
+      expect(w.text()).not.toContain('已有账号：请先正常登录')
+      expect(w.text()).not.toContain('已有账号不会经开通包重复开户')
+      expect(w.find('[data-testid="go-account-package-import"]').exists()).toBe(true)
     })
 
     it('畸形空间条目被过滤；已保存且有效的选择在加载后被保留', async () => {

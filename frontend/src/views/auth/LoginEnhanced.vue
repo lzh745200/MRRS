@@ -118,10 +118,8 @@
                   </option>
                 </select>
               </div>
-              <p class="field-hint" data-testid="space-hint">
-                登录到所选数据空间；各空间的账号与凭据相互隔离，本标签页内记住选择。
+              <p v-if="availableSpaces.length > 1" class="field-hint" data-testid="space-hint">
                 <button
-                  v-if="availableSpaces.length > 1"
                   type="button"
                   class="space-default-link"
                   data-testid="restore-default-space"
@@ -202,10 +200,6 @@
                 >导入账号开通包</a
               >
             </div>
-            <p class="login-import-guide">
-              已有账号：请先正常登录，在「系统管理 → 用户与系统角色」导入权限配置包。<br />
-              全新机器且无账号：使用上方「导入账号开通包」。已有账号不会经开通包重复开户。
-            </p>
           </template>
         </form>
 
@@ -1022,7 +1016,6 @@ const goToMachineCode = () => {
 }
 
 .space-default-link {
-  margin-left: 8px;
   padding: 0;
   border: none;
   background: transparent;
@@ -1030,13 +1023,6 @@ const goToMachineCode = () => {
   font-size: 12px;
   text-decoration: underline;
   cursor: pointer;
-}
-
-.login-import-guide {
-  margin: 10px 0 0;
-  color: var(--color-white-60);
-  font-size: 12px;
-  line-height: 1.6;
 }
 
 .login-btn {
