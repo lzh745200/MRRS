@@ -46,6 +46,10 @@ class UserInfo(BaseModel):
     permissions: Optional[list] = Field(default_factory=list, description="权限列表")
     allowed_menus: Optional[list] = Field(None, description="允许访问的菜单列表")
     allowed_menus_list: Optional[list] = Field(None, description="允许访问的菜单key列表")
+    principal_type: Optional[str] = Field(
+        None, description="新主体类型（B4）：center_admin/unit_admin/filler；旧账号为空"
+    )
+    unit_id: Optional[int] = Field(None, description="新主体所属单位ID（B4）；旧账号为空")
 
     @field_validator("allowed_menus", "allowed_menus_list", mode="before")
     @classmethod

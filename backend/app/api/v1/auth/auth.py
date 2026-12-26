@@ -88,6 +88,18 @@ def _user_info_is_superuser(user) -> bool:
     return normalize_role(getattr(user, "role", None)) == "super_admin"
 
 
+def _principal_type_of(user) -> Optional[str]:
+    """响应里的新主体类型：仅接受字符串，替身/Mock 的任意属性按旧账号（None）处理。"""
+    value = getattr(user, "principal_type", None)
+    return value if isinstance(value, str) else None
+
+
+def _unit_id_of(user) -> Optional[int]:
+    """响应里的新主体单位 ID：仅接受真实 int（布尔与 Mock 属性一律按 None）。"""
+    value = getattr(user, "unit_id", None)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 # 登录专用速率限制参数：同一 IP 每分钟最多 5 次
 _LOGIN_RATE_LIMIT = 5
 _LOGIN_RATE_WINDOW = 60  # 秒
@@ -343,6 +355,8 @@ async def _login_in_space(
         permissions=getattr(user, "permissions_list", []) or [],
         allowed_menus=getattr(user, "allowed_menus_list", None),
         allowed_menus_list=getattr(user, "allowed_menus_list", None),
+        principal_type=_principal_type_of(user),
+        unit_id=_unit_id_of(user),
     )
 
     must_change = getattr(user, "must_change_password", False) or False
@@ -550,6 +564,8 @@ async def _two_factor_verify_login_in_space(
         permissions=getattr(user, "permissions_list", []) or [],
         allowed_menus=getattr(user, "allowed_menus_list", None),
         allowed_menus_list=getattr(user, "allowed_menus_list", None),
+        principal_type=_principal_type_of(user),
+        unit_id=_unit_id_of(user),
     )
 
     must_change = getattr(user, "must_change_password", False) or False
@@ -643,6 +659,8 @@ async def get_current_user_info(
             "organization_id": getattr(user, "organization_id", None),
             "organization_name": getattr(user, "organization_name", "") or "",
             "permissions": getattr(user, "permissions_list", []) or [],
+            "principal_type": _principal_type_of(user),
+            "unit_id": _unit_id_of(user),
         },
         "message": "ok",
     }
@@ -877,6 +895,8 @@ async def _refresh_token_in_space(
             permissions=getattr(user, "permissions_list", []) or [],
             allowed_menus=getattr(user, "allowed_menus_list", None),
             allowed_menus_list=getattr(user, "allowed_menus_list", None),
+            principal_type=_principal_type_of(user),
+            unit_id=_unit_id_of(user),
         )
 
         return LoginResponse(
