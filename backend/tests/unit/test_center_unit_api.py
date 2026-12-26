@@ -9,7 +9,16 @@ from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
-from app.api.v1.center import UnitCreateRequest, create_unit, get_unit_detail, list_units
+from app.api.v1.center import (
+    UnitCreateRequest,
+    UnitGrantItem,
+    UnitGrantsUpdateRequest,
+    create_unit,
+    get_unit_detail,
+    list_unit_grants,
+    list_units,
+    set_unit_grants,
+)
 from app.api.v1.unit import get_my_unit
 from app.models.unit import (
     DEFAULT_UNIT_GRANT_LEVEL,
@@ -327,3 +336,89 @@ class TestUnitMe:
         with pytest.raises(HTTPException) as exc:
             await get_my_unit(current_user=_unit_user("filler", unit_id=8888), db=session)
         assert exc.value.status_code == 404
+
+
+class TestUnitGrantsApi:
+    @pytest.mark.asyncio
+    async def test_list_grants_sorted(self, session):
+        _c, grassroots, _i = _seed(session)
+        resp = await list_unit_grants(grassroots.id, current_user=_center(), db=session)
+        assert resp["data"]["total"] == 2
+        assert [g["form_code"] for g in resp["data"]["items"]] == ["F01", "F02"]
+
+    @pytest.mark.asyncio
+    async def test_list_grants_missing_unit_404(self, session):
+        with pytest.raises(HTTPException) as exc:
+            await list_unit_grants(9999, current_user=_center(), db=session)
+        assert exc.value.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_list_grants_forbidden(self, session):
+        _c, grassroots, _i = _seed(session)
+        with pytest.raises(HTTPException) as exc:
+            await list_unit_grants(grassroots.id, current_user=_unit_user("filler", unit_id=grassroots.id), db=session)
+        assert exc.value.status_code == 403
+
+    @pytest.mark.asyncio
+    async def test_set_grants_upserts_and_audits(self, session):
+        _c, grassroots, _i = _seed(session)
+        payload = UnitGrantsUpdateRequest(
+            grants=[
+                UnitGrantItem(form_code="F01", grant_level="none"),
+                UnitGrantItem(form_code="F03", grant_level="edit"),
+            ]
+        )
+        with patch("app.api.v1.center.log_audit") as mock_audit:
+            resp = await set_unit_grants(
+                grassroots.id, payload, current_user=_center(), db=session,
+            )
+        data = {g["form_code"]: g["grant_level"] for g in resp["data"]["items"]}
+        assert data == {"F01": "none", "F02": "view", "F03": "edit"}
+        assert resp["data"]["total"] == 3
+        assert mock_audit.call_count == 1
+        args, kwargs = mock_audit.call_args
+        assert args[0] == "unit_grants_set"
+        assert kwargs["resource_id"] == str(grassroots.id)
+        assert kwargs["details"]["forms"] == ["F01", "F03"]
+
+    @pytest.mark.asyncio
+    async def test_set_grants_empty_list_noop(self, session):
+        _c, grassroots, _i = _seed(session)
+        with patch("app.api.v1.center.log_audit"):
+            resp = await set_unit_grants(
+                grassroots.id, UnitGrantsUpdateRequest(grants=[]),
+                current_user=_center(), db=session,
+            )
+        assert resp["data"]["total"] == 2
+
+    @pytest.mark.asyncio
+    async def test_set_grants_duplicate_form_400(self, session):
+        _c, grassroots, _i = _seed(session)
+        payload = UnitGrantsUpdateRequest(
+            grants=[
+                UnitGrantItem(form_code="F01", grant_level="edit"),
+                UnitGrantItem(form_code="F01", grant_level="view"),
+            ]
+        )
+        with pytest.raises(HTTPException) as exc:
+            await set_unit_grants(grassroots.id, payload, current_user=_center(), db=session)
+        assert exc.value.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_set_grants_missing_unit_404(self, session):
+        with pytest.raises(HTTPException) as exc:
+            await set_unit_grants(
+                9999, UnitGrantsUpdateRequest(grants=[]),
+                current_user=_center(), db=session,
+            )
+        assert exc.value.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_set_grants_forbidden(self, session):
+        _c, grassroots, _i = _seed(session)
+        with pytest.raises(HTTPException) as exc:
+            await set_unit_grants(
+                grassroots.id, UnitGrantsUpdateRequest(grants=[]),
+                current_user=_unit_user("unit_admin", unit_id=grassroots.id), db=session,
+            )
+        assert exc.value.status_code == 403

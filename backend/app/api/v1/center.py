@@ -5,7 +5,7 @@
 - 新主体访问 legacy 路由由 ``compat_boundary`` 在鉴权链统一 403。
 """
 
-from typing import Optional, cast
+from typing import List, Optional, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -18,7 +18,7 @@ from app.core.database import get_db
 from app.core.response import ok_list, success_response
 from app.core.security import get_current_user
 from app.core.transaction import safe_commit
-from app.models.unit import Unit
+from app.models.unit import Unit, UnitGrant
 from app.utils.audit_logger import AuditAction, log_audit
 
 router = APIRouter(prefix="/center", tags=["汇总中心"])
@@ -32,6 +32,35 @@ class UnitCreateRequest(BaseModel):
     unit_type: str = Field(..., pattern=r"^(center|grassroots)$")
     parent_id: Optional[int] = None
     legacy_organization_id: Optional[int] = None
+
+
+class UnitGrantItem(BaseModel):
+    """单条单位表单授权（三态，无继承）。"""
+
+    form_code: str = Field(..., min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    grant_level: str = Field(..., pattern=r"^(view|edit|none)$")
+
+
+class UnitGrantsUpdateRequest(BaseModel):
+    """单位授权批量写入请求体（按 form_code 合并 upsert；未列出的表单不变）。"""
+
+    grants: List[UnitGrantItem] = Field(default_factory=list, max_length=200)
+
+
+def _get_unit_or_404(db: Session, unit_id: int) -> Unit:
+    unit = db.query(Unit).filter(Unit.id == unit_id).first()
+    if unit is None:
+        raise HTTPException(status_code=404, detail="单位不存在")
+    return unit
+
+
+def _unit_grants(db: Session, unit_id: int) -> List[UnitGrant]:
+    return (
+        db.query(UnitGrant)
+        .filter(UnitGrant.unit_id == unit_id)
+        .order_by(UnitGrant.form_code.asc())
+        .all()
+    )
 
 
 @router.get("/units", dependencies=[Depends(require_action("units:read", module="units"))])
@@ -121,3 +150,76 @@ async def get_unit_detail(
     if unit is None:
         raise HTTPException(status_code=404, detail="单位不存在")
     return success_response(unit.to_dict(), message="成功")
+
+
+@router.get(
+    "/units/{unit_id}/grants",
+    dependencies=[Depends(require_action("units:read", module="units"))],
+)
+async def list_unit_grants(
+    unit_id: int,
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """查看某单位的表单授权（按 form_code 升序）。"""
+    require_center_principal(current_user)
+    _get_unit_or_404(db, unit_id)
+    grants = _unit_grants(db, unit_id)
+    return success_response(
+        {"items": [g.to_dict() for g in grants], "total": len(grants)},
+        message="成功",
+    )
+
+
+@router.put(
+    "/units/{unit_id}/grants",
+    dependencies=[Depends(require_action("units:write", module="units"))],
+)
+async def set_unit_grants(
+    unit_id: int,
+    payload: UnitGrantsUpdateRequest,
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """批量设置单位表单授权（按 form_code upsert；重复 form_code 拒绝；写审计）。"""
+    require_center_principal(current_user)
+    _get_unit_or_404(db, unit_id)
+
+    seen = set()
+    for item in payload.grants:
+        if item.form_code in seen:
+            raise HTTPException(status_code=400, detail="授权列表中表单编码重复")
+        seen.add(item.form_code)
+
+    existing = {g.form_code: g for g in _unit_grants(db, unit_id)}
+    operator_id = getattr(current_user, "id", None)
+    for item in payload.grants:
+        grant = existing.get(item.form_code)
+        if grant is None:
+            db.add(
+                UnitGrant(
+                    unit_id=unit_id,
+                    form_code=item.form_code,
+                    grant_level=item.grant_level,
+                    updated_by=operator_id,
+                )
+            )
+        else:
+            grant.grant_level = item.grant_level
+            grant.updated_by = operator_id
+    safe_commit(db)
+
+    log_audit(
+        cast(AuditAction, "unit_grants_set"),
+        user_id=operator_id,
+        username=getattr(current_user, "username", None),
+        resource_type="unit_grant",
+        resource_id=str(unit_id),
+        details={"unit_id": unit_id, "forms": sorted(seen)},
+        principal_type="center_admin",
+    )
+    grants = _unit_grants(db, unit_id)
+    return success_response(
+        {"items": [g.to_dict() for g in grants], "total": len(grants)},
+        message="单位授权已保存",
+    )
