@@ -146,8 +146,8 @@ class TestSchedulerJobGaps:
     """注意 patch 目标：必须打在 `backup_scheduler` 的绑定处（模块级 import）。"""
 
     @pytest.mark.asyncio
-    async def test_job_logs_non_fail_non_ok_status(self):
-        """492 行：状态非 fail/ok（如 no_backup）时只记录，不发"演练失败"提醒。"""
+    async def test_job_alerts_on_no_backup_status(self):
+        """no_backup 属未通过：必须向管理员发提醒（不能只记日志）。"""
         with patch.object(backup_scheduler, "get_config", return_value="30"), \
              patch.object(backup_scheduler, "get_db_context", return_value=_ctx(MagicMock())), \
              patch("app.services.restore_drill_service.is_drill_due", return_value=True), \
@@ -158,7 +158,8 @@ class TestSchedulerJobGaps:
              patch.object(backup_scheduler, "_send_backup_reminder") as mock_send:
             await backup_scheduler.restore_drill_job()
 
-        assert mock_send.called is False  # 仅 fail 才打扰管理员
+        assert mock_send.called is True
+        assert "没有可用备份" in mock_send.call_args[0][1]
 
     @pytest.mark.asyncio
     async def test_job_swallows_unexpected_error(self):

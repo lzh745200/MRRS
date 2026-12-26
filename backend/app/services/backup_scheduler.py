@@ -739,12 +739,39 @@ def export_purge_job():
         logger.error("任务队列清理失败: %s", e, exc_info=True)
 
 
+def _drill_alert_payload(status, result) -> Optional[tuple]:
+    """恢复演练未通过时的告警文案（fail / skipped_encrypted / no_backup）；通过返回 None。"""
+    backup_file = result.get("backup_file")
+    if status == "fail":
+        return (
+            "恢复演练失败：备份可能不可用",
+            (
+                f"月度备份恢复演练失败（{backup_file}，{result.get('error_type')}）。"
+                "数据库损坏时该备份可能无法还原，请立即检查备份目录并手动创建新备份。"
+            ),
+        )
+    if status == "skipped_encrypted":
+        return (
+            "恢复演练未通过：加密备份无法验证",
+            (
+                f"月度备份恢复演练未通过（{backup_file}）：加密备份无法解密校验。"
+                "请检查 BACKUP_ENCRYPTION_KEY 是否可用，并重新执行演练。"
+            ),
+        )
+    if status == "no_backup":
+        return (
+            "恢复演练未通过：没有可用备份",
+            "备份目录中没有可用的 backup_*.zip，无法验证可恢复性。请立即检查备份任务与目录。",
+        )
+    return None
+
+
 async def restore_drill_job():
     """月度备份恢复演练（架构评估 C1）：每日 05:45 检查到期，到期才执行演练。
 
-    演练 = 将最新备份还原到临时目录跑 integrity_check + 核心表抽查
-    （只读演练，绝不触碰生产库）。失败向管理员发消息——备份不可用
-    必须可见，不能只留在日志里。
+    演练 = 将最新备份还原到临时目录跑 integrity_check + 外键检查 + 全表行数核对
+    （只读演练，绝不触碰生产库；加密备份解密后校验，状态 ok_encrypted）。
+    失败/跳过/无备份向管理员发消息——备份不可用必须可见，不能只留在日志里。
     """
     try:
         from app.services.restore_drill_service import is_drill_due, run_restore_drill
@@ -759,22 +786,16 @@ async def restore_drill_job():
             status = result.get("status")
             # 提醒必须在 with 块**内**发送：get_db_context 退出时会 close 会话，
             # 块外继续用该会话会隐式重开一条不受 finally 管理的连接（历史缺陷）。
-            if status == "fail":
+            alert = _drill_alert_payload(status, result)
+            if alert:
                 try:
-                    _send_backup_reminder(
-                        db,
-                        "恢复演练失败：备份可能不可用",
-                        (
-                            f"月度备份恢复演练失败（{result.get('backup_file')}，"
-                            f"{result.get('error_type')}）。数据库损坏时该备份可能无法还原，"
-                            "请立即检查备份目录并手动创建新备份。"
-                        ),
-                    )
+                    _send_backup_reminder(db, alert[0], alert[1])
                 except Exception as msg_err:
                     logger.warning("恢复演练失败提醒发送失败: %s", msg_err)
-            elif status == "ok":
+            elif status in ("ok", "ok_encrypted"):
                 logger.info(
-                    "恢复演练通过: %s（抽查 %d 张核心表）",
+                    "恢复演练通过%s: %s（核对 %d 张表）",
+                    "（加密备份）" if status == "ok_encrypted" else "",
                     result.get("backup_file"), result.get("tables_checked", 0),
                 )
             else:

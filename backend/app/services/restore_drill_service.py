@@ -17,8 +17,10 @@ zip CRC + SQLite integrity_check）只证明**文件完好**，从未验证过**
 - **只读演练**：还原到系统临时目录，绝不触碰生产数据库文件；
 - 失败不抛出到调度器（演练失败本身是重要信号，记录状态 + 通知管理员，
   但不能因演练失败打断其他定时任务）；
-- 加密备份无法离线验核（口令在 runtime_secrets，可解密但为最小化攻击面
-  演练不解密）——显式记 ``skipped_encrypted`` 状态，不留"未知"盲区。
+- 加密备份使用运行时密钥 ``BACKUP_ENCRYPTION_KEY`` 解密到临时目录后做
+  ``integrity_check`` + 外键检查 + 全表行数核对，通过记 ``ok_encrypted``；
+  取不到密钥/口令错误/解密失败一律 ``fail``，旧式成员加密包记
+  ``skipped_encrypted``（视为未通过，调度器会告警）。
 """
 
 import json
@@ -36,7 +38,7 @@ logger = logging.getLogger(__name__)
 
 # /health 暴露的演练状态（无认证端点：只出文件名与状态，不出绝对路径/异常原文）
 RESTORE_DRILL_STATUS: Dict[str, Any] = {
-    "status": "never",      # never | ok | fail | skipped_encrypted | no_backup
+    "status": "never",      # never | ok | ok_encrypted | fail | skipped_encrypted | no_backup
     "checked_at": None,     # ISO 时间
     "backup_file": None,    # 备份文件名（不含路径）
     "error_type": None,     # 失败时的异常类名（原文进日志）
@@ -132,27 +134,30 @@ def _load_persisted_status() -> None:
 
 
 def _verify_restored_db(db_path: str) -> Dict[str, Any]:
-    """对还原库执行 integrity_check + 核心表抽查。校验失败抛异常。"""
+    """对还原库执行 integrity_check + foreign_key_check + 全表行数核对。校验失败抛异常。"""
     conn = sqlite3.connect(db_path)
     try:
         result = conn.execute("PRAGMA integrity_check").fetchone()[0]
         if result != "ok":
             raise sqlite3.DatabaseError(f"integrity_check: {result}")
-        tables_checked = 0
-        for table in _DRILL_SAMPLE_TABLES:
-            exists = conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name=?", (table,)
-            ).fetchone()
-            if not exists:
-                continue
-            # 表名来自本模块硬编码白名单 _DRILL_SAMPLE_TABLES，无外部输入。
-            # 抑制标记必须是 bandit 认的 `# nosec`：CI 与 pre-push 钩子跑的是
-            # `python -m bandit -r app/ -ll`，本仓未装 flake8-bandit 插件，
-            # 原先的 `# noqa: S608` 是**惰性标记**（不起任何作用，门禁照样红）。
-            count = conn.execute(f"SELECT COUNT(*) FROM [{table}]").fetchone()[0]  # nosec B608
-            tables_checked += 1
-            logger.info("恢复演练抽查: %s → %d 行", table, count)
-        return {"tables_checked": tables_checked}
+        fk_violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+        if fk_violations:
+            raise sqlite3.DatabaseError(f"foreign_key_check: {len(fk_violations)} violations")
+        tables = [
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            ).fetchall()
+        ]
+        total_rows = 0
+        for table in tables:
+            quoted = '"' + str(table).replace('"', '""') + '"'
+            # 表名来自 sqlite_master 自身枚举并已双引号转义，非外部输入。
+            count = conn.execute(f"SELECT COUNT(*) FROM {quoted}").fetchone()[0]  # nosec B608
+            total_rows += int(count or 0)
+            if table in _DRILL_SAMPLE_TABLES:
+                logger.info("恢复演练抽查: %s → %d 行", table, count)
+        return {"tables_checked": len(tables), "total_rows": total_rows}
     finally:
         conn.close()
 
@@ -191,17 +196,40 @@ def run_restore_drill(db=None, backup_dir: Optional[str] = None) -> Dict[str, An
         return snapshot_status()
 
     drill_dir = tempfile.mkdtemp(prefix="restore_drill_")
+    decrypted_path = None
     try:
-        with zipfile.ZipFile(backup_file, "r") as zf:
+        from app.services.backup_service import BackupService
+
+        source_path = backup_file
+        was_encrypted = False
+        try:
+            was_encrypted = BackupService._is_encrypted(backup_file)
+        except OSError as exc:
+            raise RuntimeError(f"备份文件不可读: {exc}") from exc
+
+        if was_encrypted:
+            # 加密备份必须真正解密后校验（ok_encrypted）；取不到密钥/解密失败 → fail
+            from app.utils.runtime_secrets import get_secret
+
+            password = get_secret("BACKUP_ENCRYPTION_KEY")
+            if not password:
+                raise RuntimeError("加密备份缺少 BACKUP_ENCRYPTION_KEY，无法验证可恢复性")
+            decrypted_path = BackupService._decrypt_to_temp(backup_file, password)
+            source_path = decrypted_path
+
+        with zipfile.ZipFile(source_path, "r") as zf:
             names = zf.namelist()
             if _DB_MEMBER not in names:
                 raise FileNotFoundError(f"备份包缺少 {_DB_MEMBER}")
             try:
                 zf.extract(_DB_MEMBER, drill_dir)
             except RuntimeError as exc:
-                # Python zipfile 对加密成员抛 RuntimeError("File ... is encrypted...")
+                # 旧式 zip 成员加密（非本系统备份加密格式）：无法验证 → 判失败并告警
                 if "encrypted" in str(exc).lower():
-                    logger.info("恢复演练跳过：备份包已加密（%s）", os.path.basename(backup_file))
+                    logger.warning(
+                        "恢复演练未通过：备份包为旧式成员加密（%s），无法验证可恢复性",
+                        os.path.basename(backup_file),
+                    )
                     _update_status("skipped_encrypted", backup_file, None, 0)
                     _persist_result()
                     return snapshot_status()
@@ -209,16 +237,25 @@ def run_restore_drill(db=None, backup_dir: Optional[str] = None) -> Dict[str, An
 
             restored_db = os.path.join(drill_dir, _DB_MEMBER.replace("/", os.sep))
             detail = _verify_restored_db(restored_db)
-            _update_status("ok", backup_file, None, detail["tables_checked"])
+            status = "ok_encrypted" if was_encrypted else "ok"
+            _update_status(status, backup_file, None, detail["tables_checked"])
             logger.info(
-                "恢复演练通过: %s（抽查 %d 张核心表）",
-                os.path.basename(backup_file), detail["tables_checked"],
+                "恢复演练通过%s: %s（核对 %d 张表，共 %d 行）",
+                "(加密备份)" if was_encrypted else "",
+                os.path.basename(backup_file),
+                detail["tables_checked"],
+                detail.get("total_rows", 0),
             )
     except Exception as e:
         _update_status("fail", backup_file, type(e).__name__, 0)
         logger.error("恢复演练失败（备份可能不可用，请立即排查）: %s", e, exc_info=True)
     finally:
         shutil.rmtree(drill_dir, ignore_errors=True)
+        if decrypted_path:
+            try:
+                os.remove(decrypted_path)
+            except OSError:
+                pass
 
     _persist_result()
     return snapshot_status()

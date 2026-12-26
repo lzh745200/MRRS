@@ -250,3 +250,147 @@ class TestSchedulerJob:
 
         with patch("app.services.backup_scheduler.get_config", side_effect=RuntimeError("boom")):
             await restore_drill_job()  # 不应抛出
+
+
+class TestEncryptedBackupDrill:
+    """B2：加密备份必须解密后校验（ok_encrypted）；无法解密判 fail。"""
+
+    def _encrypt(self, path, password):
+        from app.services.backup_service import BackupService
+
+        BackupService._encrypt_file(str(path), password)
+
+    def test_ok_on_encrypted_backup(self, tmp_path):
+        backup = tmp_path / "backup_enc_ok.zip"
+        _make_backup_zip(str(backup))
+        self._encrypt(backup, "secret-pass")
+        with patch("app.utils.runtime_secrets.get_secret", return_value="secret-pass"):
+            result = run_restore_drill(backup_dir=str(tmp_path))
+        assert result["status"] == "ok_encrypted"
+        assert result["error_type"] is None
+        assert result["backup_file"] == "backup_enc_ok.zip"
+
+    def test_fail_encrypted_without_key(self, tmp_path):
+        backup = tmp_path / "backup_enc_nokey.zip"
+        _make_backup_zip(str(backup))
+        self._encrypt(backup, "secret-pass")
+        with patch("app.utils.runtime_secrets.get_secret", return_value=""):
+            result = run_restore_drill(backup_dir=str(tmp_path))
+        assert result["status"] == "fail"
+        assert result["error_type"] == "RuntimeError"
+
+    def test_fail_encrypted_wrong_key(self, tmp_path):
+        backup = tmp_path / "backup_enc_wrong.zip"
+        _make_backup_zip(str(backup))
+        self._encrypt(backup, "right-pass")
+        with patch("app.utils.runtime_secrets.get_secret", return_value="wrong-pass"):
+            result = run_restore_drill(backup_dir=str(tmp_path))
+        assert result["status"] == "fail"
+        assert result["error_type"] == "ValueError"
+
+    def test_fail_when_backup_unreadable(self, tmp_path):
+        from app.services.backup_service import BackupService
+
+        backup = tmp_path / "backup_unreadable.zip"
+        _make_backup_zip(str(backup))
+        with patch.object(BackupService, "_is_encrypted", side_effect=OSError("denied")):
+            result = run_restore_drill(backup_dir=str(tmp_path))
+        assert result["status"] == "fail"
+        assert result["error_type"] == "RuntimeError"
+
+    def test_encrypted_cleanup_error_ignored(self, tmp_path):
+        backup = tmp_path / "backup_enc_cleanup.zip"
+        _make_backup_zip(str(backup))
+        self._encrypt(backup, "secret-pass")
+        with patch("app.utils.runtime_secrets.get_secret", return_value="secret-pass"), \
+                patch("app.services.restore_drill_service.os.remove", side_effect=OSError("locked")):
+            result = run_restore_drill(backup_dir=str(tmp_path))
+        assert result["status"] == "ok_encrypted"
+
+    def test_tables_checked_covers_all_tables(self, tmp_path):
+        db = tmp_path / "three_tables.sqlite"
+        conn = sqlite3.connect(db)
+        try:
+            conn.execute("CREATE TABLE a (id INTEGER PRIMARY KEY)")
+            conn.execute("CREATE TABLE b (id INTEGER PRIMARY KEY)")
+            conn.execute("CREATE TABLE c (id INTEGER PRIMARY KEY)")
+            conn.execute("INSERT INTO a (id) VALUES (1)")
+            conn.commit()
+        finally:
+            conn.close()
+        with zipfile.ZipFile(tmp_path / "backup_three.zip", "w") as zf:
+            zf.write(db, "data/rural_revitalization.db")
+        result = run_restore_drill(backup_dir=str(tmp_path))
+        assert result["status"] == "ok"
+        assert result["tables_checked"] == 3
+
+    def test_fail_on_foreign_key_violation(self, tmp_path):
+        db = tmp_path / "fk_bad.sqlite"
+        conn = sqlite3.connect(db)
+        try:
+            conn.execute("CREATE TABLE parent (id INTEGER PRIMARY KEY)")
+            conn.execute(
+                "CREATE TABLE child (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent(id))"
+            )
+            conn.execute("INSERT INTO child (id, parent_id) VALUES (1, 999)")
+            conn.commit()
+        finally:
+            conn.close()
+        with zipfile.ZipFile(tmp_path / "backup_fk.zip", "w") as zf:
+            zf.write(db, "data/rural_revitalization.db")
+        result = run_restore_drill(backup_dir=str(tmp_path))
+        assert result["status"] == "fail"
+        assert result["error_type"] == "DatabaseError"
+
+
+class TestSchedulerEncryptedStatuses:
+    @pytest.mark.asyncio
+    async def test_skipped_encrypted_sends_reminder(self):
+        from app.services.backup_scheduler import restore_drill_job
+
+        db = MagicMock()
+        ctx = MagicMock()
+        ctx.__enter__ = MagicMock(return_value=db)
+        ctx.__exit__ = MagicMock(return_value=False)
+        with patch("app.services.backup_scheduler.get_config", return_value="30"), \
+             patch("app.services.restore_drill_service.is_drill_due", return_value=True), \
+             patch("app.services.backup_scheduler.get_db_context", return_value=ctx), \
+             patch("app.services.restore_drill_service.run_restore_drill",
+                   return_value={"status": "skipped_encrypted", "backup_file": "b.zip"}), \
+             patch("app.services.backup_scheduler._send_backup_reminder") as mock_send:
+            await restore_drill_job()
+        assert mock_send.called
+
+    @pytest.mark.asyncio
+    async def test_ok_encrypted_no_reminder(self):
+        from app.services.backup_scheduler import restore_drill_job
+
+        db = MagicMock()
+        ctx = MagicMock()
+        ctx.__enter__ = MagicMock(return_value=db)
+        ctx.__exit__ = MagicMock(return_value=False)
+        with patch("app.services.backup_scheduler.get_config", return_value="30"), \
+             patch("app.services.restore_drill_service.is_drill_due", return_value=True), \
+             patch("app.services.backup_scheduler.get_db_context", return_value=ctx), \
+             patch("app.services.restore_drill_service.run_restore_drill",
+                   return_value={"status": "ok_encrypted", "backup_file": "b.zip", "tables_checked": 3}), \
+             patch("app.services.backup_scheduler._send_backup_reminder") as mock_send:
+            await restore_drill_job()
+        assert not mock_send.called
+
+    @pytest.mark.asyncio
+    async def test_no_backup_sends_reminder(self):
+        from app.services.backup_scheduler import restore_drill_job
+
+        db = MagicMock()
+        ctx = MagicMock()
+        ctx.__enter__ = MagicMock(return_value=db)
+        ctx.__exit__ = MagicMock(return_value=False)
+        with patch("app.services.backup_scheduler.get_config", return_value="30"), \
+             patch("app.services.restore_drill_service.is_drill_due", return_value=True), \
+             patch("app.services.backup_scheduler.get_db_context", return_value=ctx), \
+             patch("app.services.restore_drill_service.run_restore_drill",
+                   return_value={"status": "no_backup", "backup_file": None}), \
+             patch("app.services.backup_scheduler._send_backup_reminder") as mock_send:
+            await restore_drill_job()
+        assert mock_send.called
