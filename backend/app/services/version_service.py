@@ -199,17 +199,21 @@ class VersionService:
             backup_path = None
             if backup_before_upgrade:
                 logger.info("正在备份数据库...")
+                from app.core.database import SessionLocal
                 from app.services.backup_service import get_backup_service
 
                 backup_error = "未返回备份记录"
+                backup_db = SessionLocal()
                 try:
-                    backup_record = get_backup_service().create_backup(
+                    backup_record = get_backup_service(backup_db).create_backup(
                         description=f"升级前备份 ({old_version} -> {new_version})"
                     )
                 except Exception as exc:  # noqa: BLE001 - 统一转 fail-closed
                     logger.error("升级前备份异常: %s", exc)
                     backup_record = None
                     backup_error = f"{type(exc).__name__}: {exc}"
+                finally:
+                    backup_db.close()
                 if not backup_record:
                     self._audit_upgrade_event(
                         "upgrade_backup_failed",

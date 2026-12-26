@@ -651,15 +651,19 @@ def _needs_pre_migration_backup(current_rev, head, has_alembic_version, has_busi
 
 def _ensure_pre_migration_backup() -> str:
     """启动迁移前强制备份（fail-closed）：备份失败/文件不可用即中止迁移。"""
+    from app.core.database import SessionLocal
     from app.services.backup_service import get_backup_service
 
     reason = "未返回备份记录"
+    db = SessionLocal()
     try:
-        record = get_backup_service().create_backup(description="启动迁移前自动备份")
+        record = get_backup_service(db).create_backup(description="启动迁移前自动备份")
     except Exception as exc:  # noqa: BLE001 - 统一转 fail-closed
         logger.error("启动迁移前备份异常: %s", exc)
         record = None
         reason = f"{type(exc).__name__}: {exc}"
+    finally:
+        db.close()
     path = getattr(record, "file_path", None) if record else None
     if not path:
         raise RuntimeError(

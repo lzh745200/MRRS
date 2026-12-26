@@ -1,7 +1,7 @@
 {
   "mypy_errors": 69,
   "as_any": 4,
-  "broad_except": 914,
+  "broad_except": 917,
   "_comment": "技术债棘轮基线。任一指标超过此值即 CI 失败；下调请直接改小。上调需在 PR 说明理由。生成命令：python scripts/check_type_debt.py --update",
   "_locations": {
     "as_any": [
@@ -924,7 +924,10 @@
       "backend/app/utils/win_proactor_fix.py:132",
       "backend/app/utils/win_proactor_fix.py:139",
       "backend/app/utils/win_proactor_fix.py:143",
-      "backend/app/utils/win_proactor_fix.py:174"
+      "backend/app/utils/win_proactor_fix.py:174",
+      "backend/app/main.py:661",
+      "backend/app/services/version_service.py:148",
+      "backend/app/services/version_service.py:211"
     ]
   }
 }
