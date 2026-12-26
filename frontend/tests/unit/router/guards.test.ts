@@ -332,6 +332,13 @@ describe('B4 新主体（中心/基层）路由收口', () => {
     expect(next).toHaveBeenCalledWith()
   })
 
+  it('filler 访问 /logout → 放行（允许退出登录）', async () => {
+    mockGetUser.mockReturnValue({ role: 'user', principal_type: 'filler' })
+    const next = vi.fn()
+    await routeGuard({ meta: {}, path: '/logout' } as any, {} as any, next)
+    expect(next).toHaveBeenCalledWith()
+  })
+
   it('center_admin 访问 /change-password → 放行（允许改密）', async () => {
     mockGetUser.mockReturnValue({ role: 'user', principal_type: 'center_admin' })
     const next = vi.fn()

@@ -6,9 +6,12 @@
   <div class="unit-me-page">
     <header class="page-header">
       <h1>我的单位</h1>
-      <button type="button" class="btn-refresh" :disabled="loading" @click="loadMyUnit">
-        {{ loading ? '加载中…' : '刷新' }}
-      </button>
+      <div class="header-actions">
+        <button type="button" class="btn-refresh" :disabled="loading" @click="loadMyUnit">
+          {{ loading ? '加载中…' : '刷新' }}
+        </button>
+        <button type="button" class="btn-logout" @click="handleLogout">退出登录</button>
+      </div>
     </header>
 
     <p v-if="errorMsg" class="error-msg">{{ errorMsg }}</p>
@@ -41,12 +44,21 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
 import { fetchMyUnit, GRANT_LEVEL_LABELS, UNIT_TYPE_LABELS, type MyUnitData } from '@/api/units'
 import { getErrorMessage } from '@/utils/getErrorMessage'
 
+const router = useRouter()
+const authStore = useAuthStore()
 const data = ref<MyUnitData | null>(null)
 const loading = ref(false)
 const errorMsg = ref('')
+
+async function handleLogout() {
+  await authStore.logout()
+  await router.push('/login')
+}
 
 async function loadMyUnit() {
   loading.value = true

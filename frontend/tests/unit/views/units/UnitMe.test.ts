@@ -8,10 +8,15 @@ import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils'
 
 enableAutoUnmount(afterEach)
 
-const { mockFetchMyUnit, mockGetErrorMessage } = vi.hoisted(() => ({
+const { mockFetchMyUnit, mockGetErrorMessage, mockLogout, mockPush } = vi.hoisted(() => ({
   mockFetchMyUnit: vi.fn(),
   mockGetErrorMessage: vi.fn(() => '加载失败'),
+  mockLogout: vi.fn(() => Promise.resolve()),
+  mockPush: vi.fn(() => Promise.resolve()),
 }))
+
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: mockPush }) }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ logout: mockLogout }) }))
 
 vi.mock('@/api/units', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/units')>()
@@ -102,5 +107,16 @@ describe('views/units/UnitMe.vue', () => {
     await flushPromises()
     expect(btn.attributes('disabled')).toBeUndefined()
     expect(btn.text()).toBe('刷新')
+  })
+
+  it('点击退出登录调用 logout 并跳转登录页', async () => {
+    mockFetchMyUnit.mockResolvedValueOnce(sample)
+    const wrapper = mount(UnitMe)
+    await flushPromises()
+
+    await wrapper.find('.btn-logout').trigger('click')
+    await flushPromises()
+    expect(mockLogout).toHaveBeenCalledTimes(1)
+    expect(mockPush).toHaveBeenCalledWith('/login')
   })
 })

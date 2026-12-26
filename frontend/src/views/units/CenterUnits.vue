@@ -6,9 +6,12 @@
   <div class="center-units-page">
     <header class="page-header">
       <h1>单位管理</h1>
-      <button type="button" class="btn-refresh" :disabled="loading" @click="loadUnits">
-        {{ loading ? '加载中…' : '刷新' }}
-      </button>
+      <div class="header-actions">
+        <button type="button" class="btn-refresh" :disabled="loading" @click="loadUnits">
+          {{ loading ? '加载中…' : '刷新' }}
+        </button>
+        <button type="button" class="btn-logout" @click="handleLogout">退出登录</button>
+      </div>
     </header>
 
     <p v-if="errorMsg" class="error-msg">{{ errorMsg }}</p>
@@ -30,6 +33,24 @@
             <option value="center">汇总中心</option>
             <option value="grassroots">基层单位</option>
           </select>
+        </label>
+        <label>
+          上级单位 ID（可选）
+          <input
+            v-model="form.parent_id"
+            class="input-parent"
+            inputmode="numeric"
+            placeholder="汇总中心 ID"
+          />
+        </label>
+        <label>
+          旧组织 ID（可选）
+          <input
+            v-model="form.legacy_organization_id"
+            class="input-legacy"
+            inputmode="numeric"
+            placeholder="legacy_organization_id"
+          />
         </label>
         <button type="button" class="btn-create" :disabled="creating" @click="createUnit">
           {{ creating ? '创建中…' : '创建' }}
@@ -99,7 +120,9 @@
 
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { useAuthStore } from '@/stores/auth'
 import {
   createCenterUnit,
   fetchCenterUnits,
@@ -113,6 +136,9 @@ import {
 } from '@/api/units'
 import { getErrorMessage } from '@/utils/getErrorMessage'
 
+const router = useRouter()
+const authStore = useAuthStore()
+
 const units = ref<UnitItem[]>([])
 const loading = ref(false)
 const errorMsg = ref('')
@@ -121,6 +147,8 @@ const form = reactive({
   unit_code: '',
   name: '',
   unit_type: 'center' as UnitType,
+  parent_id: '',
+  legacy_organization_id: '',
 })
 
 const grantsVisible = ref(false)
@@ -134,11 +162,28 @@ function toDrafts(items: UnitGrantItem[]): GrantDraft[] {
   return items.map((item) => ({ form_code: item.form_code, grant_level: item.grant_level }))
 }
 
+function toOptionalNumber(raw: string): number | null {
+  const value = raw.trim()
+  return value === '' ? null : Number(value)
+}
+
+function validateGrants(rows: GrantDraft[]): string {
+  const codes = rows.map((row) => row.form_code.trim())
+  if (codes.some((code) => code === '')) return '请填写表单编码'
+  if (new Set(codes).size !== codes.length) return '表单编码不能重复'
+  return ''
+}
+
+async function handleLogout() {
+  await authStore.logout()
+  await router.push('/login')
+}
+
 async function loadUnits() {
   loading.value = true
   errorMsg.value = ''
   try {
-    const res = await fetchCenterUnits()
+    const res = await fetchCenterUnits({ page_size: 100 })
     units.value = res.items
   } catch (err) {
     errorMsg.value = getErrorMessage(err)
@@ -159,10 +204,14 @@ async function createUnit() {
       unit_code: form.unit_code.trim(),
       name: form.name.trim(),
       unit_type: form.unit_type,
+      parent_id: toOptionalNumber(form.parent_id),
+      legacy_organization_id: toOptionalNumber(form.legacy_organization_id),
     })
     ElMessage.success('单位创建成功')
     form.unit_code = ''
     form.name = ''
+    form.parent_id = ''
+    form.legacy_organization_id = ''
     await loadUnits()
   } catch (err) {
     errorMsg.value = getErrorMessage(err)
@@ -192,10 +241,19 @@ function addGrantRow() {
 async function saveGrants() {
   // 保存按钮仅在 openGrants 之后渲染（activeUnit 已赋值），此处非空断言避免无效分支
   const unit = activeUnit.value as UnitItem
+  const invalid = validateGrants(grants.value)
+  if (invalid) {
+    grantsError.value = invalid
+    return
+  }
   savingGrants.value = true
   grantsError.value = ''
   try {
-    const res = await saveUnitGrants(unit.id, grants.value)
+    const rows = grants.value.map((row) => ({
+      form_code: row.form_code.trim(),
+      grant_level: row.grant_level,
+    }))
+    const res = await saveUnitGrants(unit.id, rows)
     grants.value = toDrafts(res.items)
     ElMessage.success('授权已保存')
   } catch (err) {

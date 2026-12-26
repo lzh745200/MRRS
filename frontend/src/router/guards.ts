@@ -92,7 +92,8 @@ export const routeGuard = async (to: any, _from: any, next: any) => {
   const principalType = user?.principal_type as string | undefined
   const principalLanding = principalType ? NEW_PRINCIPAL_LANDING[principalType] : undefined
   if (principalLanding) {
-    if (to.path !== principalLanding && to.path !== '/change-password') {
+    const allowedPaths = [principalLanding, '/change-password', '/logout']
+    if (!allowedPaths.includes(to.path)) {
       next(principalLanding)
       return
     }

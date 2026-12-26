@@ -16,6 +16,8 @@ const {
   mockFetchUnitGrants,
   mockSaveUnitGrants,
   mockGetErrorMessage,
+  mockLogout,
+  mockPush,
 } = vi.hoisted(() => ({
   ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
   mockFetchCenterUnits: vi.fn(),
@@ -23,7 +25,12 @@ const {
   mockFetchUnitGrants: vi.fn(),
   mockSaveUnitGrants: vi.fn(),
   mockGetErrorMessage: vi.fn(),
+  mockLogout: vi.fn(() => Promise.resolve()),
+  mockPush: vi.fn(() => Promise.resolve()),
 }))
+
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: mockPush }) }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ logout: mockLogout }) }))
 
 vi.mock('element-plus', () => ({ ElMessage }))
 
@@ -99,6 +106,7 @@ describe('views/units/CenterUnits.vue', () => {
     expect(btn.attributes('disabled')).toBeUndefined()
     expect(btn.text()).toBe('刷新')
     expect(mockFetchCenterUnits).toHaveBeenCalledTimes(2)
+    expect(mockFetchCenterUnits).toHaveBeenCalledWith({ page_size: 100 })
   })
 
   it('首次加载失败显示错误信息与空态', async () => {
@@ -140,12 +148,41 @@ describe('views/units/CenterUnits.vue', () => {
       unit_code: 'C100',
       name: '新基层点',
       unit_type: 'grassroots',
+      parent_id: null,
+      legacy_organization_id: null,
     })
     expect(ElMessage.success).toHaveBeenCalledWith('单位创建成功')
     expect((wrapper.find('.input-code').element as HTMLInputElement).value).toBe('')
     expect((wrapper.find('.input-name').element as HTMLInputElement).value).toBe('')
+    expect((wrapper.find('.input-parent').element as HTMLInputElement).value).toBe('')
+    expect((wrapper.find('.input-legacy').element as HTMLInputElement).value).toBe('')
     expect(createBtn.text()).toBe('创建')
     expect(mockFetchCenterUnits).toHaveBeenCalledTimes(2)
+  })
+
+  it('创建时可填写上级单位与旧组织 ID（数字转换）并重置输入', async () => {
+    mockFetchCenterUnits.mockResolvedValue({ items: [unit], total: 1 })
+    mockCreateCenterUnit.mockResolvedValueOnce(unit)
+    const wrapper = mount(CenterUnits)
+    await flushPromises()
+
+    await wrapper.find('.input-code').setValue('G200')
+    await wrapper.find('.input-name').setValue('挂靠基层')
+    await wrapper.find('.select-type').setValue('grassroots')
+    await wrapper.find('.input-parent').setValue('12')
+    await wrapper.find('.input-legacy').setValue('34')
+    await wrapper.find('.btn-create').trigger('click')
+    await flushPromises()
+
+    expect(mockCreateCenterUnit).toHaveBeenCalledWith({
+      unit_code: 'G200',
+      name: '挂靠基层',
+      unit_type: 'grassroots',
+      parent_id: 12,
+      legacy_organization_id: 34,
+    })
+    expect((wrapper.find('.input-parent').element as HTMLInputElement).value).toBe('')
+    expect((wrapper.find('.input-legacy').element as HTMLInputElement).value).toBe('')
   })
 
   it('创建失败显示错误信息且不提示成功', async () => {
@@ -214,6 +251,43 @@ describe('views/units/CenterUnits.vue', () => {
     await wrapper.find('.btn-close-grants').trigger('click')
     await wrapper.vm.$nextTick()
     expect(wrapper.find('.grants-panel').exists()).toBe(false)
+  })
+
+  it('点击退出登录调用 logout 并跳转登录页', async () => {
+    mockFetchCenterUnits.mockResolvedValue({ items: [], total: 0 })
+    const wrapper = mount(CenterUnits)
+    await flushPromises()
+
+    await wrapper.find('.btn-logout').trigger('click')
+    await flushPromises()
+    expect(mockLogout).toHaveBeenCalledTimes(1)
+    expect(mockPush).toHaveBeenCalledWith('/login')
+  })
+
+  it('保存授权前校验空编码与重复编码（不发请求）', async () => {
+    mockFetchCenterUnits.mockResolvedValue({ items: [unit], total: 1 })
+    mockFetchUnitGrants.mockResolvedValueOnce({
+      items: [{ form_code: 'F01', grant_level: 'edit' }],
+      total: 1,
+    })
+    const wrapper = mount(CenterUnits)
+    await flushPromises()
+    await wrapper.find('.btn-grants').trigger('click')
+    await flushPromises()
+
+    await wrapper.find('.btn-add-grant').trigger('click')
+    await wrapper.vm.$nextTick()
+    await wrapper.find('.btn-save-grants').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.grants-error').text()).toBe('请填写表单编码')
+    expect(mockSaveUnitGrants).not.toHaveBeenCalled()
+
+    const codes = wrapper.findAll('.grant-code')
+    await codes[1].setValue('F01')
+    await wrapper.find('.btn-save-grants').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.grants-error').text()).toBe('表单编码不能重复')
+    expect(mockSaveUnitGrants).not.toHaveBeenCalled()
   })
 
   it('打开授权失败与保存授权失败均在面板内显示错误', async () => {
