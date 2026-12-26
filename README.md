@@ -1,14 +1,22 @@
 # 帮扶管理信息系统
 
-> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.12
+> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.13
 
-![Version](https://img.shields.io/badge/version-1.19.12-blue)
+![Version](https://img.shields.io/badge/version-1.19.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20ARM64-orange)
 ![Tests](https://img.shields.io/badge/tests-24%2C922-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
 
-## 本版亮点（v1.19.12）
+## 本版亮点（v1.19.13）
+
+- 🛡 **密钥自动接管收紧来源认证**：只有本机签名绑定（`installation_id` + HMAC-SHA256）且 zip 完整性校验通过的备份包，才会在恢复时自动接管本机 PII / Fernet 密钥；跨机、伪造或被篡改的包一律拒绝自动接管，本机密钥不会被替换。
+- 🔎 **恢复前只读预检**：仅本地超管或持有效预授权的账号可调用，只返回「备份可用 / 是否加密 / PII 密钥是否有效」三个布尔提示，不接收口令、不写库、不建作业、不记录口令或比对结果。
+- 🧯 **失败回滚兜底**：恢复补偿与失败收尾的审计写入改为 best-effort，审计通道故障不再让作业卡住或留下半成品空间；复制暂存失败自动清理暂存目录。
+- 📝 **文案与引导统一**：旧覆盖式恢复两个 403 入口提示统一；恢复页须知与登录后首用引导明确跨机无密钥旧包不承诺解密，备份步骤指向「数据空间 → 恢复为新空间」。
+- 🧪 后端 **17,127** / 前端 **355 files / 7,795 tests** / Electron **24** 全绿；静态门禁全部通过。详见 `CHANGELOG.md` 的 1.19.13 段与发布说明。
+
+## 历史亮点（v1.19.12）
 
 - 🗂 **多数据空间与独立部署**：控制面统一管理数据空间，业务库、上传目录、导出与密钥按空间隔离；
   可在同一台电脑上以「恢复为新数据空间」保留多个彼此隔离的数据空间并切换登录，也可只使用一个
