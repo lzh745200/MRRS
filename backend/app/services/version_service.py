@@ -139,11 +139,42 @@ class VersionService:
             logger.error("检测版本变更失败: %s", e)
             return None
 
+    def _audit_upgrade_event(self, action: str, details: Dict) -> None:
+        """写入升级相关审计；审计失败只告警，不阻断升级流程。"""
+        try:
+            from app.utils.audit_logger import log_audit
+
+            log_audit(action, resource_type="system_version", details=details)
+        except Exception as exc:  # noqa: BLE001 - 审计失败不阻断升级
+            logger.warning("升级审计写入失败（已降级）: %s", exc)
+
+    def _validate_backup_file(self, backup_path: Optional[str]) -> None:
+        """升级前备份最小校验：路径存在、非空、可读（fail-closed）。"""
+        if not backup_path:
+            raise RuntimeError("升级前备份失败：未返回备份文件路径。请检查磁盘余量（≥500MB）与备份目录配置后重试")
+        path = Path(backup_path)
+        if not path.exists() or not path.is_file():
+            raise RuntimeError(f"升级前备份失败：备份文件不存在 {backup_path}。请检查备份目录与磁盘空间后重试")
+        if path.stat().st_size <= 0:
+            raise RuntimeError(
+                f"升级前备份失败：备份文件为空 {backup_path}。请检查磁盘余量（≥500MB）与备份目录写权限后重试"
+            )
+        try:
+            with path.open("rb") as fh:
+                fh.read(1)
+        except OSError as exc:
+            raise RuntimeError(
+                f"升级前备份失败：备份文件不可读 {backup_path}: {exc}。请检查目录/文件权限或文件占用后重试"
+            ) from exc
+
     def upgrade(
         self,
         new_version: str,
         description: str = "",
         backup_before_upgrade: bool = True,
+        allow_no_backup: bool = False,
+        operator: Optional[str] = None,
+        reviewer: Optional[str] = None,
     ) -> Dict:
         """
         执行版本升级
@@ -151,7 +182,10 @@ class VersionService:
         Args:
             new_version: 新版本号
             description: 升级说明
-            backup_before_upgrade: 升级前是否备份
+            backup_before_upgrade: 升级前是否备份（默认 True；备份失败即中止升级）
+            allow_no_backup: 显式允许跳过升级前备份（默认 False；开启时需 operator/reviewer 双人确认）
+            operator: 操作人（跳过备份时必填）
+            reviewer: 复核人（跳过备份时必填，且不能与 operator 相同）
 
         Returns:
             升级结果
@@ -161,20 +195,53 @@ class VersionService:
         try:
             old_version = self.current_version.get("version")
 
-            # 1. 备份数据库
+            # 1. 备份数据库（fail-closed：备份失败即中止升级，不做任何迁移/版本变更）
             backup_path = None
             if backup_before_upgrade:
                 logger.info("正在备份数据库...")
                 from app.services.backup_service import get_backup_service
 
-                backup_record = get_backup_service().create_backup(
-                    description=f"升级前备份 ({old_version} -> {new_version})"
+                backup_error = "未返回备份记录"
+                try:
+                    backup_record = get_backup_service().create_backup(
+                        description=f"升级前备份 ({old_version} -> {new_version})"
+                    )
+                except Exception as exc:  # noqa: BLE001 - 统一转 fail-closed
+                    logger.error("升级前备份异常: %s", exc)
+                    backup_record = None
+                    backup_error = f"{type(exc).__name__}: {exc}"
+                if not backup_record:
+                    self._audit_upgrade_event(
+                        "upgrade_backup_failed",
+                        {
+                            "old_version": old_version,
+                            "new_version": new_version,
+                            "reason": "create_backup_returned_none_or_raised",
+                        },
+                    )
+                    raise RuntimeError(
+                        "升级前备份失败，已中止升级（未做任何迁移/版本变更）："
+                        f"{backup_error}。请检查磁盘余量（≥500MB）、备份目录写权限与加密配置后重试；"
+                        "如确需跳过，须 allow_no_backup=True 且 operator/reviewer 双人确认"
+                    )
+                backup_path = backup_record.file_path if hasattr(backup_record, "file_path") else None
+                self._validate_backup_file(backup_path)
+                logger.info("数据库备份成功: %s", backup_path)
+            else:
+                if not allow_no_backup:
+                    raise RuntimeError("已禁用升级前备份：必须显式 allow_no_backup=True（需双人确认）")
+                if not operator or not reviewer or operator == reviewer:
+                    raise RuntimeError("跳过升级前备份需要双人确认：operator 与 reviewer 均必填且不能相同")
+                self._audit_upgrade_event(
+                    "upgrade_backup_skipped",
+                    {
+                        "old_version": old_version,
+                        "new_version": new_version,
+                        "operator": operator,
+                        "reviewer": reviewer,
+                    },
                 )
-                if backup_record:
-                    backup_path = backup_record.file_path if hasattr(backup_record, "file_path") else None
-                    logger.info("数据库备份成功: %s", backup_path)
-                else:
-                    logger.warning("数据库备份失败，继续升级")
+                logger.warning("已按显式授权跳过升级前备份: operator=%s reviewer=%s", operator, reviewer)
 
             # 2. 执行数据库迁移（如果需要）
             logger.info("检查数据库迁移...")

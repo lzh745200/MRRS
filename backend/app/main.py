@@ -635,6 +635,55 @@ def _init_database_tables():
     logger.info("数据库表初始化完成")
 
 
+def _needs_pre_migration_backup(current_rev, head, has_alembic_version, has_business_tables) -> bool:
+    """判断启动迁移前是否需要强制备份。
+
+    仅在「确有迁移可做」且「库内已有业务表」时备份；测试环境不备份（由测试自身覆盖）。
+    """
+    if settings.ENVIRONMENT == "testing":
+        return False
+    if not has_business_tables:
+        return False
+    if has_alembic_version and current_rev == head:
+        return False
+    return True
+
+
+def _ensure_pre_migration_backup() -> str:
+    """启动迁移前强制备份（fail-closed）：备份失败/文件不可用即中止迁移。"""
+    from app.services.backup_service import get_backup_service
+
+    reason = "未返回备份记录"
+    try:
+        record = get_backup_service().create_backup(description="启动迁移前自动备份")
+    except Exception as exc:  # noqa: BLE001 - 统一转 fail-closed
+        logger.error("启动迁移前备份异常: %s", exc)
+        record = None
+        reason = f"{type(exc).__name__}: {exc}"
+    path = getattr(record, "file_path", None) if record else None
+    if not path:
+        raise RuntimeError(
+            f"启动迁移前备份失败：未生成备份文件（{reason}），已中止迁移。"
+            "请检查磁盘余量（≥500MB）与备份目录写权限，处理后重启重试"
+        )
+    backup_path = Path(path)
+    if not backup_path.exists() or not backup_path.is_file() or backup_path.stat().st_size <= 0:
+        raise RuntimeError(
+            "启动迁移前备份失败：备份文件缺失或为空，已中止迁移。"
+            "请检查磁盘余量与备份目录写权限，处理后重启重试"
+        )
+    try:
+        with backup_path.open("rb") as fh:
+            fh.read(1)
+    except OSError as exc:
+        raise RuntimeError(
+            f"启动迁移前备份失败：备份文件不可读 {path}: {exc}。"
+            "请检查备份文件权限/占用后重启重试"
+        ) from exc
+    logger.info("启动迁移前备份成功: %s", path)
+    return path
+
+
 def _run_alembic_upgrade():
     """编程式执行 alembic upgrade head。
 
@@ -702,6 +751,11 @@ def _run_alembic_upgrade():
         all_tables = set(insp.get_table_names())
         has_alembic_version = "alembic_version" in all_tables
         has_business_tables = "users" in all_tables and "supported_villages" in all_tables
+
+        if _needs_pre_migration_backup(
+            current_rev, _migration_status.get("head"), has_alembic_version, has_business_tables
+        ):
+            _ensure_pre_migration_backup()
 
         if not has_alembic_version and has_business_tables:
             # create_all 已建表但未记录版本 → stamp 到 head，跳过全部历史迁移。

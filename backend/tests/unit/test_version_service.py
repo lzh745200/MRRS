@@ -182,13 +182,19 @@ class TestRecordUpdateLogSync:
 
 
 class TestUpgrade:
+    def _make_backup(self, service, content=b"zip"):
+        path = service.base_dir / "backup.zip"
+        path.write_bytes(content)
+        record = MagicMock()
+        record.file_path = str(path)
+        return record
+
     def test_success_with_backup(self, service):
         service._run_migrations = MagicMock(return_value={"status": "ok"})
         service._update_config = MagicMock(return_value={"status": "ok"})
         service._load_history = MagicMock(return_value=[])
         service._save_history = MagicMock()
-        mock_backup = MagicMock()
-        mock_backup.file_path = "/tmp/backup.zip"
+        mock_backup = self._make_backup(service)
         with patch("app.services.backup_service.get_backup_service") as mock_get:
             mock_get.return_value.create_backup.return_value = mock_backup
             result = service.upgrade("2.0.0", "major upgrade")
@@ -196,32 +202,102 @@ class TestUpgrade:
         assert result["new_version"] == "2.0.0"
         assert service.current_version["version"] == "2.0.0"
 
-    def test_success_without_backup(self, service):
+    def test_success_without_backup_requires_explicit_dual_person(self, service):
         service._run_migrations = MagicMock(return_value={"status": "ok"})
         service._update_config = MagicMock(return_value={"status": "ok"})
         service._load_history = MagicMock(return_value=[])
         service._save_history = MagicMock()
-        result = service.upgrade("3.0.0", "no backup", backup_before_upgrade=False)
+        with patch("app.utils.audit_logger.log_audit") as audit:
+            result = service.upgrade(
+                "3.0.0", "no backup", backup_before_upgrade=False,
+                allow_no_backup=True, operator="alice", reviewer="bob",
+            )
         assert result["status"] == "success"
         assert result["backup_path"] is None
+        audit.assert_called_once()
+        assert audit.call_args[0][0] == "upgrade_backup_skipped"
 
-    def test_backup_returns_none(self, service):
+    def test_skip_backup_without_flag_aborts(self, service):
+        result = service.upgrade("3.1.0", "skip", backup_before_upgrade=False)
+        assert result["status"] == "error"
+        assert "allow_no_backup" in result["message"]
+
+    def test_skip_backup_requires_distinct_dual_person(self, service):
+        result = service.upgrade(
+            "3.2.0", "skip", backup_before_upgrade=False,
+            allow_no_backup=True, operator="alice", reviewer="alice",
+        )
+        assert result["status"] == "error"
+        assert "双人确认" in result["message"]
+
+    def test_backup_returns_none_aborts(self, service):
+        service._run_migrations = MagicMock(return_value={"status": "ok"})
+        with patch("app.services.backup_service.get_backup_service") as mock_get, \
+                patch("app.utils.audit_logger.log_audit") as audit:
+            mock_get.return_value.create_backup.return_value = None
+            result = service.upgrade("4.0.0", "backup fail", backup_before_upgrade=True)
+        assert result["status"] == "error"
+        assert "升级前备份失败" in result["message"]
+        service._run_migrations.assert_not_called()
+        assert service.current_version["version"] == "1.0.0"
+        audit.assert_called_once()
+        assert audit.call_args[0][0] == "upgrade_backup_failed"
+
+    def test_backup_raises_aborts(self, service):
+        service._run_migrations = MagicMock(return_value={"status": "ok"})
+        with patch("app.services.backup_service.get_backup_service") as mock_get, \
+                patch("app.utils.audit_logger.log_audit"):
+            mock_get.return_value.create_backup.side_effect = RuntimeError("disk full")
+            result = service.upgrade("4.1.0", "backup raises")
+        assert result["status"] == "error"
+        assert "升级前备份失败" in result["message"]
+        assert "disk full" in result["message"]
+        assert "请检查磁盘余量" in result["message"]
+        service._run_migrations.assert_not_called()
+
+    def test_backup_file_missing_or_empty(self, service):
+        with patch("app.services.backup_service.get_backup_service") as mock_get, \
+                patch("app.utils.audit_logger.log_audit"):
+            mock_get.return_value.create_backup.return_value = MagicMock(file_path=None)
+            r1 = service.upgrade("4.2.0", "no path")
+            assert r1["status"] == "error" and "备份文件路径" in r1["message"]
+
+            mock_get.return_value.create_backup.return_value = MagicMock(
+                file_path=str(service.base_dir / "nope.zip")
+            )
+            r2 = service.upgrade("4.3.0", "missing")
+            assert r2["status"] == "error" and "备份文件不存在" in r2["message"]
+
+            empty = service.base_dir / "empty.zip"
+            empty.write_bytes(b"")
+            mock_get.return_value.create_backup.return_value = MagicMock(file_path=str(empty))
+            r3 = service.upgrade("4.4.0", "empty")
+            assert r3["status"] == "error" and "备份文件为空" in r3["message"]
+
+    def test_validate_backup_unreadable(self, service):
+        path = service.base_dir / "unreadable.zip"
+        path.write_bytes(b"zip")
+        with patch.object(Path, "open", side_effect=OSError("denied")):
+            with pytest.raises(RuntimeError, match="不可读"):
+                service._validate_backup_file(str(path))
+
+    def test_audit_failure_does_not_block(self, service):
         service._run_migrations = MagicMock(return_value={"status": "ok"})
         service._update_config = MagicMock(return_value={"status": "ok"})
         service._load_history = MagicMock(return_value=[])
         service._save_history = MagicMock()
-        with patch("app.services.backup_service.get_backup_service") as mock_get:
-            mock_get.return_value.create_backup.return_value = None
-            result = service.upgrade("4.0.0", "backup fail", backup_before_upgrade=True)
+        with patch("app.utils.audit_logger.log_audit", side_effect=RuntimeError("audit down")):
+            result = service.upgrade(
+                "6.0.0", "audit fail", backup_before_upgrade=False,
+                allow_no_backup=True, operator="a", reviewer="b",
+            )
         assert result["status"] == "success"
 
     def test_exception(self, service):
-        # upgrade() 默认 backup_before_upgrade=True，会触发真实的 create_backup
-        # （压缩整个数据库/上传目录），在测试环境下导致超时。此处 mock 掉备份服务，
-        # 与 test_backup_returns_none 一致，聚焦验证 _save_version 异常的错误处理路径。
+        mock_backup = self._make_backup(service)
         with patch("app.services.backup_service.get_backup_service") as mock_get, \
                 patch.object(service, "_save_version", side_effect=Exception("upgrade fail")):
-            mock_get.return_value.create_backup.return_value = None
+            mock_get.return_value.create_backup.return_value = mock_backup
             result = service.upgrade("5.0.0", "fails")
         assert result["status"] == "error"
 
