@@ -220,16 +220,23 @@ class LockoutService:
             admin_user.failed_login_count = 0
             admin_user.must_change_password = True
             unlocked_count += 1
-            admin_audit = (
-                admin_user.id,
-                admin_user.username,
-                {
-                    "original_locked_until": original_locked_until.isoformat(),
-                    "failed_login_count": failed_count_before,
-                    "startup_time": now.isoformat(),
-                    "source": "startup_seed",
-                },
-            )
+            # 正常数据库行必有 id/username/locked_until；同时收窄类型以满足静态检查，
+            # 并避免脏数据导致启动强制解锁路径抛 AttributeError。
+            if (
+                admin_user.id is not None
+                and admin_user.username is not None
+                and original_locked_until is not None
+            ):
+                admin_audit = (
+                    admin_user.id,
+                    admin_user.username,
+                    {
+                        "original_locked_until": original_locked_until.isoformat(),
+                        "failed_login_count": failed_count_before,
+                        "startup_time": now.isoformat(),
+                        "source": "startup_seed",
+                    },
+                )
             logger.info("admin 账户强制解锁（单机版误锁保护）；已要求下次登录修改密码")
 
         # 2. 解锁所有过期锁定（不包括已在上面强制解锁的 admin）
