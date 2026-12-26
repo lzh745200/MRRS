@@ -15,6 +15,7 @@ const {
   mockCreateCenterUnit,
   mockFetchUnitGrants,
   mockSaveUnitGrants,
+  mockUpdateCenterUnit,
   mockGetErrorMessage,
   mockLogout,
   mockPush,
@@ -24,6 +25,7 @@ const {
   mockCreateCenterUnit: vi.fn(),
   mockFetchUnitGrants: vi.fn(),
   mockSaveUnitGrants: vi.fn(),
+  mockUpdateCenterUnit: vi.fn(),
   mockGetErrorMessage: vi.fn(),
   mockLogout: vi.fn(() => Promise.resolve()),
   mockPush: vi.fn(() => Promise.resolve()),
@@ -42,6 +44,7 @@ vi.mock('@/api/units', async (importOriginal) => {
     createCenterUnit: (...args: any[]) => mockCreateCenterUnit(...args),
     fetchUnitGrants: (...args: any[]) => mockFetchUnitGrants(...args),
     saveUnitGrants: (...args: any[]) => mockSaveUnitGrants(...args),
+    updateCenterUnit: (...args: any[]) => mockUpdateCenterUnit(...args),
   }
 })
 
@@ -73,9 +76,13 @@ const unit = {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  ;[mockFetchCenterUnits, mockCreateCenterUnit, mockFetchUnitGrants, mockSaveUnitGrants].forEach(
-    (m) => m.mockReset()
-  )
+  ;[
+    mockFetchCenterUnits,
+    mockCreateCenterUnit,
+    mockFetchUnitGrants,
+    mockSaveUnitGrants,
+    mockUpdateCenterUnit,
+  ].forEach((m) => m.mockReset())
   mockGetErrorMessage.mockReset()
   mockGetErrorMessage.mockReturnValue('加载失败')
 })
@@ -313,5 +320,70 @@ describe('views/units/CenterUnits.vue', () => {
     await wrapper.find('.btn-save-grants').trigger('click')
     await flushPromises()
     expect(wrapper.find('.grants-error').text()).toBe('加载失败')
+  })
+
+  it('编辑单位：回填两态值、更新成功并关闭面板', async () => {
+    const centerUnit = {
+      id: 1,
+      unit_code: 'C001',
+      name: '市局',
+      unit_type: 'center' as const,
+      parent_id: null,
+      status: 'active' as const,
+      legacy_organization_id: 5,
+    }
+    mockFetchCenterUnits.mockResolvedValue({ items: [unit, centerUnit], total: 2 })
+    mockUpdateCenterUnit.mockResolvedValueOnce({ ...centerUnit, name: '新名称' })
+    const wrapper = mount(CenterUnits)
+    await flushPromises()
+
+    await wrapper.findAll('.btn-edit')[0].trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.edit-panel').exists()).toBe(true)
+    expect((wrapper.find('.edit-name').element as HTMLInputElement).value).toBe('甲乡基层点')
+    expect((wrapper.find('.edit-parent').element as HTMLInputElement).value).toBe('1')
+    expect((wrapper.find('.edit-legacy').element as HTMLInputElement).value).toBe('')
+    await wrapper.find('.btn-close-edit').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.edit-panel').exists()).toBe(false)
+
+    await wrapper.findAll('.btn-edit')[1].trigger('click')
+    await wrapper.vm.$nextTick()
+    expect((wrapper.find('.edit-parent').element as HTMLInputElement).value).toBe('')
+    expect((wrapper.find('.edit-legacy').element as HTMLInputElement).value).toBe('5')
+    await wrapper.find('.edit-name').setValue(' 新名称 ')
+    await wrapper.find('.btn-save-edit').trigger('click')
+    await flushPromises()
+
+    expect(mockUpdateCenterUnit).toHaveBeenCalledWith(1, {
+      name: '新名称',
+      status: 'active',
+      parent_id: null,
+      legacy_organization_id: 5,
+    })
+    expect(ElMessage.success).toHaveBeenCalledWith('单位已更新')
+    expect(wrapper.find('.edit-panel').exists()).toBe(false)
+    expect(mockFetchCenterUnits).toHaveBeenCalledTimes(2)
+  })
+
+  it('编辑单位：空名称校验与接口失败提示', async () => {
+    mockFetchCenterUnits.mockResolvedValue({ items: [unit], total: 1 })
+    const wrapper = mount(CenterUnits)
+    await flushPromises()
+    await wrapper.find('.btn-edit').trigger('click')
+    await wrapper.vm.$nextTick()
+
+    await wrapper.find('.edit-name').setValue('   ')
+    await wrapper.find('.btn-save-edit').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.edit-error').text()).toBe('请填写单位名称')
+    expect(mockUpdateCenterUnit).not.toHaveBeenCalled()
+
+    await wrapper.find('.edit-name').setValue('甲乡基层点')
+    mockUpdateCenterUnit.mockRejectedValueOnce(new Error('update down'))
+    await wrapper.find('.btn-save-edit').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.edit-error').text()).toBe('加载失败')
+    expect(wrapper.find('.edit-panel').exists()).toBe(true)
   })
 })

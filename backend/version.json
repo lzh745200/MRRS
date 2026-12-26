@@ -1,13 +1,13 @@
 {
-  "version": "1.19.14",
+  "version": "1.19.15",
   "build": "20261226",
   "release_date": "2026-12-26",
-  "description": "写守卫按单位灰度、动作守卫权威映射与读接口对象级权限",
+  "description": "P0 安全基线与新主体单位边界",
   "features": [
-    "写守卫按单位启停：仅超级管理员可停用/恢复授权矩阵（二次确认 + 审计），普通管理员不可绕过；",
-    "影子期可观测与紧急回退：guard_decision 结构化日志、/system/metrics/guards 指标与 GUARD_EMERGENCY_DISABLED 开关；",
-    "写守卫统一判定入口：路由模板解析、别名覆盖与只读 POST 分类，查询/预检类 POST 不被误拦；",
-    "动作守卫权威映射：edit 默认仅推导 write，delete 按业务模块白名单，manage_roles 永不由矩阵推导；",
-    "读接口对象级权限回归：用户/组织/住户/审计/异步导出/备份/财务跨组织越权均 403/404。"
+    "新主体单位边界：新增 units/unit_legacy_map/unit_grants 与迁移 unit_001，/center/units 与 /unit/me 接口及中心/基层单位独立页；users 新增可空 principal_type/unit_id 字段。",
+    "兼容边界 403 门禁：新主体访问未迁移 legacy 路由一律 403 并写审计，is_admin 与旧角色不构成旁路；旧账号行为不变。",
+    "不可变新审计表 audit_logs_v2（迁移 audit_v2_001）：只追加哈希链、禁改删触发器、只读查询接口；旧审计/日志表定时清理默认冻结。",
+    "升级/迁移前备份 fail-closed：备份失败即中止升级或启动；加密备份恢复演练支持解密校验 ok_encrypted 与逐表清单对账。",
+    "启动强制解锁 admin 写审计并要求首登改密；恢复为新空间前流式校验审计哈希链，断链拒绝恢复（BACKUP_AUDIT_CHAIN_BROKEN）。"
   ]
 }

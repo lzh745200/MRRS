@@ -34,6 +34,15 @@ class UnitCreateRequest(BaseModel):
     legacy_organization_id: Optional[int] = None
 
 
+class UnitUpdateRequest(BaseModel):
+    """更新单位可编辑字段（仅提交出现的字段生效；unit_code 不可变）。"""
+
+    name: Optional[str] = Field(None, min_length=1, max_length=200)
+    status: Optional[str] = Field(None, pattern=r"^(active|inactive)$")
+    parent_id: Optional[int] = None
+    legacy_organization_id: Optional[int] = None
+
+
 class UnitGrantItem(BaseModel):
     """单条单位表单授权（三态，无继承）。"""
 
@@ -141,6 +150,70 @@ async def create_unit(
         unit_code=unit.unit_code,
     )
     return success_response(unit.to_dict(), message="单位创建成功")
+
+
+@router.patch(
+    "/units/{unit_id}",
+    dependencies=[Depends(require_action("units:write", module="units"))],
+)
+async def update_unit(
+    unit_id: int,
+    payload: UnitUpdateRequest,
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """更新单位名称/状态/上级/旧组织映射（unit_code 不可变）。"""
+    require_center_principal(current_user)
+    unit = _get_unit_or_404(db, unit_id)
+    fields = payload.model_fields_set
+    changed: List[str] = []
+    if "name" in fields and payload.name is not None:
+        unit.name = payload.name
+        changed.append("name")
+    if "status" in fields and payload.status is not None:
+        unit.status = payload.status
+        changed.append("status")
+    if "parent_id" in fields:
+        if payload.parent_id is not None:
+            if payload.parent_id == unit.id:
+                raise HTTPException(status_code=400, detail="上级单位不能是自身")
+            parent = db.query(Unit).filter(Unit.id == payload.parent_id).first()
+            if parent is None:
+                raise HTTPException(status_code=404, detail="上级单位不存在")
+            if parent.unit_type != "center":
+                raise HTTPException(status_code=400, detail="上级单位必须为汇总中心")
+            if unit.unit_type != "grassroots":
+                raise HTTPException(status_code=400, detail="汇总中心不能指定上级单位")
+        unit.parent_id = payload.parent_id
+        changed.append("parent_id")
+    if "legacy_organization_id" in fields:
+        if payload.legacy_organization_id is not None:
+            occupied = (
+                db.query(Unit)
+                .filter(
+                    Unit.legacy_organization_id == payload.legacy_organization_id,
+                    Unit.id != unit.id,
+                )
+                .first()
+            )
+            if occupied:
+                raise HTTPException(status_code=409, detail="该旧组织已映射到其他单位")
+        unit.legacy_organization_id = payload.legacy_organization_id
+        changed.append("legacy_organization_id")
+    safe_commit(db)
+    db.refresh(unit)
+
+    log_audit(
+        cast(AuditAction, "unit_update"),
+        user_id=getattr(current_user, "id", None),
+        username=getattr(current_user, "username", None),
+        resource_type="unit",
+        resource_id=str(unit.id),
+        details={"unit_code": unit.unit_code, "changed": changed},
+        principal_type="center_admin",
+        unit_code=unit.unit_code,
+    )
+    return success_response(unit.to_dict(), message="单位已更新")
 
 
 @router.get("/units/{unit_id}", dependencies=[Depends(require_action("units:read", module="units"))])

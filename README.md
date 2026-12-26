@@ -1,14 +1,23 @@
 # 帮扶管理信息系统
 
-> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.14
+> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.15
 
-![Version](https://img.shields.io/badge/version-1.19.14-blue)
+![Version](https://img.shields.io/badge/version-1.19.15-blue)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20ARM64-orange)
-![Tests](https://img.shields.io/badge/tests-24%2C988-brightgreen)
+![Tests](https://img.shields.io/badge/tests-25%2C201-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
 
-## 本版亮点（v1.19.14）
+## 本版亮点（v1.19.15）
+
+- 🛡 **升级与迁移前备份 fail-closed**：版本升级与启动迁移必须先创建完整备份，失败即中止；显式跳过需双人确认并写审计。
+- 💾 **加密备份演练与数据清单**：月度演练可解密加密备份并逐表校验 `data_manifest` 与上传清单；样本库预演通过（RPO 2.24s / RTO 0.67s，仅样本库本机值）。
+- 🔗 **不可变新审计表**：新增 `audit_logs_v2` 哈希链与只追加触发器、只读查询 `GET /api/v1/system/audit/logs-v2`，旧审计/日志表清理默认冻结。
+- 🧱 **新主体单位边界**：落地 `units` 与 `center_admin` / `unit_admin` / `filler`，新增中心单位与基层单位独立页；新主体访问未迁移 legacy 路由返回 403 并写审计。
+- 🔓 **启动解锁与恢复链校验**：启动强制解锁默认 `admin`、置下次登录改密并写审计；恢复为新空间切换前校验 `audit_logs_v2` 哈希链。
+- 🧪 后端 **17,354** / 前端 **358 files / 7,823 tests** / Electron **24** 全绿；API 端点 **890**、路由模块 **55**、迁移 **83**（单 head `unit_001`）。详见 `CHANGELOG.md` 的 1.19.15 段与发布说明。
+
+## 历史亮点（v1.19.14）
 
 - 🛡 **写守卫按单位灰度**：超级管理员可停用/恢复某单位的授权矩阵（`POST /org-grants/{org_id}/active`），停用后该单位回落 legacy；仅超管可操作、需二次确认并写审计，普通管理员不能绕过。默认 `GRANT_GUARD_MODE=off` 不拦截，按单位观察后再启用。
 - 📊 **影子期可观测与紧急回退**：结构化 `guard_decision` 日志（白名单字段，不含口令/令牌/正文）与 `GET /api/v1/system/metrics/guards` 指标（`would_block`、按路由/模块分布、401/403 计数）；`GUARD_EMERGENCY_DISABLED=true` 一键降级三守卫，不改代码即可回退。
@@ -473,8 +482,8 @@
 
 | 指标 | 结果 |
 |------|------|
-| 后端测试 | **17,345 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
-| 前端测试 | **7,820 passed**（358 个 `.test.ts`），0 失败 |
+| 后端测试 | **17,354 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
+| 前端测试 | **7,823 passed**（358 个 `.test.ts`），0 失败 |
 | 后端覆盖率 | **100%**（可覆盖集口径，门禁 `backend/.coveragerc` fail_under=100） |
 | 分支覆盖 | **100%**（`.coveragerc` `branch=True` 严格门禁 + 棘轮基线 100.0） |
 | 前端覆盖率 | **100%**（门禁 `vitest.config.ts` 12 组 glob 阈值 ×100） |
@@ -494,8 +503,8 @@
 | 深审台账 | OCR 2026-09-17 全量审查的 358 条 critical/high 已逐条复核（LIVE 337 条），本轮处置与遗留见 `deliverables/ocr-findings-ledger-2026-09-30.md` |
 | 真实 HTTP 探测 | 11 个探针脚本（`backend/tests/probe/`，覆盖认证/帮扶村/学校/经费/项目/政策/组织/报表/备份/审批/数据包），**与运行时刻/时区无关**（v1.12.11 起 `probe_r10` 的 `next_send_at` 断言按本地语义解析带偏移的 ISO） |
 
-> **本次全量验证**: 2026-12-24（v1.19.12 发布前复检）— 后端 **17,076** 用例（本地 12 段等价，0 skipped）、
-> 前端 **358 个 `.test.ts` / 7,820 用例**、
+> **本次全量验证**: 2026-12-26（v1.19.15 发布前复检）— 后端 **17,354** 用例（本地 12 段等价，0 skipped）、
+> 前端 **358 个 `.test.ts` / 7,823 用例**、
 > Electron 外壳 **24 用例**；质量门禁脚本全绿。
 > 覆盖率门禁：后端行+分支 **100%**、前端 12 组 glob 阈值 **100%**（CI 实测，精确分母以 CI 报告为准）。
 > flake8 app 0 / vue-tsc 0 / 源码 eslint 0；Alembic 单 head；
@@ -584,10 +593,10 @@ cd frontend && npm install && npm run dev
 
 | 测试类型 | 工具 | 数量 | 覆盖范围 |
 |---------|------|------|---------|
-| 后端测试（全量） | pytest | 17,345（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
+| 后端测试（全量） | pytest | 17,354（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
 | 后端集成测试 | pytest | 8 套 | Auth/Users/Policies/Search/Audit/API |
 | 后端安全测试 | pytest | 3 套 | Data Isolation/Audit/Retry |
-| 前端单元测试 | Vitest | 7,820（358 文件） | API/Store/Component/Composable/Utils |
+| 前端单元测试 | Vitest | 7,823（358 文件） | API/Store/Component/Composable/Utils |
 | E2E 测试 | Playwright | 154+ 流程（17 个 spec） | Login/Dashboard/Projects/Approval/Funds/导航正确性/响应时间 |
 | 视觉回归 | Playwright | 44 个关键页面（DOM 结构快照，非像素；含 26 个 tab 与 4 个表单） | 工作台/帮扶村/项目/经费/一户一档/影像库/消费帮扶/系统管理/数据校验/大屏 等 |
 | UI Token 契约 | Vitest | `tests/unit/ui/ui-tokens.test.ts` | 主题 3 套/字号缩放/密度/高对比/简化/大屏字号档/全局类 |

@@ -13,11 +13,13 @@ from app.api.v1.center import (
     UnitCreateRequest,
     UnitGrantItem,
     UnitGrantsUpdateRequest,
+    UnitUpdateRequest,
     create_unit,
     get_unit_detail,
     list_unit_grants,
     list_units,
     set_unit_grants,
+    update_unit,
 )
 from app.api.v1.unit import get_my_unit
 from app.models.unit import (
@@ -436,3 +438,129 @@ class TestUnitGrantsApi:
                 current_user=_unit_user("unit_admin", unit_id=grassroots.id), db=session,
             )
         assert exc.value.status_code == 403
+
+
+class TestUnitUpdate:
+    @pytest.mark.asyncio
+    async def test_empty_payload_no_op_audited(self, session):
+        _c, grassroots, _i = _seed(session)
+        with patch("app.api.v1.center.log_audit") as mock_audit:
+            resp = await update_unit(
+                grassroots.id, UnitUpdateRequest(), current_user=_center(), db=session,
+            )
+        assert resp["data"]["unit_code"] == "G001"
+        assert mock_audit.call_args.kwargs["details"]["changed"] == []
+        assert mock_audit.call_args.args[0] == "unit_update"
+
+    @pytest.mark.asyncio
+    async def test_update_name_and_status(self, session):
+        _c, grassroots, _i = _seed(session)
+        with patch("app.api.v1.center.log_audit") as mock_audit:
+            resp = await update_unit(
+                grassroots.id,
+                UnitUpdateRequest(name="改名基层点", status="inactive"),
+                current_user=_center(), db=session,
+            )
+        assert resp["data"]["name"] == "改名基层点"
+        assert resp["data"]["status"] == "inactive"
+        assert mock_audit.call_args.kwargs["details"]["changed"] == ["name", "status"]
+
+    @pytest.mark.asyncio
+    async def test_update_parent_link_and_clear(self, session):
+        center, grassroots, _i = _seed(session)
+        with patch("app.api.v1.center.log_audit") as mock_audit:
+            resp = await update_unit(
+                grassroots.id,
+                UnitUpdateRequest(parent_id=center.id),
+                current_user=_center(), db=session,
+            )
+            assert resp["data"]["parent_id"] == center.id
+            assert mock_audit.call_args.kwargs["details"]["changed"] == ["parent_id"]
+
+            cleared = await update_unit(
+                grassroots.id,
+                UnitUpdateRequest(parent_id=None),
+                current_user=_center(), db=session,
+            )
+            assert cleared["data"]["parent_id"] is None
+
+    @pytest.mark.asyncio
+    async def test_update_parent_self_400(self, session):
+        center, _g, _i = _seed(session)
+        with pytest.raises(HTTPException) as exc:
+            await update_unit(
+                center.id, UnitUpdateRequest(parent_id=center.id),
+                current_user=_center(), db=session,
+            )
+        assert exc.value.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_update_parent_missing_404(self, session):
+        _c, grassroots, _i = _seed(session)
+        with pytest.raises(HTTPException) as exc:
+            await update_unit(
+                grassroots.id, UnitUpdateRequest(parent_id=9999),
+                current_user=_center(), db=session,
+            )
+        assert exc.value.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_update_parent_must_be_center(self, session):
+        _c, grassroots, inactive = _seed(session)
+        with pytest.raises(HTTPException) as exc:
+            await update_unit(
+                grassroots.id, UnitUpdateRequest(parent_id=inactive.id),
+                current_user=_center(), db=session,
+            )
+        assert exc.value.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_update_center_cannot_have_parent(self, session):
+        center, _g, _i = _seed(session)
+        other_center = Unit(unit_code="C002", name="第二中心", unit_type="center")
+        session.add(other_center)
+        session.commit()
+        with pytest.raises(HTTPException) as exc:
+            await update_unit(
+                other_center.id, UnitUpdateRequest(parent_id=center.id),
+                current_user=_center(), db=session,
+            )
+        assert exc.value.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_update_legacy_duplicate_409_and_valid_set(self, session):
+        _c, grassroots, inactive = _seed(session)
+        with pytest.raises(HTTPException) as exc:
+            await update_unit(
+                inactive.id, UnitUpdateRequest(legacy_organization_id=10),
+                current_user=_center(), db=session,
+            )
+        assert exc.value.status_code == 409
+        with patch("app.api.v1.center.log_audit") as mock_audit:
+            resp = await update_unit(
+                inactive.id, UnitUpdateRequest(legacy_organization_id=20),
+                current_user=_center(), db=session,
+            )
+        assert resp["data"]["legacy_organization_id"] == 20
+        assert mock_audit.call_args.kwargs["details"]["changed"] == ["legacy_organization_id"]
+        cleared = await update_unit(
+            inactive.id, UnitUpdateRequest(legacy_organization_id=None),
+            current_user=_center(), db=session,
+        )
+        assert cleared["data"]["legacy_organization_id"] is None
+        assert mock_audit.call_args.kwargs["details"]["changed"] == ["legacy_organization_id"]
+
+    @pytest.mark.asyncio
+    async def test_update_forbidden_and_missing(self, session):
+        _c, grassroots, _i = _seed(session)
+        with pytest.raises(HTTPException) as exc:
+            await update_unit(
+                grassroots.id, UnitUpdateRequest(name="x"),
+                current_user=_unit_user("filler", unit_id=grassroots.id), db=session,
+            )
+        assert exc.value.status_code == 403
+        with pytest.raises(HTTPException) as exc2:
+            await update_unit(
+                9999, UnitUpdateRequest(name="x"), current_user=_center(), db=session,
+            )
+        assert exc2.value.status_code == 404

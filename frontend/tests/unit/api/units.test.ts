@@ -1,15 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const { mockGet, mockPost, mockPut } = vi.hoisted(() => ({
+const { mockGet, mockPost, mockPut, mockPatch } = vi.hoisted(() => ({
   mockGet: vi.fn(),
   mockPost: vi.fn(),
   mockPut: vi.fn(),
+  mockPatch: vi.fn(),
 }))
 
 vi.mock('@/api/request', () => ({
   get: (...args: any[]) => mockGet(...args),
   post: (...args: any[]) => mockPost(...args),
   put: (...args: any[]) => mockPut(...args),
+  patch: (...args: any[]) => mockPatch(...args),
 }))
 
 import {
@@ -18,6 +20,7 @@ import {
   fetchMyUnit,
   fetchUnitGrants,
   saveUnitGrants,
+  updateCenterUnit,
   GRANT_LEVEL_LABELS,
   UNIT_TYPE_LABELS,
 } from '@/api/units'
@@ -64,6 +67,16 @@ describe('api/units', () => {
         { form_code: 'F01', grant_level: 'edit' },
         { form_code: 'F02', grant_level: 'none' },
       ],
+    })
+  })
+
+  it('updateCenterUnit PATCH 部分更新字段', async () => {
+    mockPatch.mockResolvedValueOnce({ id: 3, status: 'inactive' })
+    await updateCenterUnit(3, { name: '改名', status: 'inactive', parent_id: null })
+    expect(mockPatch).toHaveBeenCalledWith('/center/units/3', {
+      name: '改名',
+      status: 'inactive',
+      parent_id: null,
     })
   })
 

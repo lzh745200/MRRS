@@ -5459,4 +5459,58 @@ VERSION_HISTORY_DATA = [
             ),
         ],
     },
+    {
+        "version": "1.19.15",
+        "date": "2026-12-26",
+        "description": "P0 安全基线与新主体单位边界",
+        "features": [
+            (
+                "新主体单位边界：新增 units（unit_code 唯一）、unit_legacy_map、unit_grants 模型与迁移 unit_001（存在性守卫，旧 organization"
+                "s 不动）；/api/v1/center/units（列表/创建/详情、表单授权查询与 upsert，仅 center_admin）、/api/v1/unit/me（仅 unit_admi"
+                "n/filler 且绑定单位，只读本单位与授权）；"
+            ),
+            (
+                "新主体字段与前端独立页：users 新增可空 principal_type/unit_id 与索引（迁移 user_principal_001）；登录/刷新/当前用户响应暴露 princi"
+                "pal_type/unit_id；新增 /center/units（单位列表/创建/表单授权维护、层级与旧组织录入、退出登录）与 /unit/me（本单位授权只读、退出登录）独立全屏页，路"
+                "由守卫将新主体收口到落地页/改密页/退出登录。"
+            ),
+            (
+                "旧组织回填工具：新增 backend/scripts/backfill_units_from_orgs.py（默认 dry-run、--apply 单事务、只读 organizations"
+                "、确定性生成 units 与映射；幂等、编码冲突不覆盖、父级缺失告警）。"
+            ),
+            (
+                "不可变新审计表：新增 audit_logs_v2（迁移 audit_v2_001）与 core/audit_v2：prev_hash/payload_hash 哈希链、BEFORE UPD"
+                "ATE/DELETE 触发器、链尾唯一索引与冲突重试、进程内追加串行化；新增只读接口 GET /api/v1/system/audit/logs-v2；AuditLogger 通用审计事件"
+                "镜像写入新表（失败告警不阻断）；"
+            ),
+            (
+                "兼容边界 403 门禁：新增 core/compat_boundary，新主体（center_admin/unit_admin/filler）访问未迁移 legacy 路由一律 403 +"
+                " 审计 compat_denied，is_admin/旧角色不构成旁路；旧账号行为不变。"
+            ),
+            (
+                "加密备份恢复演练：restore_drill_service 使用运行时 BACKUP_ENCRYPTION_KEY 解密到临时目录校验，通过记 ok_encrypted，缺密钥/错误口令"
+                "/不可读记 fail，旧式成员加密记 skipped_encrypted（告警且视为未通过）；演练扩展为 integrity_check + foreign_key_check + 全表行"
+                "数；"
+            ),
+            (
+                "升级/迁移前备份 fail-closed：VersionService.upgrade 备份失败/缺失即中止升级；启动期 Alembic 迁移前强制完整备份，失败中止启动；显式跳过需 al"
+                "low_no_backup=True 且 operator/reviewer 为不同自然人并写审计。"
+            ),
+            (
+                "对账脚本与样本库预演：新增 backend/scripts/verify_data_integrity.py v1.2.0（只读逐表行数/规范 JSON 摘要、uploads 清单哈希、审"
+                "计尾部、可复现元数据、同名 .sha256、compare --strict-tool-match）与 scripts/p0_rehearsal.py 隔离沙箱预演（真实 uploads "
+                "+ 加密备份 + 解密恢复 + 回滚 + RPO/RTO 实测）…"
+            ),
+            (
+                "旧审计/日志表定时清理默认冻结：新增 AUDIT_LEGACY_CLEANUP_FROZEN（默认 True），冻结期内清理任务不打开数据库会话仅记提示日志；显式设为 false 才按原保"
+                "留期清理旧表；audit_logs_v2 永不在清理白名单。"
+            ),
+            (
+                "启动解锁语义：每次启动对默认 admin 强制解锁（即使锁未过期），置 must_change_password=True 并写 admin_forced_unlock 审计（原锁定截止时"
+                "间、失败次数、启动时间、来源）；其他账户只清理已过期锁，未过期锁继续生效。"
+            ),
+            "恢复前审计链校验：恢复为新空间在切换前流式校验 audit_logs_v2 哈希链，缺表/读库异常/篡改统一返回 BACKUP_AUDIT_CHAIN_BROKEN（400）。",
+            "单位校验与回填：创建单位拒绝重复 legacy_organization_id（409）；回填工具合并仅存在于 unit_legacy_map 的映射并精确挂接父子单位。",
+        ],
+    },
 ]

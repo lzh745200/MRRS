@@ -76,12 +76,45 @@
             <td>{{ UNIT_TYPE_LABELS[unit.unit_type] }}</td>
             <td>{{ unit.status }}</td>
             <td>
+              <button type="button" class="btn-edit" @click="openEdit(unit)">编辑</button>
               <button type="button" class="btn-grants" @click="openGrants(unit)">授权</button>
             </td>
           </tr>
         </tbody>
       </table>
       <p v-if="units.length === 0" class="empty">暂无单位</p>
+    </section>
+
+    <section v-if="editVisible" class="edit-panel">
+      <h2>编辑单位 · {{ editingUnit?.unit_code }}</h2>
+      <p v-if="editError" class="edit-error">{{ editError }}</p>
+      <div class="form-row">
+        <label>
+          单位名称
+          <input v-model="editForm.name" class="edit-name" />
+        </label>
+        <label>
+          状态
+          <select v-model="editForm.status" class="edit-status">
+            <option value="active">启用</option>
+            <option value="inactive">停用</option>
+          </select>
+        </label>
+        <label>
+          上级单位 ID
+          <input v-model="editForm.parent_id" class="edit-parent" inputmode="numeric" />
+        </label>
+        <label>
+          旧组织 ID
+          <input
+            v-model="editForm.legacy_organization_id"
+            class="edit-legacy"
+            inputmode="numeric"
+          />
+        </label>
+        <button type="button" class="btn-save-edit" @click="saveEdit">保存</button>
+        <button type="button" class="btn-close-edit" @click="editVisible = false">取消</button>
+      </div>
     </section>
 
     <section v-if="grantsVisible" class="grants-panel">
@@ -128,10 +161,12 @@ import {
   fetchCenterUnits,
   fetchUnitGrants,
   saveUnitGrants,
+  updateCenterUnit,
   UNIT_TYPE_LABELS,
   type GrantDraft,
   type UnitGrantItem,
   type UnitItem,
+  type UnitStatus,
   type UnitType,
 } from '@/api/units'
 import { getErrorMessage } from '@/utils/getErrorMessage'
@@ -147,6 +182,16 @@ const form = reactive({
   unit_code: '',
   name: '',
   unit_type: 'center' as UnitType,
+  parent_id: '',
+  legacy_organization_id: '',
+})
+
+const editVisible = ref(false)
+const editError = ref('')
+const editingUnit = ref<UnitItem | null>(null)
+const editForm = reactive({
+  name: '',
+  status: 'active' as UnitStatus,
   parent_id: '',
   legacy_organization_id: '',
 })
@@ -217,6 +262,39 @@ async function createUnit() {
     errorMsg.value = getErrorMessage(err)
   } finally {
     creating.value = false
+  }
+}
+
+function openEdit(unit: UnitItem) {
+  editingUnit.value = unit
+  editVisible.value = true
+  editError.value = ''
+  editForm.name = unit.name
+  editForm.status = unit.status
+  editForm.parent_id = unit.parent_id === null ? '' : String(unit.parent_id)
+  editForm.legacy_organization_id =
+    unit.legacy_organization_id === null ? '' : String(unit.legacy_organization_id)
+}
+
+async function saveEdit() {
+  const unit = editingUnit.value as UnitItem
+  const name = editForm.name.trim()
+  if (!name) {
+    editError.value = '请填写单位名称'
+    return
+  }
+  try {
+    await updateCenterUnit(unit.id, {
+      name,
+      status: editForm.status,
+      parent_id: toOptionalNumber(editForm.parent_id),
+      legacy_organization_id: toOptionalNumber(editForm.legacy_organization_id),
+    })
+    ElMessage.success('单位已更新')
+    editVisible.value = false
+    await loadUnits()
+  } catch (err) {
+    editError.value = getErrorMessage(err)
   }
 }
 

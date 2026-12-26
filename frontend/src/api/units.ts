@@ -4,7 +4,7 @@
  * - 汇总中心（center_admin）：单位列表 / 创建 / 详情、单位表单授权查询与保存
  * - 基层单位（unit_admin / filler）：查看本单位信息与授权
  */
-import { get, post, put } from '@/api/request'
+import { get, patch, post, put } from '@/api/request'
 
 export type UnitType = 'center' | 'grassroots'
 export type UnitStatus = 'active' | 'inactive'
@@ -49,6 +49,13 @@ export interface CreateUnitPayload {
   legacy_organization_id?: number | null
 }
 
+export interface UnitUpdatePayload {
+  name?: string
+  status?: UnitStatus
+  parent_id?: number | null
+  legacy_organization_id?: number | null
+}
+
 export interface GrantDraft {
   form_code: string
   grant_level: UnitGrantLevel
@@ -79,6 +86,11 @@ export function fetchCenterUnits(params: Record<string, unknown> = {}): Promise<
 /** 汇总中心：登记新单位 */
 export function createCenterUnit(payload: CreateUnitPayload): Promise<UnitItem> {
   return post('/center/units', payload)
+}
+
+/** 汇总中心：更新单位名称/状态/上级/旧组织映射（unit_code 不可变） */
+export function updateCenterUnit(unitId: number, payload: UnitUpdatePayload): Promise<UnitItem> {
+  return patch(`/center/units/${unitId}`, payload)
 }
 
 /** 汇总中心：读取某单位表单授权 */
