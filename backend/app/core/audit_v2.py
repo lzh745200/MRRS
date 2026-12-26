@@ -104,14 +104,14 @@ def append_audit_v2(*, action: str, session=None, **fields) -> Any:
     except Exception:
         try:
             db.rollback()
-        except Exception:  # noqa: BLE001 - 回滚失败不掩盖原异常
+        except Exception:  # noqa: BLE001  # nosec:swallow - 回滚失败不掩盖原异常
             pass
         raise
     finally:
         if own_session:
             try:
                 db.close()
-            except Exception:  # noqa: BLE001 - 关闭失败不影响已提交结果
+            except Exception:  # noqa: BLE001  # nosec:swallow - 关闭失败不影响已提交结果
                 pass
 
 

@@ -48,7 +48,7 @@ def _deny(user, path: str, reason: str) -> None:
             resource_id=path,
             details={"reason": reason, "principal_type": get_principal_type(user)},
         )
-    except Exception:  # noqa: BLE001 - 审计失败不改变拒绝结论
+    except Exception:  # noqa: BLE001  # nosec:swallow - 审计失败不改变拒绝结论
         pass
     # 新审计表（B3）：只追加 + 链；安全版本失败只告警，不阻断 403
     from app.core.audit_v2 import append_audit_v2_safe

@@ -394,3 +394,20 @@ class TestSchedulerEncryptedStatuses:
              patch("app.services.backup_scheduler._send_backup_reminder") as mock_send:
             await restore_drill_job()
         assert mock_send.called
+
+    @pytest.mark.asyncio
+    async def test_other_status_logs_without_reminder(self):
+        from app.services.backup_scheduler import restore_drill_job
+
+        db = MagicMock()
+        ctx = MagicMock()
+        ctx.__enter__ = MagicMock(return_value=db)
+        ctx.__exit__ = MagicMock(return_value=False)
+        with patch("app.services.backup_scheduler.get_config", return_value="30"), \
+             patch("app.services.restore_drill_service.is_drill_due", return_value=True), \
+             patch("app.services.backup_scheduler.get_db_context", return_value=ctx), \
+             patch("app.services.restore_drill_service.run_restore_drill",
+                   return_value={"status": "never", "backup_file": None}), \
+             patch("app.services.backup_scheduler._send_backup_reminder") as mock_send:
+            await restore_drill_job()
+        assert not mock_send.called
