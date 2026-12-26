@@ -7,12 +7,14 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import false, func
 from sqlalchemy.orm import Session
 
+from app.api.v1.deps import require_action
 from app.core.data_permission import _get_scope_org_ids
 from app.core.database import get_db
 from app.core.permission_utils import is_admin, is_superuser, require_superuser
 from app.core.response import ok_list, success_response
 from app.core.security import get_current_user
 from app.models.audit import AuditAction, AuditLevel, AuditStatus
+from app.models.audit_v2 import AuditLogV2
 from app.services.audit_service import AuditService, SecurityEventService
 from app.utils.audit_logger import AuditLevel as AuditLoggerLevel
 from app.utils.audit_logger import AuditLogger
@@ -721,6 +723,37 @@ async def get_audit_logs(
         page=page,
         page_size=page_size,
     )
+
+
+@router.get("/logs-v2", dependencies=[Depends(require_action("audit:read", module="audit"))])
+async def get_audit_logs_v2(
+    action: Optional[str] = None,
+    username: Optional[str] = None,
+    status: Optional[str] = None,
+    level: Optional[str] = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=100),
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """新审计表 ``audit_logs_v2`` 只读查询（无 PATCH/DELETE 入口）。"""
+    if not is_admin(current_user):
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    query = db.query(AuditLogV2)
+    for field, value in (
+        ("action", action), ("username", username), ("status", status), ("level", level)
+    ):
+        if value:
+            query = query.filter(getattr(AuditLogV2, field) == value)
+    total = query.count()
+    rows = (
+        query.order_by(AuditLogV2.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+    return ok_list([row.to_dict() for row in rows], total, page, page_size)
 
 
 @router.get("/logs/{log_id}")

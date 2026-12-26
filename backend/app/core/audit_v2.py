@@ -3,10 +3,13 @@
 - ``audit_logs_v2`` 由数据库触发器禁止 UPDATE/DELETE（见迁移 ``audit_v2_001``）；
 - 每次追加在进程内 ``_APPEND_LOCK`` 下完成「读上一条 payload_hash → 计算本条 →
   插入 → 提交」，保证同进程多会话并发写不会分叉/断链；
+- 跨进程并发由 ``ux_audit_logs_v2_chain_prev``（``COALESCE(prev_hash,'<root>')``
+  唯一索引）兜底：并发抢占同一链尾时后写者触发 IntegrityError，回滚后重读链尾重试；
 - 追加失败只告警（``append_audit_v2_safe``），不阻断业务/403 处理，避免递归。
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -32,6 +35,7 @@ CHAIN_FIELDS = (
 )
 
 _APPEND_LOCK = threading.RLock()
+_APPEND_RETRIES = 3
 
 TRIGGER_SQL = (
     (
@@ -47,6 +51,18 @@ TRIGGER_SQL = (
         "SELECT RAISE(ABORT, 'audit_logs_v2 is append-only'); END",
     ),
 )
+
+
+def _safe_rollback(db: Any) -> None:
+    """回滚失败不掩盖原异常。"""
+    with contextlib.suppress(Exception):
+        db.rollback()
+
+
+def _safe_close(db: Any) -> None:
+    """关闭失败不影响已提交结果。"""
+    with contextlib.suppress(Exception):
+        db.close()
 
 
 def payload_dict(row: Any) -> dict:
@@ -74,7 +90,12 @@ def verify_chain(rows: Iterable[Any]) -> tuple[bool, Optional[int]]:
 
 
 def append_audit_v2(*, action: str, session=None, **fields) -> Any:
-    """追加一条审计（带链）；失败抛出，由调用方决定是否吞掉。"""
+    """追加一条审计（带链）；失败抛出，由调用方决定是否吞掉。
+
+    并发抢占同一链尾时（唯一索引冲突）回滚后重读链尾重试，最多 ``_APPEND_RETRIES`` 次。
+    """
+    from sqlalchemy.exc import IntegrityError
+
     from app.models.audit_v2 import AuditLogV2
 
     own_session = session is None
@@ -84,35 +105,37 @@ def append_audit_v2(*, action: str, session=None, **fields) -> Any:
 
         db = new_space_session()
     try:
-        with _APPEND_LOCK:
-            last = (
-                db.query(AuditLogV2.payload_hash)
-                .order_by(AuditLogV2.id.desc())
-                .first()
-            )
-            entry = AuditLogV2(action=action, prev_hash=last[0] if last else None, **fields)
-            # 列默认值在 INSERT 时才生效；先显式补齐再算哈希，保证写入/回读哈希一致
-            if not entry.status:
-                entry.status = "success"
-            if not entry.level:
-                entry.level = "info"
-            entry.payload_hash = compute_payload_hash(entry)
-            db.add(entry)
-            db.commit()
-            db.refresh(entry)
-            return entry
-    except Exception:
-        try:
-            db.rollback()
-        except Exception:  # noqa: BLE001 - 回滚失败不掩盖原异常  # nosec:swallow
-            pass
+        attempt = 0
+        while True:
+            try:
+                with _APPEND_LOCK:
+                    last = (
+                        db.query(AuditLogV2.payload_hash)
+                        .order_by(AuditLogV2.id.desc())
+                        .first()
+                    )
+                    entry = AuditLogV2(action=action, prev_hash=last[0] if last else None, **fields)
+                    # 列默认值在 INSERT 时才生效；先显式补齐再算哈希，保证写入/回读哈希一致
+                    if not entry.status:
+                        entry.status = "success"
+                    if not entry.level:
+                        entry.level = "info"
+                    entry.payload_hash = compute_payload_hash(entry)
+                    db.add(entry)
+                    db.commit()
+                    db.refresh(entry)
+                    return entry
+            except IntegrityError:
+                if attempt >= _APPEND_RETRIES - 1:
+                    raise
+                _safe_rollback(db)
+                attempt += 1
+    except Exception:  # noqa: BLE001 - 统一回滚后向上抛出
+        _safe_rollback(db)
         raise
     finally:
         if own_session:
-            try:
-                db.close()
-            except Exception:  # noqa: BLE001 - 关闭失败不影响已提交结果  # nosec:swallow
-                pass
+            _safe_close(db)
 
 
 def append_audit_v2_safe(*, action: str, session=None, **fields) -> bool:

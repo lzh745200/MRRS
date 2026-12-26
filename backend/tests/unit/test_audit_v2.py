@@ -172,11 +172,16 @@ class _FakeQuery:
 
 
 class _FakeSession:
-    def __init__(self, first_value=None, commit_error=False, rollback_error=False, close_error=False):
+    def __init__(
+        self, first_value=None, commit_error=False, rollback_error=False,
+        close_error=False, integrity_failures=0,
+    ):
         self._first = first_value
         self.commit_error = commit_error
         self.rollback_error = rollback_error
         self.close_error = close_error
+        self.integrity_failures = integrity_failures
+        self.commit_attempts = 0
         self.rolled_back = False
         self.closed = False
 
@@ -187,6 +192,12 @@ class _FakeSession:
         self.added = obj
 
     def commit(self):
+        from sqlalchemy.exc import IntegrityError
+
+        self.commit_attempts += 1
+        if self.integrity_failures > 0:
+            self.integrity_failures -= 1
+            raise IntegrityError("stmt", {}, Exception("chain tail conflict"))
         if self.commit_error:
             raise RuntimeError("commit boom")
 
@@ -231,6 +242,42 @@ class TestErrorPaths:
     def test_safe_returns_true_on_success(self):
         with patch("app.core.audit_v2.append_audit_v2", return_value=SimpleNamespace(id=1)):
             assert append_audit_v2_safe(action="x") is True
+
+    def test_integrity_conflict_retries_then_succeeds(self):
+        fake = _FakeSession(integrity_failures=1)
+        entry = append_audit_v2(action="retry", session=fake)
+        assert entry.action == "retry"
+        assert fake.commit_attempts == 2
+        assert fake.rolled_back is True
+
+    def test_integrity_conflict_exhausted_raises(self):
+        from sqlalchemy.exc import IntegrityError
+
+        fake = _FakeSession(integrity_failures=10)
+        with pytest.raises(IntegrityError):
+            append_audit_v2(action="retry-fail", session=fake)
+        assert fake.commit_attempts == 3
+
+
+class TestChainTailUniqueIndex:
+    def test_unique_chain_tail_index_rejects_fork(self, tmp_path):
+        engine = _make_engine(tmp_path, "fork.db")
+        Session = sessionmaker(bind=engine)
+        s = Session()
+        try:
+            append_audit_v2(action="a", session=s)
+            # 第二条根记录（prev_hash 归一后同样为 <root>）被唯一索引拒绝
+            with pytest.raises(sa.exc.IntegrityError):
+                s.execute(
+                    sa.text(
+                        "INSERT INTO audit_logs_v2 (action, status, level, prev_hash, payload_hash, created_at) "
+                        "VALUES ('fork', 'success', 'info', NULL, 'x', CURRENT_TIMESTAMP)"
+                    )
+                )
+            s.rollback()
+        finally:
+            s.close()
+            engine.dispose()
 
 
 class TestRetentionWhitelist:

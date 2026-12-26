@@ -58,12 +58,19 @@ def upgrade() -> None:
         op.create_index("ix_audit_logs_v2_created_at", "audit_logs_v2", ["created_at"])
         op.create_index("ix_audit_logs_v2_username", "audit_logs_v2", ["username"])
         op.create_index("ix_audit_logs_v2_unit_code", "audit_logs_v2", ["unit_code"])
+    # 链尾唯一（首条 prev_hash 为 NULL，用 COALESCE 归一到 '<root>'）：跨进程并发写同一前驱
+    # 时后写者触发唯一冲突 → 应用层回滚重读链尾重试，避免链分叉。
+    op.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS ux_audit_logs_v2_chain_prev "
+        "ON audit_logs_v2 (COALESCE(prev_hash, '<root>'))"
+    )
     _create_triggers()
 
 
 def downgrade() -> None:
     op.execute("DROP TRIGGER IF EXISTS audit_logs_v2_no_update")
     op.execute("DROP TRIGGER IF EXISTS audit_logs_v2_no_delete")
+    op.execute("DROP INDEX IF EXISTS ux_audit_logs_v2_chain_prev")
     insp = sa.inspect(op.get_bind())
     if insp.has_table("audit_logs_v2"):
         op.drop_table("audit_logs_v2")
