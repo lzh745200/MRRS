@@ -55,13 +55,13 @@ class TestClassifyRoute:
 
 class TestEnforceCompatBoundary:
     def test_legacy_account_unaffected(self):
-        cb.enforce_compat_boundary(_user(), "/api/v1/supported-villages")
+        assert cb.enforce_compat_boundary(_user(), "/api/v1/supported-villages") is None
 
     def test_public_route_allowed_for_new_principal(self):
-        cb.enforce_compat_boundary(_user("filler"), "/api/v1/auth/me")
+        assert cb.enforce_compat_boundary(_user("filler"), "/api/v1/auth/me") is None
 
     def test_center_admin_on_center_route_allowed(self):
-        cb.enforce_compat_boundary(_user("center_admin"), "/api/v1/center/units")
+        assert cb.enforce_compat_boundary(_user("center_admin"), "/api/v1/center/units") is None
 
     def test_unit_principal_on_center_route_denied(self):
         with patch("app.utils.audit_logger.log_audit") as audit:
@@ -79,8 +79,8 @@ class TestEnforceCompatBoundary:
         assert exc.value.status_code == 403
 
     def test_unit_principals_on_unit_route_allowed(self):
-        cb.enforce_compat_boundary(_user("unit_admin"), "/api/v1/unit/forms")
-        cb.enforce_compat_boundary(_user("filler"), "/api/v1/unit/forms")
+        assert cb.enforce_compat_boundary(_user("unit_admin"), "/api/v1/unit/forms") is None
+        assert cb.enforce_compat_boundary(_user("filler"), "/api/v1/unit/forms") is None
 
     def test_new_principal_on_legacy_route_denied(self):
         for pt in ("center_admin", "unit_admin", "filler"):
@@ -110,14 +110,16 @@ class TestEnforceForRequest:
                 cb.enforce_compat_boundary_for_request(_user("filler"), _req("/api/v1/supported-villages"))
 
     def test_missing_request_or_path_is_noop(self):
-        cb.enforce_compat_boundary_for_request(_user("filler"), None)
-        cb.enforce_compat_boundary_for_request(_user("filler"), SimpleNamespace(url=None))
-        cb.enforce_compat_boundary_for_request(_user("filler"), SimpleNamespace(url=SimpleNamespace(path=None)))
+        assert cb.enforce_compat_boundary_for_request(_user("filler"), None) is None
+        assert cb.enforce_compat_boundary_for_request(_user("filler"), SimpleNamespace(url=None)) is None
+        assert cb.enforce_compat_boundary_for_request(
+            _user("filler"), SimpleNamespace(url=SimpleNamespace(path=None))
+        ) is None
 
 
 class TestUnitScope:
     def test_legacy_account_unaffected(self):
-        cb.require_unit_scope(_user(), 999)
+        assert cb.require_unit_scope(_user(), 999) is None
 
     def test_center_admin_cannot_touch_unit_detail(self):
         with pytest.raises(HTTPException) as exc:
@@ -126,8 +128,8 @@ class TestUnitScope:
         assert "汇总中心" in exc.value.detail
 
     def test_unit_principal_own_unit_allowed(self):
-        cb.require_unit_scope(_user("unit_admin", unit_id=10), 10)
-        cb.require_unit_scope(_user("filler", unit_id=10), "10")
+        assert cb.require_unit_scope(_user("unit_admin", unit_id=10), 10) is None
+        assert cb.require_unit_scope(_user("filler", unit_id=10), "10") is None
 
     def test_unit_principal_cross_unit_denied(self):
         with pytest.raises(HTTPException) as exc:

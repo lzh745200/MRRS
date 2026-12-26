@@ -167,7 +167,7 @@ def test_alembic_upgrade_head_repairs_legacy_account_package_db(tmp_path):
     try:
         with engine.connect() as conn:
             version = conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar()
-            assert version == "org_code_backfill_001"  # 当前 head（perf_link_deadline_indexes_001 之后新增组织编码补齐）
+            assert version == "audit_v2_001"  # 当前 head（org_code_backfill_001 之后新增 audit_logs_v2）
             for table in ACCOUNT_TABLES:
                 assert "sync_version" in _columns(conn, table), table
             assert conn.execute(

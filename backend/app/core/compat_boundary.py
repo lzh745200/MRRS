@@ -9,7 +9,7 @@
 """
 from __future__ import annotations
 
-from typing import Optional
+from typing import Optional, cast
 
 from fastapi import HTTPException
 
@@ -39,10 +39,10 @@ def classify_route(path: str) -> str:
 
 def _deny(user, path: str, reason: str) -> None:
     try:
-        from app.utils.audit_logger import log_audit
+        from app.utils.audit_logger import AuditAction, log_audit
 
         log_audit(
-            "compat_denied",
+            cast(AuditAction, "compat_denied"),
             username=getattr(user, "username", None),
             resource_type="route",
             resource_id=path,

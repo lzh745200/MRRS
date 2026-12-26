@@ -49,6 +49,7 @@ REVIEWED_PLAIN_JSON_COLUMNS = {
     "audit_logs.metadata",
     "audit_logs.new_value",
     "audit_logs.old_value",
+    "audit_logs_v2.details",                         # 审计 v2：写入即定型，只增不改
     "data_conflicts.import_data",                    # 冲突记录：整体写入/整体合并
     "data_conflicts.local_data",
     "data_conflicts.merged_data",
@@ -116,9 +117,9 @@ class TestInventoryRatchet:
 
     def test_baseline_sizes_are_documented(self):
         """台账规模快照：防"大改后清单被顺手删空"式弱化。"""
-        assert len(REVIEWED_PLAIN_JSON_COLUMNS) == 25
+        assert len(REVIEWED_PLAIN_JSON_COLUMNS) == 26
         assert len(MUTABLE_JSON_COLUMNS) == 1
-        assert len(_json_columns()) == 26
+        assert len(_json_columns()) == 27
 
 
 class TestInplaceMutationSemantics:
