@@ -9,6 +9,7 @@
 审计日志同时写入：
 1. Python logging 系统（app.log 中的 [AUDIT] JSON 行）
 2. 数据库 audit_logs / login_attempts 表（合规审计追踪）
+3. 只追加审计表 audit_logs_v2（B3：哈希链，镜像写入；旧表保留兼容读取）
 """
 
 import json
@@ -17,6 +18,7 @@ from app.utils.time_utils import utcnow
 from enum import Enum
 from typing import Any, Dict, Optional, Union
 from app.core.transaction import safe_commit
+from app.core.audit_v2 import append_audit_v2_safe
 
 logger = logging.getLogger(__name__)
 
@@ -152,6 +154,9 @@ class AuditLogger:
         level: AuditLevel = AuditLevel.INFO,
         ip_address: Optional[str] = None,
         user_agent: Optional[str] = None,
+        principal_type: Optional[str] = None,
+        unit_code: Optional[str] = None,
+        trace_id: Optional[str] = None,
     ) -> None:
         """
         记录审计日志
@@ -168,6 +173,9 @@ class AuditLogger:
             level: 审计级别
             ip_address: IP地址
             user_agent: 用户代理
+            principal_type: 新主体类型（B4；旧账号为空）
+            unit_code: 新主体所属单位编码（B4；旧账号为空）
+            trace_id: 链路追踪 ID（可选）
         """
         audit_data = {
             "timestamp": utcnow().isoformat(),
@@ -180,6 +188,9 @@ class AuditLogger:
             "level": level.value if isinstance(level, AuditLevel) else str(level),
             "ip_address": ip_address,
             "user_agent": user_agent,
+            "principal_type": principal_type,
+            "unit_code": unit_code,
+            "trace_id": trace_id,
         }
 
         # 1. 写入 Python 日志系统（app.log 中的 [AUDIT] JSON 行）
@@ -279,6 +290,26 @@ class AuditLogger:
                 db.add(login_attempt)
 
             safe_commit(db)
+
+            # B3：通用审计事件同步追加到只追加哈希链表 audit_logs_v2。
+            # 旧表保留兼容读取；镜像失败只告警、不阻断主流程，且沿用同一会话。
+            append_audit_v2_safe(
+                action=audit_data.get("action", ""),
+                session=db,
+                user_id=audit_data.get("user_id") or None,
+                username=audit_data.get("username"),
+                principal_type=audit_data.get("principal_type"),
+                unit_code=audit_data.get("unit_code"),
+                resource_type=audit_data.get("resource_type"),
+                resource_id=(
+                    str(audit_data["resource_id"]) if audit_data.get("resource_id") else None
+                ),
+                details=_json_safe_value(audit_data.get("details")),
+                level=audit_data.get("level", "info"),
+                ip_address=audit_data.get("ip_address"),
+                user_agent=audit_data.get("user_agent"),
+                trace_id=audit_data.get("trace_id"),
+            )
         except Exception as exc:
             # 审计写入失败不应影响主业务流程，仅记录错误日志
             logger.error("审计日志持久化到数据库失败: %s", exc, exc_info=True)
