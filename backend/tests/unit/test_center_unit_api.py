@@ -256,6 +256,20 @@ class TestCenterCreateUnit:
         assert exc.value.status_code == 400
 
     @pytest.mark.asyncio
+    async def test_create_duplicate_legacy_org_409(self, session):
+        _seed(session)  # 已存在 legacy_organization_id=10 的基层单位
+        with pytest.raises(HTTPException) as exc:
+            await create_unit(
+                UnitCreateRequest(
+                    unit_code="G109", name="重复映射", unit_type="grassroots",
+                    legacy_organization_id=10,
+                ),
+                current_user=_center(), db=session,
+            )
+        assert exc.value.status_code == 409
+        assert session.query(Unit).filter(Unit.unit_code == "G109").count() == 0
+
+    @pytest.mark.asyncio
     async def test_create_integrity_error_maps_409(self, session):
         with patch(
             "app.api.v1.center.safe_commit",

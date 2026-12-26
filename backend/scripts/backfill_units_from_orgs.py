@@ -78,14 +78,17 @@ def _load_existing(conn: sqlite3.Connection) -> dict:
         "SELECT id, legacy_organization_id FROM units WHERE legacy_organization_id IS NOT NULL"
     ).fetchall():
         units_by_legacy[int(row[1])] = int(row[0])
+    map_legacy: set[int] = set()
+    for legacy_id, unit_id in conn.execute(
+        "SELECT legacy_organization_id, unit_id FROM unit_legacy_map"
+    ).fetchall():
+        map_legacy.add(int(legacy_id))
+        # 仅映射行已存在（units.legacy_organization_id 为空）时也要能补子组织 parent_id
+        units_by_legacy.setdefault(int(legacy_id), int(unit_id))
     codes = {
         str(row[0])
         for row in conn.execute("SELECT unit_code FROM units").fetchall()
         if row[0] is not None
-    }
-    map_legacy = {
-        int(row[0])
-        for row in conn.execute("SELECT legacy_organization_id FROM unit_legacy_map").fetchall()
     }
     return {"units_by_legacy": units_by_legacy, "codes": codes, "map_legacy": map_legacy}
 
@@ -159,6 +162,7 @@ def apply_plan(conn: sqlite3.Connection, plan: dict) -> dict:
     created_units = 0
     linked_parents = 0
 
+    new_ids: dict[int, int] = {}
     with conn:
         for unit in plan["units"]:
             cur = conn.execute(
@@ -174,6 +178,7 @@ def apply_plan(conn: sqlite3.Connection, plan: dict) -> dict:
                 ),
             )
             new_id = int(cur.lastrowid)
+            new_ids[unit["legacy_organization_id"]] = new_id
             id_by_legacy[unit["legacy_organization_id"]] = new_id
             created_units += 1
 
@@ -183,8 +188,8 @@ def apply_plan(conn: sqlite3.Connection, plan: dict) -> dict:
             if parent_unit_id is None:
                 continue
             conn.execute(
-                "UPDATE units SET parent_id = ? WHERE legacy_organization_id = ?",
-                (parent_unit_id, unit["legacy_organization_id"]),
+                "UPDATE units SET parent_id = ? WHERE id = ?",
+                (parent_unit_id, new_ids[unit["legacy_organization_id"]]),
             )
             linked_parents += 1
 

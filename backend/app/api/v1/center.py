@@ -100,6 +100,12 @@ async def create_unit(
 
     if db.query(Unit).filter(Unit.unit_code == payload.unit_code).first():
         raise HTTPException(status_code=409, detail="单位编码已存在")
+    if payload.legacy_organization_id is not None and (
+        db.query(Unit)
+        .filter(Unit.legacy_organization_id == payload.legacy_organization_id)
+        .first()
+    ):
+        raise HTTPException(status_code=409, detail="该旧组织已映射到其他单位")
     if payload.parent_id is not None:
         parent = db.query(Unit).filter(Unit.id == payload.parent_id).first()
         if parent is None:

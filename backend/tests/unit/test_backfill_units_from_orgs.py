@@ -174,6 +174,30 @@ class TestBackfillApply:
         existing = [r for r in _units(db) if r[0] == "TAKEN"]
         assert len(existing) == 1 and existing[0][1] == "既有单位"
 
+    def test_map_only_existing_parent_links_new_child(self, tmp_path):
+        """既有父单位仅存在于 unit_legacy_map（units.legacy_organization_id 为空）时仍能挂子。"""
+        mod = _load()
+        db = _make_db(tmp_path, [(1, "既有父", "P001", None, 1), (2, "新子", "C001", 1, 1)])
+        conn = sqlite3.connect(str(db))
+        conn.execute(
+            "INSERT INTO units (id, unit_code, name, unit_type, status, created_at, updated_at, sync_version) "
+            "VALUES (10, 'EXIST', '既有父', 'center', 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 1)"
+        )
+        conn.execute(
+            "INSERT INTO unit_legacy_map (unit_id, legacy_organization_id, legacy_org_name, "
+            "created_at, updated_at, sync_version) VALUES (10, 1, '既有父', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 1)"
+        )
+        conn.commit()
+        conn.close()
+
+        summary = mod.run(str(db), apply=True)
+        assert summary["counts"]["skipped_existing"] == 1
+        assert summary["counts"]["to_create"] == 1
+        assert summary["applied"] == {"created_units": 1, "linked_parents": 1, "created_maps": 1}
+        rows = {r[0]: r for r in _units(db)}
+        assert rows["EXIST"][3] is None
+        assert rows["C001"][3] == 10
+
     def test_dangling_parent_warning_and_no_link(self, tmp_path):
         mod = _load()
         db = _make_db(tmp_path, [(1, "无父组织", "G002", 999, 1)])
