@@ -14,7 +14,7 @@
 - 📊 **影子期可观测与紧急回退**：结构化 `guard_decision` 日志（白名单字段，不含口令/令牌/正文）与 `GET /api/v1/system/metrics/guards` 指标（`would_block`、按路由/模块分布、401/403 计数）；`GUARD_EMERGENCY_DISABLED=true` 一键降级三守卫，不改代码即可回退。
 - 🎯 **统一判定入口与动作守卫权威映射**：写守卫按命中路由模板解析模块（别名覆盖、只读 POST 显式分类，查询/预检类 POST 不被误拦）；动作守卫 `edit` 默认只推导 `write`，`delete` 仅白名单业务模块，`manage_roles` 永不由矩阵推导。
 - 🔎 **读接口对象级权限**：用户/组织/住户/审计/异步导出/备份/财务跨组织或跨用户越权用例全部按既有口径返回 403/404，不扩大到全部 GET。
-- 🧪 后端 **17,342** / 前端 **358 files / 7,815 tests** / Electron **24** 全绿；新增只读影响范围脚本 `scripts/report_grant_matrix_scope.py`；详见 `CHANGELOG.md` 的 1.19.14 段与发布说明。
+- 🧪 后端 **17,345** / 前端 **358 files / 7,820 tests** / Electron **24** 全绿；新增只读影响范围脚本 `scripts/report_grant_matrix_scope.py`；详见 `CHANGELOG.md` 的 1.19.14 段与发布说明。
 
 ## 历史亮点（v1.19.13）
 
@@ -473,8 +473,8 @@
 
 | 指标 | 结果 |
 |------|------|
-| 后端测试 | **17,342 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
-| 前端测试 | **7,815 passed**（358 个 `.test.ts`），0 失败 |
+| 后端测试 | **17,345 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
+| 前端测试 | **7,820 passed**（358 个 `.test.ts`），0 失败 |
 | 后端覆盖率 | **100%**（可覆盖集口径，门禁 `backend/.coveragerc` fail_under=100） |
 | 分支覆盖 | **100%**（`.coveragerc` `branch=True` 严格门禁 + 棘轮基线 100.0） |
 | 前端覆盖率 | **100%**（门禁 `vitest.config.ts` 12 组 glob 阈值 ×100） |
@@ -495,7 +495,7 @@
 | 真实 HTTP 探测 | 11 个探针脚本（`backend/tests/probe/`，覆盖认证/帮扶村/学校/经费/项目/政策/组织/报表/备份/审批/数据包），**与运行时刻/时区无关**（v1.12.11 起 `probe_r10` 的 `next_send_at` 断言按本地语义解析带偏移的 ISO） |
 
 > **本次全量验证**: 2026-12-24（v1.19.12 发布前复检）— 后端 **17,076** 用例（本地 12 段等价，0 skipped）、
-> 前端 **358 个 `.test.ts` / 7,815 用例**、
+> 前端 **358 个 `.test.ts` / 7,820 用例**、
 > Electron 外壳 **24 用例**；质量门禁脚本全绿。
 > 覆盖率门禁：后端行+分支 **100%**、前端 12 组 glob 阈值 **100%**（CI 实测，精确分母以 CI 报告为准）。
 > flake8 app 0 / vue-tsc 0 / 源码 eslint 0；Alembic 单 head；
@@ -584,10 +584,10 @@ cd frontend && npm install && npm run dev
 
 | 测试类型 | 工具 | 数量 | 覆盖范围 |
 |---------|------|------|---------|
-| 后端测试（全量） | pytest | 17,342（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
+| 后端测试（全量） | pytest | 17,345（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
 | 后端集成测试 | pytest | 8 套 | Auth/Users/Policies/Search/Audit/API |
 | 后端安全测试 | pytest | 3 套 | Data Isolation/Audit/Retry |
-| 前端单元测试 | Vitest | 7,815（358 文件） | API/Store/Component/Composable/Utils |
+| 前端单元测试 | Vitest | 7,820（358 文件） | API/Store/Component/Composable/Utils |
 | E2E 测试 | Playwright | 154+ 流程（17 个 spec） | Login/Dashboard/Projects/Approval/Funds/导航正确性/响应时间 |
 | 视觉回归 | Playwright | 44 个关键页面（DOM 结构快照，非像素；含 26 个 tab 与 4 个表单） | 工作台/帮扶村/项目/经费/一户一档/影像库/消费帮扶/系统管理/数据校验/大屏 等 |
 | UI Token 契约 | Vitest | `tests/unit/ui/ui-tokens.test.ts` | 主题 3 套/字号缩放/密度/高对比/简化/大屏字号档/全局类 |
