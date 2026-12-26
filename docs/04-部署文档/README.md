@@ -105,14 +105,15 @@
 - 生产建议：在反向代理层对 `/uploads/` 加 `auth_request` 或签名 URL；不要把后端端口直接暴露到公网。
   如使用 Nginx，至少限制来源网段并禁用目录列表（目录列表默认已关闭）。
 
-## 本版发布物（v1.19.3，2026-12-11）
+## 本版发布物（v1.19.14，2026-12-26）
 
-- **Windows x64**：`MRRS-Setup-1.19.3-x64.exe`（NSIS，含 `latest.yml` / `.blockmap` 供增量更新）。
-- **Linux ARM64（麒麟）**：`MRRS-Setup-1.19.3-arm64.deb` 与 standalone
-  `assistance-management-system_1.19.3_arm64.deb`（Electron DEB 继续刷新 hicolor 图标缓存与 UKUI 用户缓存）。
-- 本版无数据库结构变更，可直接覆盖安装；地图标记与坐标解析修复不涉及数据迁移。
-- 内置 GeoJSON 已由 GCJ-02 转为 WGS-84；旧地图取点保存的坐标如需迁移见发布说明。
-- 安装包与校验值以 GitHub Release `v1.19.3` 页面为准；升级前请先备份
+- **Windows x64**：`MRRS-Setup-1.19.14-x64.exe`（NSIS，含 `latest.yml` / `.blockmap` 供增量更新）。
+- **Linux ARM64（麒麟）**：`MRRS-Setup-1.19.14-arm64.deb` 与 standalone
+  `assistance-management-system_1.19.14_arm64.deb`（Electron DEB 继续刷新 hicolor 图标缓存与 UKUI 用户缓存）。
+- 本版无数据库结构变更（仍为 80 个迁移），可直接覆盖安装；默认守卫保持不拦截态
+  （写守卫 `off` / 动作守卫 `shadow` / 读守卫 `off`），按单位灰度启用步骤见
+  [RELEASE_NOTES-v1.19.14](RELEASE_NOTES-v1.19.14.md)。
+- 安装包与校验值以 GitHub Release `v1.19.14` 页面为准；升级前请先备份
   `backend/data/rural_revitalization.db` 与上传目录。
 
 ## 历史发布物（v1.18.34，2026-11-02）
@@ -244,7 +245,7 @@ sudo dpkg -i assistance-management-system_1.18.33_arm64.deb
 
 ## 发布通知模板（派单 / 通知平台可直接粘贴）
 
-### v1.18.34 模板（当前版本）
+### v1.18.34 模板（历史示例）
 
 > 仓库内没有名为「派单」的模块，站内消息中心（`/message`）已在
 > [使用指南](../02-用户手册/使用指南.md) 覆盖。若通知渠道是外部 OA / 钉钉 / 企业微信，

@@ -43,7 +43,7 @@
 
 ### 验证
 
-- 新增 `test_backup_origin_binding.py`（17 例）、`test_space_restore_precheck_r11912.py`（10 例）、`test_space_restore_rollback_r11913.py`（3 例）；后端 17,127 用例、前端 355 文件 / 7,795 用例全绿；文档数字门禁同步（880 端点）。
+- 新增 `test_backup_origin_binding.py`（21 例，含发布前补测 4 例：畸形身份、chmod 失败、写入/清理双失败、非字典绑定）、`test_space_restore_precheck_r11912.py`（10 例）、`test_space_restore_rollback_r11913.py`（3 例）；后端 17,131 用例、前端 355 文件 / 7,795 用例全绿；文档数字门禁同步（880 端点）。
 
 ## [1.19.12] - 2026-12-24 — 多数据空间、离线恢复隔离与独立部署一期
 

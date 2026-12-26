@@ -39,13 +39,14 @@
 
 ## 五、测试与验证
 
-- 新增 `test_backup_origin_binding.py`（17 例：签名往返、跨机 ID、改密钥、改绑定、
-  坏包 CRC、无本机身份、不可写降级、闸门集成）、`test_space_restore_precheck_r11912.py`
+- 新增 `test_backup_origin_binding.py`（21 例：签名往返、跨机 ID、改密钥、改绑定、
+  坏包 CRC、无本机身份、不可写降级、闸门集成、畸形身份、chmod 失败、写入/清理双失败、非字典绑定）、`test_space_restore_precheck_r11912.py`
   （10 例：布尔提示、加密包未知、缺失/不一致、非法文件名、越权 403、预授权可见且
   不消费、只读无密钥入日志、端点冒烟）、`test_space_restore_rollback_r11913.py`
   （3 例：复制中失败清理暂存、审计失败仍标 failed、补偿事务审计失败仍删净关联行）。
-- 后端 **17,127** 用例（12 段，100% 行/分支覆盖）、前端 **355** 文件 / **7,795** 用例
-  （100%）、静态门禁与 `run_gates.py --slow` 通过；详见本次 Release 页面与 CI 结果。
+- 后端 **17,131** 用例（12 段，100% 行/分支覆盖）、前端 **355** 文件 / **7,795** 用例
+  （100%）、CI PR Checks（lint / static-analysis / stack-alignment / security / e2e /
+  windows-smoke / upgrade-rehearsal）通过；详见本次 Release 页面与 CI 结果。
 - 版本 1.19.13 已由 `scripts/sync-version.js` 同步到各打包配置、应用内更新日志与
   `version.json`；更新日志和文档数字门禁通过。
 
