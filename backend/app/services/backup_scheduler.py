@@ -451,7 +451,18 @@ async def audit_log_cleanup_job():
     同名 SystemConfig 键覆盖；token_blacklist 只删已过期条目，永久吊销保留）。
 
     失败不外抛（记 ERROR，下个周期重试），与其余清理作业同约定。
+
+    B3 默认冻结：旧 6 表在只读保留期内不清理（``AUDIT_LEGACY_CLEANUP_FROZEN``
+    默认 True）；显式设为 false 才按保留期删除超期行。
     """
+    from app.core.config import settings
+
+    if getattr(settings, "AUDIT_LEGACY_CLEANUP_FROZEN", True):
+        logger.info(
+            "旧审计/日志表清理已冻结（B3 只读保留期；设置 AUDIT_LEGACY_CLEANUP_FROZEN=false 解除）"
+        )
+        return {}
+
     from app.services.audit_retention_service import (
         DEFAULT_RETENTION_DAYS,
         purge_expired_audit_rows,

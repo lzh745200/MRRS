@@ -258,6 +258,10 @@ class Settings(BaseSettings):
     # 只做“可检测篡改”，不能阻止本机高权限用户删库；物理删除仍需改逻辑封存。
     AUDIT_CHAIN_ENABLED: bool = False
 
+    # B3 旧审计/日志表清理冻结（默认开启）：旧 6 表按 legacy 只读保留期保留，
+    # 定时清理跳过不删；显式设 false 才恢复按 retention_days 清理。
+    AUDIT_LEGACY_CLEANUP_FROZEN: bool = True
+
     # R33 授权包签名（Ed25519，32 字节 hex）。
     # 上级配置 GRANT_SIGNING_KEY（签发），下级配置 GRANT_PUBKEY（验签）；
     # 下级只配公钥，即使被提取也无法伪造签名。

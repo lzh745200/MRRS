@@ -190,10 +190,34 @@ class TestAuditLogCleanupJob:
         import asyncio
 
         import app.services.backup_scheduler as sched
+        from app.core.config import settings
 
+        monkeypatch.setattr(settings, "AUDIT_LEGACY_CLEANUP_FROZEN", False)
         monkeypatch.setattr(sched, "get_db_context", lambda: contextlib.nullcontext(db))
         monkeypatch.setattr(sched, "get_config", _cfg(config or {}))
         return asyncio.run(sched.audit_log_cleanup_job())
+
+    def test_frozen_by_default_skips_cleanup(self, real_db_session, monkeypatch, caplog):
+        """B3 默认冻结：不清理旧表、不打开会话，并记录冻结提示。"""
+        import asyncio
+
+        import app.services.backup_scheduler as sched
+        from app.core.config import settings
+
+        db = real_db_session
+        now = utcnow()
+        db.add(AuditLog(action="create", created_at=now - timedelta(days=400)))
+        db.commit()
+        monkeypatch.setattr(settings, "AUDIT_LEGACY_CLEANUP_FROZEN", True)
+        monkeypatch.setattr(
+            sched, "get_db_context",
+            lambda: (_ for _ in ()).throw(AssertionError("冻结时不应打开数据库会话")),
+        )
+        with caplog.at_level(logging.INFO, logger="app.services.backup_scheduler"):
+            counts = asyncio.run(sched.audit_log_cleanup_job())
+        assert counts == {}
+        assert db.query(AuditLog).count() == 1
+        assert "旧审计/日志表清理已冻结" in caplog.text
 
     def test_reads_config_and_returns_counts(self, real_db_session, monkeypatch, caplog):
         """配置覆盖生效（audit=10 天）、未配置表用默认值，计数写日志。"""
@@ -240,6 +264,9 @@ class TestAuditLogCleanupJob:
         import app.services.audit_retention_service as ars
         import app.services.backup_scheduler as sched
 
+        from app.core.config import settings
+
+        monkeypatch.setattr(settings, "AUDIT_LEGACY_CLEANUP_FROZEN", False)
         monkeypatch.setattr(sched, "get_db_context", lambda: contextlib.nullcontext(MagicMock()))
         monkeypatch.setattr(sched, "get_config", _cfg({}))
 
