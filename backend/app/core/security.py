@@ -650,6 +650,10 @@ async def get_current_user(
         # router/guards.ts 收口** —— 直接 curl/脚本登录即可以最高权限调用全部业务
         # 端点，出厂口令「首登强制改密」形同虚设（该口令本身也是公开常识值）。
         _enforce_must_change_password(user, request)
+        # B4：新主体的兼容期访问边界（旧账号无 principal_type，直接放行）
+        from app.core.compat_boundary import enforce_compat_boundary_for_request
+
+        enforce_compat_boundary_for_request(user, request)
         return user
     finally:
         # 仅关闭本依赖自建的会话；注入的会话由 get_db 统一关闭，避免误关共享连接

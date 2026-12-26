@@ -55,7 +55,7 @@ _MODULE_MAP = {
     "ExportTask": ".export_task", "ImportHistory": ".import_history",
     "ImportExportHistory": ".import_export_history", "MachineCode": ".machine_code",
     "MachineRecoveryCode": ".machine_recovery_code",
-    "AuditLog": ".audit", "AuditChange": ".audit_change",
+    "AuditLog": ".audit", "AuditLogV2": ".audit_v2", "AuditChange": ".audit_change",
     "SecurityEvent": ".audit", "LoginAttempt": ".audit",
     "APIAccessLog": ".audit", "DataExportLog": ".audit",
     "SystemMonitor": ".system_monitor",
