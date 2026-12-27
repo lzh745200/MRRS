@@ -15,7 +15,7 @@
 - 🔗 **不可变新审计表**：新增 `audit_logs_v2` 哈希链与只追加触发器、只读查询 `GET /api/v1/system/audit/logs-v2`，旧审计/日志表清理默认冻结。
 - 🧱 **新主体单位边界**：落地 `units` 与 `center_admin` / `unit_admin` / `filler`，新增中心单位与基层单位独立页；新主体访问未迁移 legacy 路由返回 403 并写审计。
 - 🔓 **启动解锁与恢复链校验**：启动强制解锁默认 `admin`、置下次登录改密并写审计；恢复为新空间切换前校验 `audit_logs_v2` 哈希链。
-- 🧪 后端 **17,468** / 前端 **365 files / 7,877 tests** / Electron **24** 全绿；API 端点 **891**、路由模块 **55**、迁移 **83**（单 head `unit_001`）。详见 `CHANGELOG.md` 的 1.19.15 段与发布说明。
+- 🧪 后端 **17,469** / 前端 **365 files / 7,877 tests** / Electron **24** 全绿；API 端点 **891**、路由模块 **55**、迁移 **83**（单 head `unit_001`）。详见 `CHANGELOG.md` 的 1.19.15 段与发布说明。
 
 ## 历史亮点（v1.19.14）
 
@@ -482,7 +482,7 @@
 
 | 指标 | 结果 |
 |------|------|
-| 后端测试 | **17,468 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
+| 后端测试 | **17,469 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
 | 前端测试 | **7,877 passed**（365 个 `.test.ts`），0 失败 |
 | 后端覆盖率 | **100%**（可覆盖集口径，门禁 `backend/.coveragerc` fail_under=100） |
 | 分支覆盖 | **100%**（`.coveragerc` `branch=True` 严格门禁 + 棘轮基线 100.0） |
@@ -593,7 +593,7 @@ cd frontend && npm install && npm run dev
 
 | 测试类型 | 工具 | 数量 | 覆盖范围 |
 |---------|------|------|---------|
-| 后端测试（全量） | pytest | 17,468（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
+| 后端测试（全量） | pytest | 17,469（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
 | 后端集成测试 | pytest | 8 套 | Auth/Users/Policies/Search/Audit/API |
 | 后端安全测试 | pytest | 3 套 | Data Isolation/Audit/Retry |
 | 前端单元测试 | Vitest | 7,823（358 文件） | API/Store/Component/Composable/Utils |
