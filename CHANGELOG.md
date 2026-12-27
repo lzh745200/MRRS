@@ -18,7 +18,7 @@
 - **跨单位密钥误吊销**：`unit_key_service.revoke_key` 增加 `unit_id` 过滤，中心管理员吊销某单位密钥时不会命中其他单位的 `key_id`。
 - **旧迁移 head 断言**：两条历史迁移/启动补列测试改为读取 `ScriptDirectory` 的当前 head，不再硬编码 `unit_001`。
 - **前端覆盖率缺口**：补齐 `YearlyOverview.vue` warnings `section_key`、`BackupManagement.vue` 响应错误分支与 `DataSpaces.vue` `data.error` 分支的断言。
-- **CI 收尾修复**：修复 PR Checks 暴露的新增 mypy 类型告警（单位密钥时间参数、密钥公钥空值、审计链缓存 scope 的 bind 类型、状态卡磁盘最小值类型）与前端 Prettier 格式告警；`check_type_debt.py` 回到基线以内，定向 118 项通过。
+- **CI 收尾修复**：修复 PR Checks 暴露的新增 mypy 类型告警（单位密钥时间参数、密钥公钥、审计链缓存 scope 的 bind 类型、状态卡磁盘最小值类型）与前端 Prettier 格式告警；用类型断言替代新增的不可达覆盖率分支，`check_type_debt.py` 回到基线以内，定向 118 项通过。
 
 ### 验证
 

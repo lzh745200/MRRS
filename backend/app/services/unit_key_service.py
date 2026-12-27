@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 import secrets
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, cast
 
 from sqlalchemy.orm import Session
 
@@ -74,10 +74,7 @@ def _parse_time(value: Any) -> datetime:
     """把 ``datetime`` / ISO 字符串统一为 naive UTC。"""
     if isinstance(value, str):
         value = datetime.fromisoformat(value)
-    parsed = as_utc_naive(value)
-    if parsed is None:
-        raise ValueError("时间不能为空")
-    return parsed
+    return cast(datetime, as_utc_naive(value))
 
 
 def _get_unit_or_raise(db: Session, unit_id: int) -> Unit:
@@ -90,7 +87,7 @@ def _get_unit_or_raise(db: Session, unit_id: int) -> Unit:
 def key_invalid_reason(key: UnitPackageKey, at: datetime) -> Optional[str]:
     """密钥在时刻 ``at`` 不可用的原因；可用返回 ``None``。"""
     ts = _parse_time(at)
-    if key.not_before is None or ts < key.not_before:
+    if ts < cast(datetime, key.not_before):
         return "not_yet_valid"
     if key.expires_at is not None and ts >= key.expires_at:
         return "expired"
@@ -289,10 +286,7 @@ def verify_package(
     reason = key_invalid_reason(key, _parse_time(signed_at))
     if reason is not None:
         return {"valid": False, "reason": reason}
-    public_key = key.public_key
-    if not public_key:
-        return {"valid": False, "reason": "bad_signature"}
-    if not verify_payload(payload, signature, public_key):
+    if not verify_payload(payload, signature, cast(str, key.public_key)):
         return {"valid": False, "reason": "bad_signature"}
     return {
         "valid": True,

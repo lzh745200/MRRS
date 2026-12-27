@@ -5545,8 +5545,8 @@ VERSION_HISTORY_DATA = [
                 " data.error 分支的断言。"
             ),
             (
-                "CI 收尾修复：修复 PR Checks 暴露的新增 mypy 类型告警（单位密钥时间参数、密钥公钥空值、审计链缓存 scope 的 bind 类型、状态卡磁盘最小值类型）与前端 Pret"
-                "tier 格式告警；check_type_debt.py 回到基线以内，定向 118 项通过。"
+                "CI 收尾修复：修复 PR Checks 暴露的新增 mypy 类型告警（单位密钥时间参数、密钥公钥、审计链缓存 scope 的 bind 类型、状态卡磁盘最小值类型）与前端 Pretti"
+                "er 格式告警；用类型断言替代新增的不可达覆盖率分支，check_type_debt.py 回到基线以内，定向 118 项通过。"
             ),
         ],
     },
