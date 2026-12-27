@@ -37,24 +37,24 @@ class TestFundsOperatorRoleAllowlist:
         with pytest.raises(HTTPException) as ei:
             require_funds_operator_role(_actor("viewer"))
         assert ei.value.status_code == 403
-        assert "viewer" in ei.value.detail
+        assert "只读角色只能查看经费数据" in ei.value.detail
 
     @pytest.mark.parametrize("raw", [None, "", "   "])
     def test_missing_role_fail_closed(self, raw):
         with pytest.raises(HTTPException) as ei:
             require_funds_operator_role(_actor(raw))
         assert ei.value.status_code == 403
-        assert "未分配有效角色" in ei.value.detail
+        assert "还没有分配有效角色" in ei.value.detail
 
     def test_non_string_role_fail_closed(self):
         """枚举 / 数字等非字符串角色同样拒绝（原先会落进装饰器分支被静默跳过）。"""
         with pytest.raises(HTTPException) as ei:
             require_funds_operator_role(_actor(123))
         assert ei.value.status_code == 403
-        assert "未分配有效角色" in ei.value.detail
+        assert "还没有分配有效角色" in ei.value.detail
 
     def test_unknown_role_rejected_by_allowlist(self):
         with pytest.raises(HTTPException) as ei:
             require_funds_operator_role(_actor("auditor"))
         assert ei.value.status_code == 403
-        assert "无权操作经费数据" in ei.value.detail
+        assert "不能操作经费数据" in ei.value.detail

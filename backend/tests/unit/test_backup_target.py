@@ -240,7 +240,7 @@ def test_create_backup_target_unwritable_after_allowlist():
                     body=body, request=MagicMock(), db=MagicMock(), operator="root"
                 )
             )
-    assert "目标目录不可写" in str(ei.value)
+    assert "没有权限写入备份目录" in str(ei.value)
     svc.create_backup.assert_not_called()
 
 

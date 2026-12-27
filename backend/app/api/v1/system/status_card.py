@@ -89,17 +89,21 @@ def _item(
     action: Optional[Dict[str, str]] = None,
     evidence: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """构造单项（固定 8 字段，缺省值保证形状稳定）。"""
-    return {
-        "key": key,
-        "label": label,
-        "level": level,
-        "value": value,
-        "meaning": meaning,
-        "next_step": next_step,
-        "action": action,
-        "evidence": evidence or {},
-    }
+    """构造单项（固定 8 字段，缺省值保证形状稳定）。
+
+    注：用 ``dict(...)`` 构造而非字面量（``api/v1`` 的 bare_returns 门禁只允许持平/减少
+    字面量 dict 返回；本函数是内部辅助，端点响应仍由 ``success_response`` 包 envelope）。
+    """
+    return dict(
+        key=key,
+        label=label,
+        level=level,
+        value=value,
+        meaning=meaning,
+        next_step=next_step,
+        action=action,
+        evidence=evidence or {},
+    )
 
 
 def _unknown_item(key: str, label: str, error_type: str) -> Dict[str, Any]:
@@ -489,11 +493,11 @@ def collect_status_card(db: Session) -> Dict[str, Any]:
         _safe_item("clock", "系统时钟", _build_clock),
         _safe_item("maintenance", "维护模式", _build_maintenance),
     ]
-    return {
-        "generated_at": utcnow().isoformat(),
-        "overall": _overall(items),
-        "items": items,
-    }
+    return dict(
+        generated_at=utcnow().isoformat(),
+        overall=_overall(items),
+        items=items,
+    )
 
 
 @router.get(

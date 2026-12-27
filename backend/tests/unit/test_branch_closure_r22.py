@@ -265,7 +265,7 @@ class TestBackupUploadCleanup:
                 current_user=_admin(),
             ))
         assert ei.value.status_code == 403
-        assert "已禁用" in ei.value.detail
+        assert "该入口已停用" in ei.value.detail
 
 
 class TestConfigLogFileRelative:

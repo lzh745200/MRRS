@@ -345,7 +345,7 @@ class TestRestoreBackup:
                 json={"filename": "missing.zip"},
             )
             assert resp.status_code == 403
-            assert "已禁用" in resp.json()["detail"]
+            assert "该入口已停用" in resp.json()["detail"]
 
     def test_value_error(self, client_with_mocked_auth):
         with patch("app.api.v1.system.backup.os.path.exists", return_value=True):
@@ -374,7 +374,7 @@ class TestRestoreBackup:
                         json={"filename": "good.zip"},
                     )
                     assert resp.status_code == 403
-                    assert "已禁用" in resp.json()["detail"]
+                    assert "该入口已停用" in resp.json()["detail"]
 
     def test_error(self, client_with_mocked_auth):
         with patch("app.api.v1.system.backup.os.path.exists", return_value=True):
