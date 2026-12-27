@@ -2,7 +2,11 @@
  * utils/errorDialog.ts 测试：四段式解析与旧文案降级。
  */
 import { describe, it, expect } from 'vitest'
-import { hasFourPartLabels, parseFourPart } from '@/utils/errorDialog'
+import {
+  buildErrorTechnicalDetail,
+  hasFourPartLabels,
+  parseFourPart,
+} from '@/utils/errorDialog'
 
 describe('utils/errorDialog.parseFourPart', () => {
   it('解析四段并保留原文', () => {
@@ -53,5 +57,64 @@ describe('utils/errorDialog.hasFourPartLabels', () => {
     expect(hasFourPartLabels('操作失败')).toBe(false)
     expect(hasFourPartLabels('')).toBe(false)
     expect(hasFourPartLabels(null as unknown as string)).toBe(false)
+  })
+})
+
+describe('utils/errorDialog.buildErrorTechnicalDetail', () => {
+  it('组装状态码、错误码、方法路径与请求追踪号，并去掉查询串', () => {
+    expect(
+      buildErrorTechnicalDetail({
+        code: 'ERR_BAD_RESPONSE',
+        response: {
+          status: 500,
+          data: { detail: { code: 'SERVER_CODE' } },
+          headers: { 'X-Request-Id': 'trace-1' },
+        },
+        config: { method: 'post', url: '/api/v1/restore?token=secret#frag' },
+      })
+    ).toBe('HTTP 500 | code=ERR_BAD_RESPONSE | POST /api/v1/restore | trace=trace-1')
+  })
+
+  it('兼容顶层状态、数字错误码、AxiosHeaders.get 与缺少 HTTP 方法', () => {
+    expect(
+      buildErrorTechnicalDetail({
+        status: 422,
+        data: { code: 1001 },
+        response: {
+          data: { detail: { code: 'DETAIL_CODE' } },
+          headers: { get: (name: string) => (name === 'x-request-id' ? ' trace-getter ' : '') },
+        },
+        url: '/api/v1/import',
+      })
+    ).toBe('HTTP 422 | code=1001 | /api/v1/import | trace=trace-getter')
+  })
+
+  it('仅保留 data.detail.code；缺省字段时返回空串，非对象输入安全降级', () => {
+    expect(
+      buildErrorTechnicalDetail({
+        response: { data: { detail: { code: 'ONLY_DETAIL' } }, headers: {} },
+      })
+    ).toBe('code=ONLY_DETAIL')
+    expect(buildErrorTechnicalDetail(new Error('network'))).toBe('')
+    expect(buildErrorTechnicalDetail(null)).toBe('')
+    expect(buildErrorTechnicalDetail('500')).toBe('')
+  })
+
+  it('headers.get 返回空或非字符串时回退到普通 headers；非有限数字不输出', () => {
+    expect(
+      buildErrorTechnicalDetail({
+        performance: undefined,
+        response: {
+          headers: { get: () => 123, 'x-request-id': 'trace-object' },
+        },
+        code: Number.NaN,
+      })
+    ).toBe('trace=trace-object')
+    expect(
+      buildErrorTechnicalDetail({
+        response: { headers: { get: () => ({}) } },
+        config: { method: 'get', url: '?only-query' },
+      })
+    ).toBe('GET')
   })
 })

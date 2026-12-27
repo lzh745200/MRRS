@@ -165,6 +165,7 @@
     <ErrorDialog
       v-model="errorDialogVisible"
       :message="errorDialogMessage"
+      :tech-detail="errorDialogTechDetail"
       :can-diagnose="canDiagnose"
     />
   </div>
@@ -226,7 +227,8 @@ import echarts from '@/utils/echarts'
 import { getYearOptions } from '@/utils/yearOptions'
 import { format } from '@/utils'
 import { getErrorMessage } from '@/utils/getErrorMessage'
-import { hasFourPartLabels } from '@/utils/errorDialog'
+import { buildErrorTechnicalDetail, hasFourPartLabels } from '@/utils/errorDialog'
+import { hintFor } from '@/utils/importErrorHints'
 import { isAdminUser } from '@/utils/roleAccess'
 import ErrorDialog from '@/components/common/ErrorDialog.vue'
 
@@ -243,6 +245,7 @@ const sectionImporting = ref('')
 // 管理员支持能力 §4 / S5：四段式错误（后端 detail）用 ErrorDialog 弹窗，其余仍走 toast
 const errorDialogVisible = ref(false)
 const errorDialogMessage = ref('')
+const errorDialogTechDetail = ref('')
 const canDiagnose = isAdminUser()
 const selectedYear = ref(new Date().getFullYear())
 const yearlyData = ref<YearlyDataSummary | null>(null)
@@ -676,6 +679,7 @@ function showImportError(err: unknown, fallback: string): void {
   const message = getErrorMessage(err, fallback)
   if (hasFourPartLabels(message)) {
     errorDialogMessage.value = message
+    errorDialogTechDetail.value = buildErrorTechnicalDetail(err)
     errorDialogVisible.value = true
     return
   }
@@ -689,7 +693,8 @@ function showImportErrors(
   const lines = errors.slice(0, 12).map((item) => {
     const scope = item.section_key ? `[${item.section_key}] ` : ''
     const row = item.row ? `第 ${item.row} 行：` : ''
-    return `${scope}${row}${item.message}`
+    const hint = hintFor(item.message)
+    return `${scope}${row}${item.message}\n  识别特征：${hint.feature}\n  怎么改：${hint.fix}`
   })
   if (errors.length > lines.length) lines.push(`另有 ${errors.length - lines.length} 条错误未展开`)
   const content = h(
@@ -698,6 +703,24 @@ function showImportErrors(
     lines.join('\n')
   )
   void ElMessageBox.alert(content, title, { confirmButtonText: '知道了' }).catch(() => {})
+}
+
+function showImportWarnings(
+  warnings: Array<{ section_key?: string; row?: number | null; message: string }>
+): void {
+  const lines = warnings.map((item) => {
+    const scope = item.section_key ? `[${item.section_key}] ` : ''
+    const row = item.row ? `第 ${item.row} 行：` : ''
+    return `${scope}${row}${item.message}`
+  })
+  const content = h(
+    'div',
+    { style: 'white-space: pre-line; line-height: 1.7; max-height: 50vh; overflow: auto' },
+    lines.join('\n')
+  )
+  void ElMessageBox.alert(content, '导入已完成，但有需要确认的提示', {
+    confirmButtonText: '知道了',
+  }).catch(() => {})
 }
 
 async function handleImportSection(sectionKey: string, file: any) {
@@ -727,8 +750,11 @@ async function handleImportSection(sectionKey: string, file: any) {
     if (result.skipped_empty_rows) {
       ElMessage.info(`跳过空行 ${result.skipped_empty_rows} 行`)
     }
+    if (result.skipped_example_rows) {
+      ElMessage.info(`跳过示例行 ${result.skipped_example_rows} 行`)
+    }
     if (result.warnings?.length) {
-      ElMessage.warning(result.warnings[0].message)
+      showImportWarnings(result.warnings)
     }
     loadAllData()
   } catch (e: any) {
@@ -767,7 +793,7 @@ async function handleImportAll(file: any) {
       ElMessage.info(`跳过空行 ${result.total_skipped_empty_rows} 行`)
     }
     if (result.warnings?.length) {
-      ElMessage.warning(result.warnings[0].message)
+      showImportWarnings(result.warnings)
     }
     loadAllData()
   } catch (e: any) {

@@ -30,17 +30,21 @@ export const DIAGNOSTICS_BLOCKED_TEXT =
 
 export const DIAGNOSTICS_FAILED_TEXT = '诊断包生成失败：请稍后重试；若持续失败，请联系技术支持。'
 
+export const DIAGNOSTICS_COPY_FAILED_TEXT = '校验值复制失败，请手动复制完整校验值：'
+
 /** 409 = 禁词闸门命中（未产出文件，不可重试）。 */
 export function isLeakBlocked(error: unknown): boolean {
   const status = (error as { response?: { status?: number } } | null)?.response?.status
   return status === 409
 }
 
-async function copySha(text: string): Promise<void> {
+async function copySha(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text)
+    return true
   } catch {
     // 剪贴板不可用（非安全上下文 / 被拒绝）不影响已完成的下载
+    return false
   }
 }
 
@@ -58,9 +62,13 @@ export async function openDiagnosticsExport(): Promise<void> {
   try {
     const bundle = await fetchDiagnosticsBundle()
     saveDiagnosticsBundle(bundle)
-    const suffix = bundle.sha256 ? ` 校验值 ${bundle.sha256.slice(0, 8)}…（已复制）` : ''
+    const copied = bundle.sha256 ? await copySha(bundle.sha256) : false
+    const suffix =
+      bundle.sha256 && copied ? ` 校验值 ${bundle.sha256.slice(0, 8)}…（已复制）` : ''
     ElMessage.success(`${DIAGNOSTICS_SUCCESS_TEXT}${suffix}`)
-    if (bundle.sha256) await copySha(bundle.sha256)
+    if (bundle.sha256 && !copied) {
+      ElMessage.warning(`${DIAGNOSTICS_COPY_FAILED_TEXT}${bundle.sha256}`)
+    }
   } catch (error) {
     ElMessage.error(isLeakBlocked(error) ? DIAGNOSTICS_BLOCKED_TEXT : DIAGNOSTICS_FAILED_TEXT)
   }

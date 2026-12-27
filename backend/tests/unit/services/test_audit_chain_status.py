@@ -83,6 +83,27 @@ class TestCache:
         acs.get_chain_status(db)
         assert calls["n"] == 2
 
+    def test_cache_isolated_between_spaces(self, db, monkeypatch):
+        """A 空间的缓存结果不能泄漏给 B 空间（反之亦然）。"""
+        from app.core.space_context import current_space
+
+        seen = []
+
+        def fake_check(_db):
+            from app.core.space_context import get_current_space_id
+
+            seen.append(get_current_space_id())
+            return {"ok": True, "broken_id": None, "rows_checked": 0, "checked_at": "t"}
+
+        monkeypatch.setattr(acs, "_check", fake_check)
+        with current_space("default"):
+            first = acs.get_chain_status(db)
+        with current_space("sp_0123456789abcdef"):
+            second = acs.get_chain_status(db)
+
+        assert seen == ["default", "sp_0123456789abcdef"]
+        assert first == second
+
     def test_reset_cache_clears(self):
         acs._cache["status"] = {"ok": True}
         acs.reset_cache()

@@ -16,6 +16,7 @@ from typing import Any, Dict, Iterable, Iterator
 from sqlalchemy.orm import Session
 
 from app.core.audit_v2 import verify_chain
+from app.core.space_context import get_current_space_id
 from app.models.audit_v2 import AuditLogV2
 from app.utils.time_utils import utcnow
 
@@ -59,15 +60,31 @@ def _check(db: Session) -> Dict[str, Any]:
     }
 
 
+def _cache_scope(db: Session) -> str:
+    """返回缓存作用域：空间 + 数据库 URI。
+
+    多数据空间可以同时存在，彼此审计链状态无关。若缓存只有一份全局值，
+    在 A 空间刚校验完后进入 B 空间，会在 TTL 内错误复用 A 的结果；而
+    切换回默认空间也必须立即与旧快照隔离。
+    """
+    return "%s|%s" % (get_current_space_id(), db.get_bind().url)
+
+
 def get_chain_status(db: Session) -> Dict[str, Any]:
     """返回最近一次链校验结果（TTL 内直接读缓存，过期才重新扫表）。"""
     now = time.monotonic()
+    scope = _cache_scope(db)
     with _cache_lock:
         cached = _cache.get("status")
-        if cached is not None and (now - _cache.get("at", 0.0)) < TTL_SECONDS:
+        if (
+            cached is not None
+            and _cache.get("scope") == scope
+            and (now - _cache.get("at", 0.0)) < TTL_SECONDS
+        ):
             return dict(cached)
     result = _check(db)
     with _cache_lock:
         _cache["status"] = result
+        _cache["scope"] = scope
         _cache["at"] = time.monotonic()
     return dict(result)

@@ -80,6 +80,23 @@ class TestDecryptFailureObservability:
         assert pc.decrypt_pii("13800138000") == "13800138000"
         assert pc.decrypt_failure_stats()["count"] == 0
 
+    def test_failure_stats_are_isolated_by_data_space(self, _isolated_key):
+        """恢复出的数据空间解密失败，不得污染默认空间状态卡的统计。"""
+        from app.core import pii_crypto as pc
+        from app.core.space_context import current_space
+
+        space = "sp_0123456789abcdef"
+        ciphertext = pc.encrypt_pii("13800138000")
+        try:
+            with current_space(space):
+                pc.reset_key_cache()
+                with patch.object(pc, "_load_key", side_effect=lambda: b"\x01" * 64):
+                    pc.decrypt_pii(ciphertext)
+                assert pc.decrypt_failure_stats()["distinct_values"] == 1
+            assert pc.decrypt_failure_stats()["distinct_values"] == 0
+        finally:
+            pc.reset_decrypt_failure_stats(space)
+
     def test_diagnostics_exposes_decrypt_failures(self, db_session=None):
         """诊断包必须暴露 decrypt_failures（P1-1 的消费面）。"""
         import inspect

@@ -117,7 +117,7 @@ vi.mock('@/components/common/ErrorDialog.vue', () => ({
   __esModule: true,
   default: {
     name: 'ErrorDialog',
-    props: ['modelValue', 'message', 'canDiagnose'],
+    props: ['modelValue', 'message', 'techDetail', 'canDiagnose'],
     template: '<div v-if="modelValue" class="error-dialog-stub">{{ message }}</div>',
   },
 }))
@@ -456,17 +456,18 @@ describe('YearlyOverview.vue 导入导出', () => {
     const detail =
       '【发生了什么】模板用错了年份\n【下一步怎么做】下载 2025 年模板重新填写后再导入。\n' +
       '【找谁求助】本机管理员\n【能否回退】无需回退，未写入任何数据'
-    mocks.importSectionData.mockRejectedValue({ response: { data: { detail } } })
+    mocks.importSectionData.mockRejectedValue({ response: { status: 500, data: { detail } } })
     await vm.handleImportSection('population', { raw: { name: 'a.xlsx', size: 100 } })
     expect(vm.errorDialogVisible).toBe(true)
     expect(vm.errorDialogMessage).toBe(detail)
+    expect(vm.errorDialogTechDetail).toBe('HTTP 500')
     expect(wrapper.find('.error-dialog-stub').text()).toContain('模板用错了年份')
     // 弹窗关闭（v-model 回写）后状态复位
     wrapper.findComponent({ name: 'ErrorDialog' }).vm.$emit('update:modelValue', false)
     expect(vm.errorDialogVisible).toBe(false)
   })
 
-  it('导入返回空行计数与重复行告警时给出提示（S6）', async () => {
+  it('导入返回空行/示例行计数与全部告警时逐条提示（S6）', async () => {
     const wrapper = mountComp()
     await flushPromises()
     const vm = wrapper.vm as any
@@ -479,11 +480,28 @@ describe('YearlyOverview.vue 导入导出', () => {
       imported: 1,
       failed: 0,
       skipped_empty_rows: 2,
-      warnings: [warn],
+      skipped_example_rows: 1,
+      warnings: [
+        warn,
+        {
+          section_key: 'population',
+          code: 'TEMPLATE_META_MISSING',
+          message: '模板缺少年度标记，已按 2026 年导入',
+        },
+      ],
     })
     await vm.handleImportSection('population', { raw: { name: 'a.xlsx', size: 100 } })
     expect(mocks.ElMessage.info).toHaveBeenCalledWith('跳过空行 2 行')
-    expect(mocks.ElMessage.warning).toHaveBeenCalledWith(warn.message)
+    expect(mocks.ElMessage.info).toHaveBeenCalledWith('跳过示例行 1 行')
+    expect(mocks.ElMessage.warning).not.toHaveBeenCalled()
+    expect(mocks.ElMessageBox.alert).toHaveBeenCalledWith(
+      expect.anything(),
+      '导入已完成，但有需要确认的提示',
+      { confirmButtonText: '知道了' }
+    )
+    const warningContent = mocks.ElMessageBox.alert.mock.calls.at(-1)?.[0] as any
+    expect(warningContent.children).toContain(warn.message)
+    expect(warningContent.children).toContain('模板缺少年度标记，已按 2026 年导入')
 
     mocks.importAllSectionsData.mockResolvedValue({
       imported: 1,
@@ -521,9 +539,9 @@ describe('YearlyOverview.vue 导入导出', () => {
       confirmButtonText: '知道了',
     })
     const alertContent = mocks.ElMessageBox.alert.mock.calls.at(-1)?.[0] as any
-    expect(alertContent.children).toContain(
-      '[population] 第 4 行：常住人口不能大于总人口\n总户数缺失\n[income] 人均收入格式错误'
-    )
+    expect(alertContent.children).toContain('[population] 第 4 行：常住人口不能大于总人口')
+    expect(alertContent.children).toContain('识别特征：这一格不符合模板要求')
+    expect(alertContent.children).toContain('怎么改：对照模板的填写说明修改后重新导入')
     expect(alertContent.children).toContain('另有 2 条错误未展开')
   })
 

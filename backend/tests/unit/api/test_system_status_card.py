@@ -50,6 +50,7 @@ def _override_user(client, user):
 def _fake_backups(*created_ats):
     service = Mock()
     service.list_backups.return_value = [SimpleNamespace(created_at=at) for at in created_ats]
+    service._query_backup_records.return_value = []
     return service
 
 
@@ -81,6 +82,19 @@ class TestBackupItem:
         item = sc._build_backup(db)
         assert item["level"] == "error"
         assert item["value"] == "从未备份"
+
+    def test_missing_backup_files_is_error_not_last_time_ok(self, db, monkeypatch):
+        from app.models.system_config import SystemConfig
+
+        service = _fake_backups()
+        service._query_backup_records.return_value = [SimpleNamespace(key="backup_20260101_000000")]
+        monkeypatch.setattr(sc, "get_backup_service", lambda _db: service)
+        db.add(SystemConfig(key="last_backup_time", value=datetime.now().isoformat()))
+        db.commit()
+        item = sc._build_backup(db)
+        assert item["level"] == "error"
+        assert item["value"] == "备份文件缺失"
+        assert item["evidence"]["missing_files"] == 1
 
     def test_falls_back_to_last_backup_time(self, db, monkeypatch):
         from app.models.system_config import SystemConfig
@@ -161,27 +175,91 @@ class TestRestoreDrillItem:
 
 
 class TestDiskItem:
+    def _patch_space(self, monkeypatch, free_gb):
+        free_mb = int(free_gb * 1024)
+        monkeypatch.setattr(
+            sc,
+            "check_disk_space",
+            lambda min_mb=0, path=None: {
+                "free_mb": free_mb,
+                "total_mb": free_mb * 2,
+                "sufficient": free_mb >= min_mb,
+                "path": path or "",
+            },
+        )
+
     def test_below_1gb_is_error(self, monkeypatch):
-        monkeypatch.setattr(sc.shutil, "disk_usage", lambda _p: SimpleNamespace(free=int(0.5 * 1024 ** 3)))
+        self._patch_space(monkeypatch, 0.4)
         item = sc._build_disk()
         assert item["level"] == "error"
         assert "500MB" in item["meaning"]
 
+    def test_between_500mb_and_1gb_is_warn_not_error(self, monkeypatch):
+        self._patch_space(monkeypatch, 0.5)
+        item = sc._build_disk()
+        assert item["level"] == "warn"
+        assert "500MB" not in item["meaning"]
+
     def test_3gb_is_warn(self, monkeypatch):
-        monkeypatch.setattr(sc.shutil, "disk_usage", lambda _p: SimpleNamespace(free=int(3 * 1024 ** 3)))
+        self._patch_space(monkeypatch, 3)
         item = sc._build_disk()
         assert item["level"] == "warn"
 
     def test_10gb_is_ok(self, monkeypatch):
-        monkeypatch.setattr(sc.shutil, "disk_usage", lambda _p: SimpleNamespace(free=int(10 * 1024 ** 3)))
+        self._patch_space(monkeypatch, 10)
         item = sc._build_disk()
         assert item["level"] == "ok"
         assert item["action"] is None
 
-    def test_without_systemdrive_uses_root(self, monkeypatch):
-        monkeypatch.delenv("SystemDrive", raising=False)
-        monkeypatch.setattr(sc.shutil, "disk_usage", lambda _p: SimpleNamespace(free=int(10 * 1024 ** 3)))
+    def test_probes_database_and_backup_target_with_same_threshold(self, monkeypatch):
+        seen = []
+
+        def probe(min_mb=0, path=None):
+            seen.append((min_mb, path))
+            return {"free_mb": 20 * 1024, "total_mb": 40 * 1024, "sufficient": True, "path": path}
+
+        monkeypatch.setattr(sc, "check_disk_space", probe)
         assert sc._build_disk()["level"] == "ok"
+        assert len(seen) == 2
+        assert all(min_mb == sc.BACKUP_MIN_FREE_MB for min_mb, _ in seen)
+
+    def test_configured_backup_target_dir_is_probed(self, db, monkeypatch):
+        from app.models.system_config import SystemConfig
+
+        db.add(SystemConfig(key="backup_target_dir", value="X:/custom-backup"))
+        db.commit()
+        seen = []
+
+        def probe(min_mb=0, path=None):
+            seen.append(path)
+            return {"free_mb": 20 * 1024, "total_mb": 40 * 1024, "sufficient": True, "path": path}
+
+        monkeypatch.setattr(sc, "check_disk_space", probe)
+        assert sc._build_disk(db)["level"] == "ok"
+        assert "X:/custom-backup" in seen
+
+    def test_empty_backup_target_dir_falls_back_to_default(self, db, monkeypatch):
+        from app.models.system_config import SystemConfig
+
+        db.add(SystemConfig(key="backup_target_dir", value=""))
+        db.commit()
+        seen = []
+
+        def probe(min_mb=0, path=None):
+            seen.append(path)
+            return {"free_mb": 20 * 1024, "total_mb": 40 * 1024, "sufficient": True, "path": path}
+
+        monkeypatch.setattr(sc, "check_disk_space", probe)
+        assert sc._build_disk(db)["level"] == "ok"
+        assert all(path for path in seen)
+        assert "X:/custom-backup" not in seen
+
+    def test_both_disk_probes_failed_raises(self, monkeypatch):
+        monkeypatch.setattr(
+            sc, "check_disk_space", lambda min_mb=0, path=None: {"free_mb": -1, "sufficient": False}
+        )
+        with pytest.raises(RuntimeError, match="磁盘空间检测失败"):
+            sc._build_disk()
 
 
 class TestPiiKeyItem:
@@ -376,7 +454,11 @@ class TestOverallAndDegrade:
     def test_collect_has_nine_items_in_order(self, db, monkeypatch):
         monkeypatch.setattr(sc, "get_backup_service", lambda _db: _fake_backups())
         monkeypatch.setattr(sc, "drill_snapshot", lambda: {"status": "never"})
-        monkeypatch.setattr(sc.shutil, "disk_usage", lambda _p: SimpleNamespace(free=int(10 * 1024 ** 3)))
+        monkeypatch.setattr(
+            sc,
+            "check_disk_space",
+            lambda min_mb=0, path=None: {"free_mb": 10 * 1024, "total_mb": 20 * 1024, "sufficient": True, "path": path},
+        )
         monkeypatch.setattr(sc, "key_fingerprint", lambda: "0123456789abcdef")
         monkeypatch.setattr(sc, "decrypt_failure_stats", lambda: {"distinct_values": 0})
         monkeypatch.setattr(sc, "backups_share_volume_with_database", lambda _a, _b: False)
@@ -390,7 +472,7 @@ class TestOverallAndDegrade:
         assert card["generated_at"].endswith("+00:00")
 
     def test_one_broken_item_does_not_break_card(self, db, monkeypatch):
-        def boom():
+        def boom(_db=None):
             raise ValueError("disk gone")
 
         monkeypatch.setattr(sc, "get_backup_service", lambda _db: _fake_backups())

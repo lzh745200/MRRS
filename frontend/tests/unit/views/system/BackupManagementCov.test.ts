@@ -934,6 +934,19 @@ describe('模板分支渲染', () => {
       expect(ElMessage.error).toHaveBeenCalledWith('目标目录不可用')
     })
 
+    it('saveBackupTarget 响应错误走 getErrorMessage 分支', async () => {
+      mockGet.mockResolvedValue({})
+      mockPut.mockRejectedValueOnce({
+        response: { data: { message: '后端返回保存错误' } },
+      })
+      const wrapper = mountComp()
+      await flushPromises()
+      const vm = wrapper.vm as any
+      vm.backupTarget = 'E:\\bk'
+      await vm.saveBackupTarget()
+      expect(ElMessage.error).toHaveBeenCalledWith('后端返回保存错误')
+    })
+
     it('点击磁盘 tag 回填 backupTarget（模板 @click）', async () => {
       mockGet.mockResolvedValueOnce({})
       mockGet.mockResolvedValueOnce({})

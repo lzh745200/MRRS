@@ -5513,4 +5513,37 @@ VERSION_HISTORY_DATA = [
             "单位校验与回填：创建单位拒绝重复 legacy_organization_id（409）；回填工具合并仅存在于 unit_legacy_map 的映射并精确挂接父子单位。",
         ],
     },
+    {
+        "version": "1.19.16",
+        "date": "2026-12-28",
+        "description": "管理员支持、单位签名密钥与状态卡加固",
+        "features": [
+            (
+                "管理员支持能力 S0–S6：新增 GET /api/v1/system/status-card（9 项只读运行状态，需 system:read）；工作台与系统设置展示 SystemStat"
+                "usCard；诊断包导出增加 SHA-256 头校验/409 冲突与脱敏；帮助中心新增第 31/32 篇；导入结果改为四段式提示并新增 ErrorDialog 技术详情；"
+            ),
+            (
+                "单位签名密钥（P1 首段）：新增 unit_package_keys 表与迁移 unit_key_001、models/unit_package_key.py、services/unit_"
+                "key_service.py 及 center/unit 密钥端点（生成、轮换、查看、吊销）。私钥只落本机密钥文件，列表仅返回公钥与生命周期；验签/吊销限定为同一单位。"
+            ),
+            (
+                "前端状态卡：新增 frontend/src/api/systemStatus.ts、components/system/SystemStatusCard.vue 及对应 API/组件测试，"
+                "工作台与系统设置总览复用同一数据源。"
+            ),
+            (
+                "状态卡可信度：_build_backup 在存在备份记录但备份文件缺失时返回错误项而不回退到旧时间戳；_build_disk 改用 check_disk_space 并同时检查数据库与备份"
+                "目标；_build_pii_key 按当前数据空间统计解密失败；audit_chain_status 在追加后更新/失效缓存。"
+            ),
+            (
+                "错误提示与诊断：ErrorDialog 与 YearlyOverview/BackupManagement/DataSpaces 接入统一技术摘要与 legacy data.error 兼"
+                "容；诊断导出的 SHA-256 复制失败时明确告警而不虚假提示“已复制”。"
+            ),
+            "跨单位密钥误吊销：unit_key_service.revoke_key 增加 unit_id 过滤，中心管理员吊销某单位密钥时不会命中其他单位的 key_id。",
+            "旧迁移 head 断言：两条历史迁移/启动补列测试改为读取 ScriptDirectory 的当前 head，不再硬编码 unit_001。",
+            (
+                "前端覆盖率缺口：补齐 YearlyOverview.vue warnings section_key、BackupManagement.vue 响应错误分支与 DataSpaces.vue"
+                " data.error 分支的断言。"
+            ),
+        ],
+    },
 ]

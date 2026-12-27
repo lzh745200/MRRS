@@ -1,3 +1,29 @@
+## [1.19.16] - 2026-12-28 — 管理员支持、单位签名密钥与状态卡加固
+
+> 补丁版本：落地 v1.19.15 之后的管理员支持能力 S0–S6 与单位签名密钥 P1，并补齐状态卡、错误提示、诊断导出与覆盖测试。
+
+### Added
+
+- **管理员支持能力 S0–S6**：新增 `GET /api/v1/system/status-card`（9 项只读运行状态，需 `system:read`）；工作台与系统设置展示 `SystemStatusCard`；诊断包导出增加 SHA-256 头校验/409 冲突与脱敏；帮助中心新增第 31/32 篇；导入结果改为四段式提示并新增 `ErrorDialog` 技术详情；空白行/示例行/重复行检测（`SECTION_IMPORT_DUPLICATE_POLICY=warn|reject`，默认 `warn`）。
+- **单位签名密钥（P1 首段）**：新增 `unit_package_keys` 表与迁移 `unit_key_001`、`models/unit_package_key.py`、`services/unit_key_service.py` 及 `center`/`unit` 密钥端点（生成、轮换、查看、吊销）。私钥只落本机密钥文件，列表仅返回公钥与生命周期；验签/吊销限定为同一单位。
+- **前端状态卡**：新增 `frontend/src/api/systemStatus.ts`、`components/system/SystemStatusCard.vue` 及对应 API/组件测试，工作台与系统设置总览复用同一数据源。
+
+### Changed
+
+- **状态卡可信度**：`_build_backup` 在存在备份记录但备份文件缺失时返回错误项而不回退到旧时间戳；`_build_disk` 改用 `check_disk_space` 并同时检查数据库与备份目标；`_build_pii_key` 按当前数据空间统计解密失败；`audit_chain_status` 在追加后更新/失效缓存。
+- **错误提示与诊断**：`ErrorDialog` 与 `YearlyOverview`/`BackupManagement`/`DataSpaces` 接入统一技术摘要与 legacy `data.error` 兼容；诊断导出的 SHA-256 复制失败时明确告警而不虚假提示“已复制”。
+
+### Fixed
+
+- **跨单位密钥误吊销**：`unit_key_service.revoke_key` 增加 `unit_id` 过滤，中心管理员吊销某单位密钥时不会命中其他单位的 `key_id`。
+- **旧迁移 head 断言**：两条历史迁移/启动补列测试改为读取 `ScriptDirectory` 的当前 head，不再硬编码 `unit_001`。
+- **前端覆盖率缺口**：补齐 `YearlyOverview.vue` warnings `section_key`、`BackupManagement.vue` 响应错误分支与 `DataSpaces.vue` `data.error` 分支的断言。
+
+### 验证
+
+- 后端 **17,534** 用例（0 skipped）、前端 **365** 文件 / **7,882** 用例、Electron **24**；API 端点 **896**、路由模块 **55**、迁移 **84**（单 head `unit_key_001`）；后端行+分支覆盖率 100%、前端 12 组 glob 阈值 100%。
+- 定向回归：`test_system_status_card.py` 57 passed、`test_pii_decrypt_observability_w18.py` 139 passed、`test_unit_key_*.py` 及相关授权/兼容/备份测试通过；两条 head 用例修复后 13 passed。
+
 ## [1.19.15] - 2026-12-26 — P0 安全基线与新主体单位边界
 
 > 安全基线与边界版本：完成《单机填报汇总方案 v3》P0 的 B1–B4 四个最小安全基线（升级/迁移前备份 fail-closed、加密备份解密恢复演练、不可变新审计表 `audit_logs_v2`、兼容边界 403 门禁），落地 `units` 新主体单位边界与中心/基层独立页，默认冻结旧审计/日志表定时清理，启动强制解锁 `admin` 写审计并要求首登改密。

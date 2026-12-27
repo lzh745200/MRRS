@@ -13,8 +13,6 @@
 """
 
 import logging
-import os
-import shutil
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, cast
@@ -25,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.api.v1.deps import require_action
 from app.core.config import settings
-from app.core.database import get_db
+from app.core.database import check_disk_space, get_db
 from app.core.maintenance import status as maintenance_status
 from app.core.permission_utils import require_admin
 from app.core.pii_crypto import decrypt_failure_stats, key_fingerprint
@@ -161,6 +159,17 @@ def _latest_backup_time(db: Session) -> Optional[datetime]:
 
 def _build_backup(db: Session) -> Dict[str, Any]:
     label = "最近备份"
+    service = get_backup_service(db)
+    if not service.list_backups():
+        missing_records = service._query_backup_records()
+        if missing_records:
+            return _item(
+                "backup", label, "error", "备份文件缺失",
+                "系统里还留着 %d 条备份记录，但对应的备份文件已经不在原位置（可能被移动或删除）。不能当作已备份。" % len(missing_records),
+                "立即创建一次完整备份，并确认备份目标磁盘可以访问。",
+                {"label": "立即备份", "route": ROUTE_BACKUP},
+                {"source": "backup_service.list_backups", "missing_files": len(missing_records)},
+            )
     latest = _latest_backup_time(db)
     if latest is None:
         return _item(
@@ -252,17 +261,47 @@ def _build_restore_drill() -> Dict[str, Any]:
 # ── 3. 磁盘剩余空间 ──────────────────────────────────────────────────────
 
 
-def _build_disk() -> Dict[str, Any]:
+def _build_disk(db: Optional[Session] = None) -> Dict[str, Any]:
     label = "磁盘剩余空间"
-    usage = shutil.disk_usage(os.environ.get("SystemDrive") or os.path.abspath(os.sep))
-    free_gb = usage.free / (1024 ** 3)
+    backup_target = ""
+    if db is not None:
+        row = db.query(SystemConfig).filter(SystemConfig.key == "backup_target_dir").first()
+        if row is not None and row.value:
+            backup_target = str(row.value).strip()
+    probes = {
+        "database": check_disk_space(min_mb=BACKUP_MIN_FREE_MB, path=str(get_database_path())),
+        "backup": check_disk_space(
+            min_mb=BACKUP_MIN_FREE_MB, path=backup_target or str(get_backup_path())
+        ),
+    }
+    measured = [
+        (name, probe.get("free_mb"))
+        for name, probe in probes.items()
+        if isinstance(probe.get("free_mb"), (int, float)) and probe["free_mb"] >= 0
+    ]
+    if not measured:
+        raise RuntimeError("磁盘空间检测失败")
+    _, worst_free_mb = min(measured, key=lambda item: item[1])
+    free_gb = worst_free_mb / 1024
     shown = "%.1f GB" % free_gb
-    evidence = {"free_gb": round(free_gb, 1), "source": "shutil.disk_usage"}
-    if free_gb < DISK_WARN_GB:
+    evidence = {
+        "free_gb": round(free_gb, 1),
+        "source": "check_disk_space",
+        "database_free_mb": probes["database"].get("free_mb"),
+        "backup_free_mb": probes["backup"].get("free_mb"),
+    }
+    if worst_free_mb < BACKUP_MIN_FREE_MB:
         return _item(
             "disk", label, "error", shown,
-            "磁盘剩余不足 1GB：备份会直接失败（备份要求至少 %dMB 剩余），请先清理磁盘。" % BACKUP_MIN_FREE_MB,
+            "磁盘剩余不足 %dMB：备份会直接失败，请先清理磁盘。" % BACKUP_MIN_FREE_MB,
             "清理导出目录或旧备份（缓存管理 → 清理），再重试备份。",
+            {"label": "去清理", "route": ROUTE_CACHE}, evidence,
+        )
+    if free_gb < DISK_WARN_GB:
+        return _item(
+            "disk", label, "warn", shown,
+            "还剩不到 1GB：备份还能做，但空间很紧张，建议马上清理磁盘。",
+            "清理导出目录或旧备份（缓存管理 → 清理）。",
             {"label": "去清理", "route": ROUTE_CACHE}, evidence,
         )
     if free_gb < DISK_OK_GB:
@@ -485,7 +524,7 @@ def collect_status_card(db: Session) -> Dict[str, Any]:
     items = [
         _safe_item("backup", "最近备份", lambda: _build_backup(db)),
         _safe_item("restore_drill", "最近恢复演练", _build_restore_drill),
-        _safe_item("disk", "磁盘剩余空间", _build_disk),
+        _safe_item("disk", "磁盘剩余空间", lambda: _build_disk(db)),
         _safe_item("pii_key", "PII 密钥指纹", _build_pii_key),
         _safe_item("audit_chain", "审计链状态", lambda: _build_audit_chain(db)),
         _safe_item("schema_version", "数据库结构版本", lambda: _build_schema_version(db)),

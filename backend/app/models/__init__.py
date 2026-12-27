@@ -96,6 +96,8 @@ _MODULE_MAP = {
     "Unit": ".unit",
     "UnitLegacyMap": ".unit",
     "UnitGrant": ".unit",
+    # P1：单位上报包签名密钥（公钥 + 生命周期；私钥只在本机密钥文件）
+    "UnitPackageKey": ".unit_package_key",
 }
 
 import sys as _sys

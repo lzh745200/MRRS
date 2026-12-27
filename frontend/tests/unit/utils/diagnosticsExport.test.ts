@@ -3,11 +3,12 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const { mockConfirm, mockSuccess, mockError, mockFetch, mockSave, mockWriteText } = vi.hoisted(
+const { mockConfirm, mockSuccess, mockError, mockWarning, mockFetch, mockSave, mockWriteText } = vi.hoisted(
   () => ({
     mockConfirm: vi.fn(),
     mockSuccess: vi.fn(),
     mockError: vi.fn(),
+    mockWarning: vi.fn(),
     mockFetch: vi.fn(),
     mockSave: vi.fn(),
     mockWriteText: vi.fn(),
@@ -15,7 +16,7 @@ const { mockConfirm, mockSuccess, mockError, mockFetch, mockSave, mockWriteText 
 )
 
 vi.mock('element-plus', () => ({
-  ElMessage: { success: mockSuccess, error: mockError },
+  ElMessage: { success: mockSuccess, error: mockError, warning: mockWarning },
   ElMessageBox: { confirm: mockConfirm },
 }))
 vi.mock('@/api/diagnostics', () => ({
@@ -25,6 +26,7 @@ vi.mock('@/api/diagnostics', () => ({
 
 import {
   DIAGNOSTICS_BLOCKED_TEXT,
+  DIAGNOSTICS_COPY_FAILED_TEXT,
   DIAGNOSTICS_FAILED_TEXT,
   DIAGNOSTICS_SUCCESS_TEXT,
   isLeakBlocked,
@@ -70,7 +72,7 @@ describe('utils/diagnosticsExport', () => {
     expect(mockWriteText).not.toHaveBeenCalled()
   })
 
-  it('剪贴板不可用不影响成功提示', async () => {
+  it('剪贴板不可用时不得声称已复制，提示完整校验值供手动复制', async () => {
     mockFetch.mockResolvedValue({
       blob: new Blob(['z']),
       sha256: 'abcdef0123456789',
@@ -80,6 +82,10 @@ describe('utils/diagnosticsExport', () => {
     await openDiagnosticsExport()
     expect(mockSuccess).toHaveBeenCalled()
     expect(mockError).not.toHaveBeenCalled()
+    expect(mockSuccess.mock.calls[0][0]).not.toContain('已复制')
+    expect(mockWarning).toHaveBeenCalledWith(
+      `${DIAGNOSTICS_COPY_FAILED_TEXT}abcdef0123456789`
+    )
   })
 
   it('409 禁词闸门提示不可重试文案', async () => {

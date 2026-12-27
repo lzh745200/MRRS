@@ -413,6 +413,7 @@
     <ErrorDialog
       v-model="errorDialogVisible"
       :message="errorDialogMessage"
+      :tech-detail="errorDialogTechDetail"
       :can-diagnose="canDiagnose"
     />
   </div>
@@ -423,7 +424,8 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import PageHeader from '@/components/common/PageHeader.vue'
 import ErrorDialog from '@/components/common/ErrorDialog.vue'
-import { hasFourPartLabels } from '@/utils/errorDialog'
+import { buildErrorTechnicalDetail, hasFourPartLabels } from '@/utils/errorDialog'
+import { getErrorMessage } from '@/utils/getErrorMessage'
 import { isAdminUser } from '@/utils/roleAccess'
 import { useAuthStore } from '@/stores/auth'
 import { useDangerConfirm } from '@/composables/useDangerConfirm'
@@ -485,6 +487,7 @@ const reviewSpaceId = ref('')
 // 管理员支持能力 §4 / S5：四段式错误（后端 detail）用 ErrorDialog 弹窗，其余仍走 toast
 const errorDialogVisible = ref(false)
 const errorDialogMessage = ref('')
+const errorDialogTechDetail = ref('')
 const canDiagnose = isAdminUser()
 
 const restoreForm = reactive({
@@ -507,12 +510,11 @@ let pollTimer: ReturnType<typeof setInterval> | null = null
 let polling = false
 
 function errorMessage(error: any, fallback: string): string {
-  const detail =
-    error?.response?.data?.detail ??
-    error?.response?.data?.message ??
-    error?.response?.data?.error ??
-    error?.message
-  return typeof detail === 'string' && detail ? detail : fallback
+  const message = getErrorMessage(error, fallback)
+  if (message !== fallback) return message
+  // 兼容旧接口返回的 { error: "…" } 形态；新接口统一走 message/detail。
+  const legacy = error?.response?.data?.error ?? error?.data?.error
+  return typeof legacy === 'string' && legacy.trim() ? legacy.trim() : fallback
 }
 
 function statusLabel(status?: string): string {
@@ -761,6 +763,7 @@ async function submitRestore(): Promise<void> {
     loadError.value = errorMessage(error, '提交恢复为新空间失败')
     if (hasFourPartLabels(loadError.value)) {
       errorDialogMessage.value = loadError.value
+      errorDialogTechDetail.value = buildErrorTechnicalDetail(error)
       errorDialogVisible.value = true
     } else {
       ElMessage.error(loadError.value)

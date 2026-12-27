@@ -1,8 +1,10 @@
-"""汇总中心端（B4）：单位注册与查询。
+"""汇总中心端（B4）：单位注册与查询（含 P1 单位签名密钥查看/吊销）。
 
 - 仅 ``principal_type == center_admin`` 可访问（旧账号/超管不因角色放行）；
 - 新边界只读写 ``units`` 表，不读写旧 ``organizations``；
-- 新主体访问 legacy 路由由 ``compat_boundary`` 在鉴权链统一 403。
+- 新主体访问 legacy 路由由 ``compat_boundary`` 在鉴权链统一 403；
+- 密钥（P1）：中心只能**查看公钥/指纹**与**吊销**；生成/轮换在基层本机（``/unit/me/keys``）
+  由 ``unit_admin`` 执行，私钥不出本机 —— 中心不代持基层私钥。
 """
 
 from typing import List, Optional, cast
@@ -19,6 +21,8 @@ from app.core.response import ok_list, success_response
 from app.core.security import get_current_user
 from app.core.transaction import safe_commit
 from app.models.unit import Unit, UnitGrant
+from app.services import unit_key_service
+from app.services.unit_key_service import CODE_CONFLICT, CODE_NOT_FOUND, UnitKeyError
 from app.utils.audit_logger import AuditAction, log_audit
 
 router = APIRouter(prefix="/center", tags=["汇总中心"])
@@ -54,6 +58,12 @@ class UnitGrantsUpdateRequest(BaseModel):
     """单位授权批量写入请求体（按 form_code 合并 upsert；未列出的表单不变）。"""
 
     grants: List[UnitGrantItem] = Field(default_factory=list, max_length=200)
+
+
+def _key_http_error(exc: UnitKeyError) -> HTTPException:
+    """把密钥服务错误码映射为 HTTP 状态（not_found→404, conflict→409, 其余→400）。"""
+    status = {CODE_NOT_FOUND: 404, CODE_CONFLICT: 409}.get(exc.code, 400)
+    return HTTPException(status_code=status, detail=str(exc))
 
 
 def _get_unit_or_404(db: Session, unit_id: int) -> Unit:
@@ -302,3 +312,52 @@ async def set_unit_grants(
         {"items": [g.to_dict() for g in grants], "total": len(grants)},
         message="单位授权已保存",
     )
+
+
+@router.get(
+    "/units/{unit_id}/keys",
+    dependencies=[Depends(require_action("units:read", module="units"))],
+)
+async def list_unit_keys(
+    unit_id: int,
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """查看某单位的签名密钥（公钥 + 生命周期；不含私钥）。"""
+    require_center_principal(current_user)
+    _get_unit_or_404(db, unit_id)
+    keys = unit_key_service.list_keys(db, unit_id)
+    return success_response(
+        {"items": [key.to_dict() for key in keys], "total": len(keys)},
+        message="成功",
+    )
+
+
+@router.post(
+    "/units/{unit_id}/keys/{key_id}/revoke",
+    dependencies=[Depends(require_action("units:write", module="units"))],
+)
+async def revoke_unit_key(
+    unit_id: int,
+    key_id: str,
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """吊销指定密钥（只影响吊销时刻及之后签发的包；历史包仍可验签）。"""
+    require_center_principal(current_user)
+    _get_unit_or_404(db, unit_id)
+    try:
+        key = unit_key_service.revoke_key(db, key_id, unit_id=unit_id)
+    except UnitKeyError as exc:
+        raise _key_http_error(exc) from exc
+
+    log_audit(
+        cast(AuditAction, "unit_key_revoke"),
+        user_id=getattr(current_user, "id", None),
+        username=getattr(current_user, "username", None),
+        resource_type="unit_package_key",
+        resource_id=key.key_id,
+        details={"unit_id": unit_id, "key_id": key.key_id, "fingerprint": key.fingerprint},
+        principal_type="center_admin",
+    )
+    return success_response(key.to_dict(), message="密钥已吊销")

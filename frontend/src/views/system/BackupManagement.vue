@@ -253,6 +253,7 @@
     <ErrorDialog
       v-model="errorDialogVisible"
       :message="errorDialogMessage"
+      :tech-detail="errorDialogTechDetail"
       :can-diagnose="canDiagnose"
     />
   </div>
@@ -273,7 +274,8 @@ import DataSpaces from './DataSpaces.vue'
 
 import { format } from '@/utils'
 import { safeGetItem, safeSetItem } from '@/utils/safeStorage'
-import { hasFourPartLabels } from '@/utils/errorDialog'
+import { buildErrorTechnicalDetail, hasFourPartLabels } from '@/utils/errorDialog'
+import { getErrorMessage } from '@/utils/getErrorMessage'
 import { isAdminUser } from '@/utils/roleAccess'
 import ErrorDialog from '@/components/common/ErrorDialog.vue'
 
@@ -393,13 +395,20 @@ async function loadBackupDirs() {
 // 管理员支持能力 §4 / S5：四段式错误（后端 detail）用 ErrorDialog 弹窗，其余仍走 toast
 const errorDialogVisible = ref(false)
 const errorDialogMessage = ref('')
+const errorDialogTechDetail = ref('')
 const canDiagnose = isAdminUser()
 
 function showBackupError(err: any, fallback: string): void {
   const detail = err?.response?.data?.detail ?? err?.detail
-  const message = typeof detail === 'string' && detail ? detail : fallback
+  const message =
+    typeof detail === 'string' && detail
+      ? detail
+      : err?.response || err?.userMessage || err?.code
+        ? getErrorMessage(err, fallback)
+        : fallback
   if (hasFourPartLabels(message)) {
     errorDialogMessage.value = message
+    errorDialogTechDetail.value = buildErrorTechnicalDetail(err)
     errorDialogVisible.value = true
     return
   }

@@ -27,6 +27,7 @@ import pytest
 import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from sqlalchemy.orm import sessionmaker
 
 BACKEND = pathlib.Path(__file__).resolve().parents[2]
@@ -117,8 +118,9 @@ def test_startup_stamp_aligns_missing_sync_version_columns(tmp_path, monkeypatch
         for table in ACCOUNT_TABLES:
             assert "sync_version" in _columns(engine, table), table
         with engine.connect() as conn:
+            # 从迁移脚本读取当前 head，避免每次新增迁移都要手工改这条断言。
             assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == (
-                "unit_001"  # 当前 head（user_principal_001 之后新增 units 三表）
+                ScriptDirectory(str(BACKEND / "alembic")).get_current_head()
             )
 
         session = sessionmaker(bind=engine)()

@@ -534,6 +534,7 @@ describe('纯函数分支', () => {
     expect(vm.errorMessage({ response: { data: { detail: 'd' } } }, 'fb')).toBe('d')
     expect(vm.errorMessage({ response: { data: { message: 'm' } } }, 'fb')).toBe('m')
     expect(vm.errorMessage({ response: { data: { error: 'e' } } }, 'fb')).toBe('e')
+    expect(vm.errorMessage({ data: { error: 'data-error' } }, 'fb')).toBe('data-error')
     expect(vm.errorMessage(new Error('boom'), 'fb')).toBe('boom')
     expect(vm.errorMessage({ response: { data: { detail: '' } } }, 'fb')).toBe('fb')
     expect(vm.errorMessage({ response: { data: { detail: 123 } } }, 'fb')).toBe('fb')

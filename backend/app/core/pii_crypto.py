@@ -222,21 +222,43 @@ def encrypt_pii(value: Optional[str]) -> Optional[str]:
 #:    入口。改为达上限时只打一条 transition ERROR，其后新值降级 DEBUG（``count``
 #:    与 ``distinct_capped`` 照常维护）。
 _DECRYPT_FAILURE_CAP = 1000
-_decrypt_failures: dict = {
-    "count": 0,
-    "first_seen": None,
-    "last_seen": None,
-    "distinct_values": 0,
-    "distinct_capped": False,
-}
+
+
+def _new_decrypt_stats() -> dict:
+    """新的解密失败统计桶（按数据空间隔离）。"""
+    return {
+        "count": 0,
+        "first_seen": None,
+        "last_seen": None,
+        "distinct_values": 0,
+        "distinct_capped": False,
+    }
+
+
+#: 默认空间的统计对象（保留模块级变量名以兼容既有诊断/测试引用）。
+_decrypt_failures: dict = _new_decrypt_stats()
 #: 已见过的失败密文指纹（SHA-256 前 16 位）。仅驻内存，上界 ``_DECRYPT_FAILURE_CAP``。
 _seen_failure_fingerprints: set = set()
-#: 去重集合达上界后是否已打过一次「已截断」ERROR（避免每个新值继续刷 ERROR）。
-_decrypt_cap_alerted: bool = False
+#: 非默认空间各自的统计桶、指纹集合与已告警标记（避免恢复出的空间污染默认空间状态卡）。
+_space_decrypt_failures: dict = {"default": _decrypt_failures}
+_space_seen_failure_fingerprints: dict = {"default": _seen_failure_fingerprints}
+_space_decrypt_cap_alerted: dict = {"default": False}
 
 
-def decrypt_failure_stats() -> dict:
-    """解密失败累计统计（只读快照，供诊断包消费）。
+def _decrypt_state_for_space(space_id: str) -> tuple:
+    """取得（或懒创建）指定空间的失败统计状态。"""
+    if space_id not in _space_decrypt_failures:
+        _space_decrypt_failures[space_id] = _new_decrypt_stats()
+        _space_seen_failure_fingerprints[space_id] = set()
+        _space_decrypt_cap_alerted[space_id] = False
+    return (
+        _space_decrypt_failures[space_id],
+        _space_seen_failure_fingerprints[space_id],
+    )
+
+
+def decrypt_failure_stats(space_id: Optional[str] = None) -> dict:
+    """解密失败累计统计（只读快照，供诊断包/状态卡消费；默认读当前数据空间）。
 
     字段：
     - ``count``：解密失败的**调用次数**（含同一值重复失败）。
@@ -244,24 +266,20 @@ def decrypt_failure_stats() -> dict:
     - ``distinct_capped``：去重数已达上界，``distinct_values`` 为截断值而非全量。
     - ``first_seen`` / ``last_seen``：首次/末次失败的 UTC 时间（ISO-8601）。
     """
-    return dict(_decrypt_failures)
+    sid = _current_space_id() if space_id is None else space_id
+    return dict(_space_decrypt_failures.get(sid) or _new_decrypt_stats())
 
 
-def reset_decrypt_failure_stats() -> None:
-    """清零统计（测试用 / 密钥修复后由运维动作调用）。"""
-    global _decrypt_cap_alerted
-
-    _decrypt_failures.update(
-        {
-            "count": 0,
-            "first_seen": None,
-            "last_seen": None,
-            "distinct_values": 0,
-            "distinct_capped": False,
-        }
-    )
-    _seen_failure_fingerprints.clear()
-    _decrypt_cap_alerted = False
+def reset_decrypt_failure_stats(space_id: Optional[str] = None) -> None:
+    """清零当前（或指定）数据空间的统计（测试用 / 密钥修复后由运维动作调用）。"""
+    sid = _current_space_id() if space_id is None else space_id
+    if sid == "default":
+        _decrypt_failures.update(_new_decrypt_stats())
+        _seen_failure_fingerprints.clear()
+    else:
+        _space_decrypt_failures.pop(sid, None)
+        _space_seen_failure_fingerprints.pop(sid, None)
+    _space_decrypt_cap_alerted[sid] = False
 
 
 def decrypt_pii(value: Optional[str]) -> Optional[str]:
@@ -274,8 +292,6 @@ def decrypt_pii(value: Optional[str]) -> Optional[str]:
     受影响值数量。2026-12-17：去重集合达上限后只再打一条「已截断」ERROR，之后
     新值降级 DEBUG（见模块级 ``_decrypt_failures`` 注释）。
     """
-    global _decrypt_cap_alerted
-
     # 先排除 None：mypy 无法从 is_encrypted 收窄 Optional，且 None 本就该原样返回
     if value is None or not is_encrypted(value):
         return value
@@ -289,7 +305,8 @@ def decrypt_pii(value: Optional[str]) -> Optional[str]:
         # 只写 %s 会让日志只剩固定文案，运维看不出是"密钥不匹配"还是"密文损坏"。
         reason = "%s: %s" % (type(e).__name__, e) if str(e) else type(e).__name__
 
-        _stats = _decrypt_failures
+        space_id = _current_space_id()
+        _stats, _seen = _decrypt_state_for_space(space_id)
         _stats["count"] += 1
         _now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         if _stats["first_seen"] is None:
@@ -298,23 +315,23 @@ def decrypt_pii(value: Optional[str]) -> Optional[str]:
 
         # 指纹只取密文的 SHA-256 前 16 位：不存密文本体，不可逆，仅驻内存。
         fingerprint = hashlib.sha256(value.encode("utf-8")).hexdigest()[:16]
-        if fingerprint in _seen_failure_fingerprints:
+        if fingerprint in _seen:
             # 同一值重复失败（最常见于每次请求都加载 User.phone）：降级 DEBUG，
             # 否则日志按请求数线性暴涨，把真正有用的信号淹没。
             logger.debug("PII 字段解密失败（该值此前已告警，降噪）: %s", reason)
-        elif len(_seen_failure_fingerprints) < _DECRYPT_FAILURE_CAP:
-            _seen_failure_fingerprints.add(fingerprint)
-            _stats["distinct_values"] = len(_seen_failure_fingerprints)
+        elif len(_seen) < _DECRYPT_FAILURE_CAP:
+            _seen.add(fingerprint)
+            _stats["distinct_values"] = len(_seen)
             logger.error("PII 字段解密失败（密钥不匹配或数据损坏）: %s", reason)
         else:
             # 已达上界：不再增长内存，标记截断。只在上限**首次**被突破时打一条
             # ERROR 说明后续新值不再逐个告警；其后新值降级 DEBUG，避免换个入口
             # 继续每请求刷 ERROR。count 仍如实累计。
             _stats["distinct_capped"] = True
-            if _decrypt_cap_alerted:
+            if _space_decrypt_cap_alerted.get(space_id, False):
                 logger.debug("PII 字段解密失败（去重已满，新值降噪）: %s", reason)
             else:
-                _decrypt_cap_alerted = True
+                _space_decrypt_cap_alerted[space_id] = True
                 logger.error(
                     "PII 字段解密失败去重已达上限 %d，后续新值不再逐个告警（仍计入 count）: %s",
                     _DECRYPT_FAILURE_CAP,

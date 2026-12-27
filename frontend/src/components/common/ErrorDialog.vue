@@ -102,7 +102,7 @@ function close(): void {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--color-bg-overlay);
 }
 
 .error-dialog {
