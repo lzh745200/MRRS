@@ -1,6 +1,6 @@
 """app.api.v1.system.__init__ 覆盖率攻坚测试
 
-20 个子路由（含 W17-008 新增 business_health、R34-2 新增 pii_key）的
+21 个子路由（含 W17-008 新增 business_health、R34-2 新增 pii_key、管理员支持能力新增 status_card）的
 try/import + fail-fast 结构：
 - 正常路径：20 个子模块全部 import 成功（已被全量套件覆盖）
 - 异常路径（本文件）：sys.modules 注入 None 使 import 失败 → RuntimeError
@@ -17,8 +17,8 @@ import pytest
 SUBMODULES = [
     "admin", "audit", "backup", "business_health", "cache", "config_package",
     "diagnostics", "env", "error_report", "health", "help", "init",
-    "metrics", "monitor", "pii_key", "system", "system_config", "tasks",
-    "update_logs", "zero_trust",
+    "metrics", "monitor", "pii_key", "status_card", "system", "system_config",
+    "tasks", "update_logs", "zero_trust",
 ]
 
 # 2026-10-28（v1.18.18 路由注册修复）：`config_package` **不再由本聚合器 include**。
