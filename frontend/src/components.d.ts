@@ -15,6 +15,7 @@ declare module 'vue' {
     CommonChangeHistoryDialog: typeof import('./components/common/ChangeHistoryDialog.vue')['default']
     CommonChartErrorState: typeof import('./components/common/ChartErrorState.vue')['default']
     CommonErrorBoundary: typeof import('./components/common/ErrorBoundary.vue')['default']
+    CommonErrorDialog: typeof import('./components/common/ErrorDialog.vue')['default']
     CommonGuizhouRegionSelector: typeof import('./components/common/GuizhouRegionSelector.vue')['default']
     CommonMoneyText: typeof import('./components/common/MoneyText.vue')['default']
     CommonPageHeader: typeof import('./components/common/PageHeader.vue')['default']
@@ -116,6 +117,7 @@ declare module 'vue' {
     RouterView: typeof import('vue-router')['RouterView']
     SettingsAppearanceSettings: typeof import('./components/settings/AppearanceSettings.vue')['default']
     SystemSelfCheckCard: typeof import('./components/system/SelfCheckCard.vue')['default']
+    SystemSystemStatusCard: typeof import('./components/system/SystemStatusCard.vue')['default']
   }
   export interface ComponentCustomProperties {
     vLoading: typeof import('element-plus/es')['ElLoadingDirective']

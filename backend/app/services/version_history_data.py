@@ -5548,6 +5548,10 @@ VERSION_HISTORY_DATA = [
                 "CI 收尾修复：修复 PR Checks 暴露的新增 mypy 类型告警（单位密钥时间参数、密钥公钥、审计链缓存 scope 的 bind 类型、状态卡磁盘最小值类型）与前端 Pretti"
                 "er 格式告警；用类型断言替代新增的不可达覆盖率分支，check_type_debt.py 回到基线以内，定向 118 项通过。"
             ),
+            (
+                "构建体积基线：确认 v1.19.16 新页面资产后，将 scripts/gate_baselines/dist_size.json 从 673 文件 / 115 .br 更新为 676 /"
+                " 116（9,977,793 字节，+3.4%，在 5% 总字节容许范围内）；Windows 与麒麟安装包的 Frontend bundle size ratchet 不再阻断。"
+            ),
         ],
     },
 ]
