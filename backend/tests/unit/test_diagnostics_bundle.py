@@ -207,12 +207,19 @@ class TestBundleZip:
         log.write_bytes("user 13812345678 password=secret\n".encode("utf-8"))
         monkeypatch.setattr(diag, "_resolve_log_file", lambda: log)
         members = _read_zip(diag._build_bundle_zip({"version": "1.2.3"}))
-        assert set(members) == {"summary.json", "app.log.tail", "checksums.txt"}
+        assert set(members) == {
+            "summary.json",
+            "app.log.tail",
+            "README.txt",
+            "checksums.txt",
+        }
         assert json.loads(members["summary.json"].decode("utf-8")) == {"version": "1.2.3"}
         assert members["app.log.tail"] == b"user 138******** password=***\n"
-        # 校验单兼容 `sha256sum -c`
+        readme = members["README.txt"].decode("utf-8")
+        assert "不含" in readme and "密钥" in readme
+        # 校验单兼容 `sha256sum -c`（README 一并纳入）
         lines = members["checksums.txt"].decode("utf-8").strip().splitlines()
-        assert len(lines) == 2
+        assert len(lines) == 3
         for line in lines:
             digest, name = line.split("  ", 1)
             assert digest == hashlib.sha256(members[name]).hexdigest()
@@ -353,3 +360,188 @@ class TestBusinessSnapshotDegrades:
         biz = diag._business_snapshot(Mock())
         for key in ("backup", "scheduler", "tasks", "data_packages", "pii_encryption"):
             assert biz[key] == {"error_type": "RuntimeError"}, key
+
+# ==================== S0 脱敏加固（2026-12-27） ====================
+
+
+class TestS0SecretKeyCoverage:
+    """复合键名脱敏：原 `\b` 整词边界在下划线复合键上不成立，全部漏脱敏。"""
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "SECRET_KEY=abcdef1234567890abcdef1234567890",
+            "PII_ENCRYPTION_KEY: Zm9vYmFyMTIzNDU2Nzg5MA==",
+            '"pii_key_secret": "c2VjcmV0LXZhbHVl"',
+            "fernet_key=gAAAAABl",
+            "BACKUP_ENCRYPTION_KEY = 'pw123456'",
+            "encryption_key=abc",
+            "DATABASE_URL=sqlite:///C:/data/x.db",
+            "private_key=-----BEGIN-----",
+            "credential=abcdefgh",
+            "session_id=abcdefgh",
+            "cookie=abcdefgh",
+        ],
+    )
+    def test_compound_secret_keys_masked(self, raw):
+        masked = diag.redact_text(raw)
+        assert masked.endswith("***") or "***" in masked
+        # 原值不得残留
+        for value in ("abcdef1234567890", "Zm9vYmFy", "c2VjcmV0", "pw123456", "BEGIN", "sqlite"):
+            assert value not in masked
+
+    def test_bare_fernet_token_masked(self):
+        assert "gAAAAA" not in diag.redact_text("token leaked gAAAAABl1234567890abcdef here")
+
+    def test_bare_jwt_masked(self):
+        jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghijkl"
+        assert jwt not in diag.redact_text("header %s tail" % jwt)
+
+    def test_long_high_entropy_masked(self):
+        blob = "AbCdEf0123456789AbCdEf0123456789AbCdEf0123"
+        assert blob not in diag.redact_text("blob=%s" % blob)
+
+    def test_lowercase_hash_not_masked(self):
+        """纯小写十六进制（sha256 校验值）不是凭据，不得误伤。"""
+        digest = "a" * 40 + "0123456789"
+        assert digest in diag.redact_text("sha256=%s" % digest)
+
+    def test_plain_sql_and_ids_untouched(self):
+        text = "SELECT COUNT(*) FROM users WHERE is_active = 1 AND id = 1234567890"
+        assert diag.redact_text(text) == text
+
+
+class TestS0PathRedaction:
+    def test_absolute_path_reduced_to_tail(self):
+        from pathlib import Path
+
+        masked = diag.redact_path(Path("C:/Users/张三/AppData/data/rural.db"))
+        assert masked == "data/rural.db"
+        assert "张三" not in masked
+
+    def test_single_component_path(self):
+        from pathlib import Path
+
+        assert diag.redact_path(Path("rural.db")) == "rural.db"
+
+    def test_none_path(self):
+        assert diag.redact_path(None) is None
+
+    def test_root_only_path(self):
+        from pathlib import Path
+
+        assert diag.redact_path(Path("/")) is None
+
+    def test_database_snapshot_uses_redacted_path(self, tmp_path):
+        snap = diag._database_snapshot(_FakeBrokenDb(), tmp_path / "deep" / "dir" / "x.db")
+        assert snap["path"] == "dir/x.db"
+
+
+class TestS0SecretLeakGate:
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "SECRET_KEY=abcdef1234567890abcdef",
+            "pii_key_secret: c2VjcmV0LXZhbHVlLXY",
+            "fernet_key=gAAAAABl1234567890abcd",
+            "DATABASE_URL=sqlite:///C:/data/x.db",
+        ],
+    )
+    def test_blocks_unmasked_secret(self, text):
+        with pytest.raises(diag.DiagnosticsSecretLeak):
+            diag.assert_no_secret_leak(text)
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "password=***",
+            "SECRET_KEY=***",
+            "token: 未配置",
+            "id=1234567890",
+            "normal log line without secrets",
+            "table_count=123",
+        ],
+    )
+    def test_allows_safe_text(self, text):
+        diag.assert_no_secret_leak(text)
+
+    def test_blocks_known_runtime_secret(self, monkeypatch):
+        monkeypatch.setattr(
+            diag, "_collect_known_secret_values", lambda: ["SUPERSECRETVALUE123"]
+        )
+        with pytest.raises(diag.DiagnosticsSecretLeak):
+            diag.assert_no_secret_leak("log line SUPERSECRETVALUE123 tail")
+
+    def test_allows_long_numeric_value_after_secret_key(self):
+        # 纯数字（时间戳/ID 类）不按凭据处理，避免误伤；非纯数字才拦
+        diag.assert_no_secret_leak("token=12345678901234567890")
+        with pytest.raises(diag.DiagnosticsSecretLeak):
+            diag.assert_no_secret_leak("token=1234567890123456789a")
+
+    def test_collect_known_secrets_skips_short_and_non_str(self, monkeypatch):
+        monkeypatch.setattr(diag.settings, "SECRET_KEY", "short")
+        monkeypatch.setattr(diag.settings, "ENCRYPTION_KEY", 12345, raising=False)
+        import app.utils.runtime_secrets as rs
+
+        monkeypatch.setattr(rs, "get_secret", lambda _name: None)
+        assert diag._collect_known_secret_values() == []
+
+    def test_collect_known_secrets_degrades_on_import_error(self, monkeypatch):
+        monkeypatch.setattr(diag.settings, "SECRET_KEY", "x" * 40)
+        monkeypatch.setitem(sys.modules, "app.utils.runtime_secrets", None)
+        values = diag._collect_known_secret_values()
+        assert "x" * 40 in values
+
+    def test_bundle_aborts_on_leak(self, tmp_path, monkeypatch):
+        log = tmp_path / "app.log"
+        log.write_bytes(b"harmless\n")
+        monkeypatch.setattr(diag, "_resolve_log_file", lambda: log)
+        monkeypatch.setattr(
+            diag,
+            "assert_no_secret_leak",
+            lambda _text: (_ for _ in ()).throw(diag.DiagnosticsSecretLeak("boom")),
+        )
+        with pytest.raises(diag.DiagnosticsSecretLeak):
+            diag._build_bundle_zip({})
+
+
+class TestS0BundleEndpointLeak:
+    def test_bundle_returns_409_on_leak(self, client, admin_user, monkeypatch):
+        _override_user(client, admin_user)
+        monkeypatch.setattr(
+            diag,
+            "_build_bundle_zip",
+            lambda _summary: (_ for _ in ()).throw(diag.DiagnosticsSecretLeak("boom")),
+        )
+        resp = client.get("/api/v1/system/diagnostics/bundle")
+        assert resp.status_code == 409
+        detail = resp.json()["detail"]
+        # 四段式：发生了什么 / 下一步 / 求助 / 回退
+        assert "中止了导出" in detail
+        assert "下一步" in detail and "求助" in detail and "回退" in detail
+
+    def test_bundle_returns_sha256_header(self, client, admin_user):
+        _override_user(client, admin_user)
+        resp = client.get("/api/v1/system/diagnostics/bundle")
+        assert resp.status_code == 200
+        assert resp.headers["x-bundle-sha256"] == hashlib.sha256(resp.content).hexdigest()
+
+    def test_bundle_409_writes_blocked_audit(self, client, admin_user, monkeypatch):
+        _override_user(client, admin_user)
+        monkeypatch.setattr(
+            diag,
+            "_build_bundle_zip",
+            lambda _summary: (_ for _ in ()).throw(diag.DiagnosticsSecretLeak("boom")),
+        )
+        resp = client.get("/api/v1/system/diagnostics/bundle")
+        assert resp.status_code == 409
+
+        from app.core.database import SessionLocal
+        from app.models.work_log import WorkLog
+
+        db = SessionLocal()
+        try:
+            rows = db.query(WorkLog).filter(WorkLog.category == "system").all()
+        finally:
+            db.close()
+        assert any("禁词闸门拦截" in (row.content or "") for row in rows)

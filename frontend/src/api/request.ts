@@ -20,6 +20,7 @@ import { isOfflineMode, getMockResponse } from '@/utils/offlineMock'
 import {
   extractServerMessage,
   isRawAxiosMessage,
+  LOGIN_EXPIRED_MESSAGE,
   statusFallbackMessage,
 } from '@/utils/getErrorMessage'
 
@@ -113,7 +114,8 @@ function _isAuthEndpoint(url: string | undefined): boolean {
  * 一律走此函数，行为完全一致。
  */
 function _handleSessionExpired(error: any): Promise<never> {
-  error.userMessage = '登录已过期，请重新登录'
+  // 四段式进 userMessage（复制/弹窗用）；toast 用短标题，2 秒提示不适合四段
+  error.userMessage = LOGIN_EXPIRED_MESSAGE
   if (!_requestFrozen) {
     ElMessage.error({ message: '登录已过期，请重新登录', grouping: true })
   }

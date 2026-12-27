@@ -130,11 +130,25 @@
                 返回列表
               </el-button>
               <span style="flex: 1; text-align: center">{{ articleDetail?.title }}</span>
+              <el-button
+                v-if="isOnePager"
+                type="primary"
+                link
+                :icon="Printer"
+                class="one-pager-print"
+                data-test="btn-print-one-pager"
+                @click="printPage"
+              >
+                打印本页
+              </el-button>
               <el-tag>{{ articleDetail?.category }}</el-tag>
             </div>
           </template>
 
           <div v-if="articleDetail" class="article-detail">
+            <div v-if="isOnePager" class="one-pager-version" data-test="one-pager-version">
+              管理员一页纸 · 版本 {{ appVersion }}
+            </div>
             <div v-if="articleDetail.tags?.length" class="article-tags">
               <el-tag
                 v-for="tag in articleDetail.tags"
@@ -163,7 +177,14 @@
               class="article-section"
             >
               <h3 v-if="sec.heading" class="article-section-title">{{ sec.heading }}</h3>
-              <p v-for="(ln, j) in sec.lines" :key="j" class="article-section-line">{{ ln }}</p>
+              <p
+                v-for="(ln, j) in sec.lines"
+                :key="j"
+                class="article-section-line"
+                :class="{ 'shot-placeholder': isShotPlaceholder(ln) }"
+              >
+                {{ displayLine(ln) }}
+              </p>
             </div>
             <div v-if="!articleSections.length" class="article-content" v-html="sanitizedContent" />
           </div>
@@ -208,7 +229,8 @@ import EmptyState from '@/components/business/EmptyState/EmptyState.vue'
 import { unwrapList } from '@/utils/unwrapList'
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Search, ArrowLeft } from '@element-plus/icons-vue'
+import { Search, ArrowLeft, Printer } from '@element-plus/icons-vue'
+import { SYSTEM_VERSION } from '@/config/constants'
 import { helpApi } from '@/api/help'
 import { sanitizeHtml } from '@/utils/sanitize'
 import type {
@@ -270,6 +292,28 @@ function parseArticleSections(raw: string): Array<{ heading: string; lines: stri
 }
 
 const articleSections = computed(() => parseArticleSections(articleDetail.value?.content || ''))
+
+/** 管理员一页纸（帮助文章 id=31）：显示打印按钮与版本页眉（版本号动态取，不硬编码）。 */
+const ONE_PAGER_ARTICLE_ID = 31
+const appVersion = SYSTEM_VERSION
+const isOnePager = computed(() => articleDetail.value?.id === ONE_PAGER_ARTICLE_ID)
+
+/** 截图占位标记：〔截图占位：画面名｜元素｜补拍人〕（未补齐不阻塞打印，渲染为灰框）。 */
+const SHOT_PLACEHOLDER_RE = /^〔截图占位：(.+?)〕$/
+
+function isShotPlaceholder(line: string): boolean {
+  return SHOT_PLACEHOLDER_RE.test(line)
+}
+
+function displayLine(line: string): string {
+  const matched = SHOT_PLACEHOLDER_RE.exec(line)
+  if (!matched) return line
+  return `截图待补：${matched[1].split('｜')[0]}`
+}
+
+function printPage(): void {
+  window.print()
+}
 
 const sanitizedContent = computed(() => {
   if (!articleDetail.value?.content) return '(无内容)'
@@ -606,5 +650,49 @@ onMounted(() => {
 
 .system-info-card {
   margin-bottom: 0;
+}
+
+/* 管理员一页纸（id=31） */
+.one-pager-version {
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.article-section-line.shot-placeholder {
+  display: inline-block;
+  padding: 6px 10px;
+  border: 1px dashed var(--el-border-color);
+  border-radius: 4px;
+  color: var(--el-text-color-secondary);
+  background: var(--el-fill-color-lighter);
+  font-size: 12px;
+}
+
+/* 打印：隐藏导航/搜索/按钮，正文全宽，避免段内断页（仅作用于本页，不写全局规则） */
+@media print {
+  .help-header,
+  .search-bar,
+  .article-toc,
+  .article-tags,
+  .one-pager-print,
+  .el-button,
+  .el-tag {
+    display: none !important;
+  }
+
+  .article-detail,
+  .article-section {
+    width: 100% !important;
+  }
+
+  .article-section {
+    break-inside: avoid;
+  }
+}
+
+@page {
+  size: A4;
+  margin: 12mm;
 }
 </style>

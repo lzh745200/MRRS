@@ -113,6 +113,14 @@ except Exception as exc:
 router.include_router(diagnostics_router)
 logger.debug("已加载路由: system.diagnostics")
 
+# ---- 系统当日状态卡（管理员支持能力 §1：9 项聚合，仅管理员）----
+try:
+    from app.api.v1.system.status_card import router as status_card_router
+except Exception as exc:
+    raise RuntimeError(f"加载 system.status_card 路由失败: {exc}") from exc
+router.include_router(status_card_router)
+logger.debug("已加载路由: system.status_card")
+
 # ---- 业务数据体检（W17-008）----
 try:
     from app.api.v1.system.business_health import router as business_health_router

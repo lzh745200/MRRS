@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import logging
+import os
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, cast
 
@@ -19,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.core.async_utils import run_in_thread
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.error_messages import HELP_ADMIN, HELP_TECH, four_part
 from app.core.response import ok_list, success_response
 from app.core.security import get_current_user
 from app.core.upload_security import sanitize_filename
@@ -1726,6 +1728,15 @@ def _normalise_section_key(section_key: Optional[str]) -> Optional[str]:
     return candidate if candidate in _SECTION_MODEL else None
 
 
+def _duplicate_row_policy() -> str:
+    """重复行策略（S6b）：``warn``（默认，只告警不阻断）/ ``reject``（同表第 2 条及以后整行拒绝）。
+
+    环境变量 ``SECTION_IMPORT_DUPLICATE_POLICY``；未配置或取值不认识时回落到 ``warn``。
+    """
+    raw = (os.environ.get("SECTION_IMPORT_DUPLICATE_POLICY") or "warn").strip().lower()
+    return "reject" if raw == "reject" else "warn"
+
+
 def _import_section_sheet(  # noqa: C901 - 表格解析/类型校验/按行错误分流，分支多属正常
     ws,
     model: Any,
@@ -1747,6 +1758,10 @@ def _import_section_sheet(  # noqa: C901 - 表格解析/类型校验/按行错�
     if not rows:
         return {"imported": 0, "failed": 0}
     errors: List[Dict[str, Any]] = []
+    skipped_empty_rows = 0
+    skipped_example_rows = 0
+    imported_rows: List[int] = []
+    duplicate_policy = _duplicate_row_policy()
 
     def record_error(row: Optional[int], message: str) -> None:
         if len(errors) < 100:
@@ -1754,8 +1769,24 @@ def _import_section_sheet(  # noqa: C901 - 表格解析/类型校验/按行错�
 
     def result(imported: int, failed: int) -> Dict[str, Any]:
         payload: Dict[str, Any] = {"imported": imported, "failed": failed}
-        if include_errors and errors:
-            payload["errors"] = errors
+        if include_errors:
+            if errors:
+                payload["errors"] = errors
+            # S6（管理员支持能力 §5）：空行/示例行计数与重复行告警（只增字段，不改 imported/failed 语义；
+            # 计数为 0 时不出现，保持既有响应形状与旧断言兼容）
+            if skipped_empty_rows:
+                payload["skipped_empty_rows"] = skipped_empty_rows
+            if skipped_example_rows:
+                payload["skipped_example_rows"] = skipped_example_rows
+            if len(imported_rows) > 1:
+                payload["warnings"] = [
+                    {
+                        "code": "DUPLICATE_ROW",
+                        "row": imported_rows[-1],
+                        "message": "第 %d 行与第 %d 行重复（同一村同一年），只应保留一行"
+                        % (imported_rows[-1], imported_rows[0]),
+                    }
+                ]
         return payload
 
     # 表头行：第一个能命中 ≥2 个标签的行（跳过可能的标题/装饰行）
@@ -1782,7 +1813,15 @@ def _import_section_sheet(  # noqa: C901 - 表格解析/类型校验/按行错�
             model_name,
             min(len(rows), 10),
         )
-        record_error(None, "未识别到有效的字段表头，请下载所选板块的年度数据模板后重新填写")
+        record_error(
+            None,
+            four_part(
+                "导入没有成功：文件里找不到可识别的表头。",
+                "① 确认用的是本系统下载的模板 ② 确认表头行没被删改 ③ 重新下载模板再填。",
+                HELP_TECH,
+                "无需回退，没有写入任何数据",
+            ),
+        )
         return result(0, max(0, len(rows) - 1))
 
     imported = 0
@@ -1790,8 +1829,10 @@ def _import_section_sheet(  # noqa: C901 - 表格解析/类型校验/按行错�
     # offset 取 Excel 的 1-based 行号（header_idx 为 0-based，数据从 header_idx+1 开始）
     for offset, row in enumerate(rows[header_idx + 1:], start=header_idx + 2):
         if not row or not any(c is not None and str(c).strip() for c in row):
+            skipped_empty_rows += 1
             continue
         if any(isinstance(c, str) and "示例行" in c for c in row):
+            skipped_example_rows += 1
             continue
         data: Dict[str, Any] = {}
         row_errors: List[str] = []
@@ -1829,7 +1870,7 @@ def _import_section_sheet(  # noqa: C901 - 表格解析/类型校验/按行错�
         # 只读取必要的新旧值：必填为空时判断是否为已有记录的部分更新；
         # 人口板块只填了总人数/常住人口之一时，需要旧值才能判断二者关系。
         existing = None
-        needs_existing = bool(section_key) and (
+        needs_existing = section_key is not None and bool(section_key) and (
             any(attr not in data for attr in SECTION_REQUIRED.get(section_key, ()))
             or (
                 section_key == "population"
@@ -1845,9 +1886,19 @@ def _import_section_sheet(  # noqa: C901 - 表格解析/类型校验/按行错�
             failed += 1
             record_error(offset, "；".join(validation_errors))
             continue
+        # S6b：reject 策略下同一工作表只接受第一条可写数据（第一条保留，后续整行拒绝）
+        if duplicate_policy == "reject" and imported_rows:
+            failed += 1
+            record_error(
+                offset,
+                "第 %d 行与第 %d 行重复（同一村同一年），只应保留一行"
+                % (offset, imported_rows[0]),
+            )
+            continue
         try:
             _save_section_data(db, model, village_id, int(year), data)
             imported += 1
+            imported_rows.append(offset)
         except Exception as exc:
             failed += 1
             record_error(offset, "写入失败，请核对单元格数据或联系管理员")
@@ -1864,16 +1915,25 @@ def _import_section_sheet(  # noqa: C901 - 表格解析/类型校验/按行错�
 
 def _assert_template_matches(
     wb: Any, target_year: int, expected_section_key: Optional[str] = None
-) -> None:
-    """新模板携带隐藏元数据：拒绝把 2024 年度模板静默写入 2025 年。"""
+) -> bool:
+    """新模板携带隐藏元数据：拒绝把 2024 年度模板静默写入 2025 年。
+
+    返回 True 表示模板带元数据（已校验）；False 表示无元数据的旧模板
+    （兼容放行，调用方据此返回 ``template_meta_missing`` 告警，见 §5.4 C2）。
+    """
     metadata = read_metadata(wb)
     if not metadata:
-        return  # 兼容没有元数据的历史模板/用户自制表头文件
+        return False  # 兼容没有元数据的历史模板/用户自制表头文件
     meta_year = metadata.get("year")
     if meta_year and str(target_year) != meta_year:
         raise HTTPException(
             status_code=400,
-            detail=f"模板年份（{meta_year}）与本次导入年度（{target_year}）不一致，请重新下载对应年度模板",
+            detail=four_part(
+                f"模板年份（{meta_year}）与本次导入年度（{target_year}）不一致，请重新下载对应年度模板",
+                f"下载 {target_year} 年模板重新填写后再导入。",
+                HELP_ADMIN,
+                "无需回退，未写入任何数据",
+            ),
         )
     meta_section = metadata.get("section", "all")
     if expected_section_key and meta_section not in ("all", expected_section_key):
@@ -1884,6 +1944,21 @@ def _assert_template_matches(
                 f"与所选「{SECTION_TITLES.get(expected_section_key, expected_section_key)}」板块不一致"
             ),
         )
+    return True
+
+
+def _attach_template_meta_warning(data: Dict[str, Any], result: Dict[str, Any], has_meta: bool) -> None:
+    """无元数据旧模板：兼容放行但给出告警（C2：告警不阻断）。"""
+    if has_meta:
+        return
+    data["template_meta_missing"] = True
+    data["warnings"] = [
+        {
+            "code": "TEMPLATE_META_MISSING",
+            "row": None,
+            "message": "这份文件没有年度标记，无法确认是否本年度模板，请核对列是否齐全",
+        }
+    ] + list(result.get("warnings") or [])
 
 
 def _select_section_sheet(wb: Any, section_key: str):
@@ -1938,7 +2013,7 @@ async def import_section_data(
     except Exception:
         raise HTTPException(status_code=400, detail="文件解析失败，请稍后重试或联系管理员")
     target_year = year or datetime.now().year
-    _assert_template_matches(wb, target_year, resolved_key)
+    has_template_meta = _assert_template_matches(wb, target_year, resolved_key)
     ws = _select_section_sheet(wb, cast(str, resolved_key))
     result = _import_section_sheet(
         ws, model, village_id, target_year, db,
@@ -1946,9 +2021,21 @@ async def import_section_data(
     )
     safe_commit(db)
     await _invalidate_village_cache()
+    data: Dict[str, Any] = {**result, "section_key": resolved_key, "year": target_year}
+    _attach_template_meta_warning(data, result, has_template_meta)
     return success_response(
-        data={**result, "section_key": resolved_key, "year": target_year},
-        message=f"导入成功 {result['imported']} 行" + (f"，{result['failed']} 行失败" if result["failed"] else ""),
+        data=data,
+        message=(
+            four_part(
+                "部分导入完成：成功 %s 行，失败 %s 行（失败行未写入）。"
+                % (result["imported"], result["failed"]),
+                "展开失败明细，按提示修改后只重传这几行。",
+                HELP_TECH,
+                "可以——失败的行没有写入；如需整体重来，请先备份再使用“全量覆盖导入”",
+            )
+            if result["failed"]
+            else f"导入成功 {result['imported']} 行"
+        ),
     )
 
 
@@ -1973,11 +2060,13 @@ async def import_all_sections_data(
     except Exception:
         raise HTTPException(status_code=400, detail="文件解析失败，请稍后重试或联系管理员")
     target_year = year or datetime.now().year
-    _assert_template_matches(wb, target_year)
+    has_template_meta = _assert_template_matches(wb, target_year)
     sections = []
     errors: List[Dict[str, Any]] = []
+    agg_warnings: List[Dict[str, Any]] = []
     total_imported = 0
     total_failed = 0
+    total_skipped_empty_rows = 0
     for name in wb.sheetnames:
         resolved_key = resolve_sheet_section(name, _SECTION_MODEL)
         if resolved_key is None:
@@ -1990,8 +2079,12 @@ async def import_all_sections_data(
         for error in result.get("errors", []):
             if len(errors) < 200:
                 errors.append({"section_key": resolved_key, **error})
+        for warning in result.get("warnings", []):
+            if len(agg_warnings) < 20:
+                agg_warnings.append({"section_key": resolved_key, **warning})
         total_imported += result["imported"]
         total_failed += result["failed"]
+        total_skipped_empty_rows += result.get("skipped_empty_rows", 0)
     if not sections:
         raise HTTPException(status_code=400, detail="未识别到任何年度数据板块工作表，请重新下载模板")
     safe_commit(db)
@@ -2003,11 +2096,23 @@ async def import_all_sections_data(
         "failed": total_failed,
         "year": target_year,
     }
+    if total_skipped_empty_rows:
+        data["total_skipped_empty_rows"] = total_skipped_empty_rows
     if errors:
         data["errors"] = errors
+    _attach_template_meta_warning(data, {"warnings": agg_warnings}, has_template_meta)
     return success_response(
         data=data,
-        message=f"导入成功 {total_imported} 行" + (f"，{total_failed} 行失败" if total_failed else ""),
+        message=(
+            four_part(
+                "部分导入完成：成功 %s 行，失败 %s 行（失败行未写入）。" % (total_imported, total_failed),
+                "展开失败明细，按提示修改后只重传这几行。",
+                HELP_TECH,
+                "可以——失败的行没有写入；如需整体重来，请先备份再使用“全量覆盖导入”",
+            )
+            if total_failed
+            else f"导入成功 {total_imported} 行"
+        ),
     )
 
 

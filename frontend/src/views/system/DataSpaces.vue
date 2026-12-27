@@ -408,6 +408,13 @@
         />
       </el-card>
     </template>
+
+    <!-- 四段式错误弹窗（管理员支持能力 §4 / S5） -->
+    <ErrorDialog
+      v-model="errorDialogVisible"
+      :message="errorDialogMessage"
+      :can-diagnose="canDiagnose"
+    />
   </div>
 </template>
 
@@ -415,6 +422,9 @@
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import PageHeader from '@/components/common/PageHeader.vue'
+import ErrorDialog from '@/components/common/ErrorDialog.vue'
+import { hasFourPartLabels } from '@/utils/errorDialog'
+import { isAdminUser } from '@/utils/roleAccess'
 import { useAuthStore } from '@/stores/auth'
 import { useDangerConfirm } from '@/composables/useDangerConfirm'
 import { useRouterSafe } from '@/composables/useRouterSafe'
@@ -472,6 +482,10 @@ const currentJob = ref<RestoreJob | null>(null)
 const selectedFile = ref<File | null>(null)
 const fileInputEl = ref<HTMLInputElement | null>(null)
 const reviewSpaceId = ref('')
+// 管理员支持能力 §4 / S5：四段式错误（后端 detail）用 ErrorDialog 弹窗，其余仍走 toast
+const errorDialogVisible = ref(false)
+const errorDialogMessage = ref('')
+const canDiagnose = isAdminUser()
 
 const restoreForm = reactive({
   displayName: '',
@@ -745,7 +759,12 @@ async function submitRestore(): Promise<void> {
     await Promise.all([refreshJobs(), refreshAuthorizations()])
   } catch (error) {
     loadError.value = errorMessage(error, '提交恢复为新空间失败')
-    ElMessage.error(loadError.value)
+    if (hasFourPartLabels(loadError.value)) {
+      errorDialogMessage.value = loadError.value
+      errorDialogVisible.value = true
+    } else {
+      ElMessage.error(loadError.value)
+    }
     await refreshAuthorizations().catch(() => undefined)
   } finally {
     restoring.value = false

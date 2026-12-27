@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 
 from app.models.system_config import SystemConfig
 from app.core.config import settings
+from app.core.error_messages import HELP_ADMIN, four_part
 from app.core.maintenance import maintenance_window
 from app.utils.upload_helper import read_zip_member
 from app.core.transaction import retry_on_deadlock, safe_commit
@@ -492,7 +493,12 @@ class BackupService:
             disk = check_disk_space(min_mb=min_mb)
             if not disk.get("sufficient", False):
                 raise BackupRestoreError(
-                    f"磁盘剩余空间不足（{disk.get('free_mb', -1)}MB < {min_mb}MB），备份已取消"
+                    four_part(
+                        "备份没有成功：磁盘剩余空间不足（%sMB < %sMB），备份已取消。"
+                        % (disk.get("free_mb", -1), min_mb),
+                        "清理导出目录或旧备份后重试。",
+                        HELP_ADMIN,
+                    )
                 )
         except BackupRestoreError:
             raise

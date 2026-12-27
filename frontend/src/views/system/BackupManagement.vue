@@ -248,6 +248,13 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- 四段式错误弹窗（管理员支持能力 §4 / S5） -->
+    <ErrorDialog
+      v-model="errorDialogVisible"
+      :message="errorDialogMessage"
+      :can-diagnose="canDiagnose"
+    />
   </div>
 </template>
 
@@ -266,6 +273,9 @@ import DataSpaces from './DataSpaces.vue'
 
 import { format } from '@/utils'
 import { safeGetItem, safeSetItem } from '@/utils/safeStorage'
+import { hasFourPartLabels } from '@/utils/errorDialog'
+import { isAdminUser } from '@/utils/roleAccess'
+import ErrorDialog from '@/components/common/ErrorDialog.vue'
 
 // 危险操作二次确认（全站统一语义：确认 true / 取消 false，绝不抛错）
 const { confirmDanger } = useDangerConfirm()
@@ -380,13 +390,29 @@ async function loadBackupDirs() {
   }
 }
 
+// 管理员支持能力 §4 / S5：四段式错误（后端 detail）用 ErrorDialog 弹窗，其余仍走 toast
+const errorDialogVisible = ref(false)
+const errorDialogMessage = ref('')
+const canDiagnose = isAdminUser()
+
+function showBackupError(err: any, fallback: string): void {
+  const detail = err?.response?.data?.detail ?? err?.detail
+  const message = typeof detail === 'string' && detail ? detail : fallback
+  if (hasFourPartLabels(message)) {
+    errorDialogMessage.value = message
+    errorDialogVisible.value = true
+    return
+  }
+  ElMessage.error(message)
+}
+
 async function saveBackupTarget() {
   try {
     await put('/system/backup/target', { target_dir: backupTarget.value.trim() })
     ElMessage.success('备份目标已保存')
     await loadBackupDirs()
   } catch (e: any) {
-    ElMessage.error(e?.detail || '保存备份目标失败')
+    showBackupError(e, '保存备份目标失败')
   }
 }
 
@@ -559,7 +585,7 @@ async function confirmCreateBackup() {
       await refreshAll()
     }
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '创建备份失败')
+    showBackupError(e, '创建备份失败')
   } finally {
     creating.value = false
   }

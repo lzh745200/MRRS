@@ -2,8 +2,6 @@
 Tests for help.py — static help articles API (no auth required, no DB needed).
 """
 
-
-
 BASE = "/api/v1/system/help"
 
 
@@ -28,8 +26,20 @@ class TestGetArticles:
         assert resp.status_code == 200
         data = resp.json()
         assert data["success"] is True
-        assert data["data"]["total"] >= 6
-        assert len(data["data"]["items"]) <= 30
+        assert data["data"]["total"] >= 31
+        assert len(data["data"]["items"]) <= 50
+
+    def test_one_pager_article_present(self, auth_client):
+        """管理员一页纸（id=31）：七段齐全（含回填段与求助段）且有截图占位。"""
+        resp = auth_client.get(f"{BASE}/articles/31")
+        assert resp.status_code == 200
+        article = resp.json()["data"]
+        assert article["category"] == "admin"
+        content = article["content"]
+        for marker in ("【①", "【②", "【③", "【④", "【⑤", "【⑥ 回填工具使用与签字】", "【⑦ 出问题找谁】"):
+            assert marker in content
+        assert "〔截图占位：" in content
+        assert "conflicts" in content
 
     def test_filter_by_category(self, auth_client):
         resp = auth_client.get(f"{BASE}/articles?category=faq")

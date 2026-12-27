@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from app.core.config import settings
+from app.core.error_messages import HELP_TECH, four_part
 
 logger = logging.getLogger(__name__)
 
@@ -150,21 +151,47 @@ class VersionService:
 
     def _validate_backup_file(self, backup_path: Optional[str]) -> None:
         """升级前备份最小校验：路径存在、非空、可读（fail-closed）。"""
+        rollback = "无需回退，程序和数据都还是升级前的状态"
+        next_step = "先解决备份问题（看「系统当日状态卡 → 最近备份」），再重试升级。"
         if not backup_path:
-            raise RuntimeError("升级前备份失败：未返回备份文件路径。请检查磁盘余量（≥500MB）与备份目录配置后重试")
+            raise RuntimeError(
+                four_part(
+                    "升级前备份失败：未返回备份文件路径。请检查磁盘余量（≥500MB）与备份目录配置后重试",
+                    next_step,
+                    HELP_TECH,
+                    rollback,
+                )
+            )
         path = Path(backup_path)
         if not path.exists() or not path.is_file():
-            raise RuntimeError(f"升级前备份失败：备份文件不存在 {backup_path}。请检查备份目录与磁盘空间后重试")
+            raise RuntimeError(
+                four_part(
+                    f"升级前备份失败：备份文件不存在 {backup_path}。请检查备份目录与磁盘空间后重试",
+                    next_step,
+                    HELP_TECH,
+                    rollback,
+                )
+            )
         if path.stat().st_size <= 0:
             raise RuntimeError(
-                f"升级前备份失败：备份文件为空 {backup_path}。请检查磁盘余量（≥500MB）与备份目录写权限后重试"
+                four_part(
+                    f"升级前备份失败：备份文件为空 {backup_path}。请检查磁盘余量（≥500MB）与备份目录写权限后重试",
+                    next_step,
+                    HELP_TECH,
+                    rollback,
+                )
             )
         try:
             with path.open("rb") as fh:
                 fh.read(1)
         except OSError as exc:
             raise RuntimeError(
-                f"升级前备份失败：备份文件不可读 {backup_path}: {exc}。请检查目录/文件权限或文件占用后重试"
+                four_part(
+                    f"升级前备份失败：备份文件不可读 {backup_path}: {exc}。请检查目录/文件权限或文件占用后重试",
+                    next_step,
+                    HELP_TECH,
+                    rollback,
+                )
             ) from exc
 
     def upgrade(

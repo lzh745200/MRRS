@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import getErrorMessage, {
   getErrorMessage as named,
+  LOGIN_EXPIRED_MESSAGE,
   statusFallbackMessage,
 } from '@/utils/getErrorMessage'
 
@@ -53,7 +54,7 @@ describe('utils/getErrorMessage — statusFallbackMessage 全分支', () => {
   it.each([
     [400, '请求参数有误，请检查填写内容后重试'],
     [422, '请求参数有误，请检查填写内容后重试'],
-    [401, '登录已过期，请重新登录'],
+    [401, LOGIN_EXPIRED_MESSAGE],
     [403, '权限不足，无法执行该操作'],
     [404, '请求的资源不存在或已被删除'],
     [405, '该操作不被支持'],

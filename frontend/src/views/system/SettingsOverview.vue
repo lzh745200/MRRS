@@ -49,6 +49,9 @@
       </el-row>
     </el-card>
 
+    <!-- 系统当日状态卡（管理员支持能力 §1：与工作台同一组件，避免两套口径） -->
+    <SystemStatusCard />
+
     <!-- 快捷导航 -->
     <el-card class="section-card">
       <template #header>
@@ -80,6 +83,21 @@
 
     <!-- P3：系统自检（配置一致性体检） -->
     <SelfCheckCard />
+
+    <!-- 诊断包导出（管理员支持能力 §2 / S3：与状态卡、错误弹窗共用同一入口） -->
+    <div class="diagnostics-entry">
+      <el-button
+        type="primary"
+        plain
+        data-test="btn-settings-diagnostics"
+        @click="exportDiagnostics"
+      >
+        生成诊断包
+      </el-button>
+      <span class="diagnostics-hint">
+        现场排障时交给技术支持；包内已脱敏，不含密钥、口令与绝对路径。
+      </span>
+    </div>
 
     <!-- 最近审计日志 -->
     <el-card class="section-card">
@@ -127,6 +145,8 @@ import type { Component } from 'vue'
 import { useRouterSafe } from '@/composables/useRouterSafe'
 import PageHeader from '@/components/common/PageHeader.vue'
 import SelfCheckCard from '@/components/system/SelfCheckCard.vue'
+import SystemStatusCard from '@/components/system/SystemStatusCard.vue'
+import { openDiagnosticsExport } from '@/utils/diagnosticsExport'
 import {
   Refresh,
   Clock,
@@ -303,6 +323,10 @@ function actionTagType(action?: string): 'success' | 'warning' | 'danger' | 'inf
 
 function goTo(path: string): void {
   pushSafe(path)
+}
+
+function exportDiagnostics(): void {
+  void openDiagnosticsExport()
 }
 
 // ── 健康卡片 ──
@@ -836,5 +860,15 @@ onMounted(() => {
 .version-copyright {
   font-size: 12px;
   color: var(--color-text-disabled);
+}
+.diagnostics-entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.diagnostics-hint {
+  font-size: 12px;
+  color: var(--color-text-secondary);
 }
 </style>

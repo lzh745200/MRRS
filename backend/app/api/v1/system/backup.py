@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
 
 from app.core.database import get_db
+from app.core.error_messages import HELP_ADMIN, HELP_SUPER_ADMIN, four_part
 from app.core.async_utils import run_in_thread
 from app.core.response import ok_list, success_response
 from app.utils.upload_helper import read_zip_member
@@ -46,7 +47,13 @@ _ZIP_DB_MEMBER = "data/rural_revitalization.db"
 
 # 旧覆盖式恢复入口（/restore 与 /upload-restore）统一 403 文案：两处同一口径，
 # 避免同一类被禁用的旧入口出现两套提示（用户以为其中一个是不同功能）。
-LEGACY_RESTORE_DISABLED_DETAIL = "旧的覆盖式恢复入口已禁用，请使用“恢复为新空间”功能。"
+# 管理员支持能力 §4 / S5：四段式（发生了什么 / 下一步 / 求助 / 回退）。
+LEGACY_RESTORE_DISABLED_DETAIL = four_part(
+    "该入口已停用：为防止覆盖现有数据，旧版“上传备份并恢复”已关闭。",
+    "改用「数据空间 → 恢复为新空间」。",
+    HELP_SUPER_ADMIN,
+    "无需回退，未做任何改动",
+)
 
 
 def _check_database_included(file_path: str, is_encrypted: bool):
@@ -278,7 +285,14 @@ async def create_backup(
             from app.utils.drive_detect import ensure_target_dir
 
             if not ensure_target_dir(target_dir):
-                raise HTTPException(status_code=400, detail="备份目标目录不可写")
+                raise HTTPException(
+                    status_code=400,
+                    detail=four_part(
+                        "备份没有成功：系统没有权限写入备份目录。",
+                        "换一个目录（如 D 盘或 U 盘），或用管理员权限重新启动程序。",
+                        HELP_ADMIN,
+                    ),
+                )
             svc = BackupService(db, backup_dir=target_dir)
         # R18：备份是 CPU/磁盘密集的同步重活（SQLite Backup API 全库拷贝 +
         # shutil.copytree 上传目录 + zip CRC 校验 + integrity_check + 可选

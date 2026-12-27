@@ -36,7 +36,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import text
@@ -68,19 +68,156 @@ _PHONE_RE = re.compile(r"(?<!\d)(1[3-9]\d)\d{8}(?!\d)")
 _ID_CARD_RE = re.compile(r"(?<!\d)\d{17}[\dXx](?!\d)")
 # 口令/令牌类键值对：`password=xxx` / `"token": "xxx"` / `Authorization: Bearer xxx`
 # 值取 1~2 个 token：`Authorization: Bearer <jwt>` 两段都要盖住。
+#
+# S0 加固（2026-12-27）：原正则用 ``\b`` 做整词边界，**在下划线复合键上不成立**
+# （``_`` 属于 \w，``pii_key_secret`` 里 ``secret`` 两侧没有 \b），实测下列全部漏脱敏：
+#   SECRET_KEY=… / PII_ENCRYPTION_KEY: … / "pii_key_secret": "…" /
+#   fernet_key=… / BACKUP_ENCRYPTION_KEY = '…' / encryption_key=… / DATABASE_URL=…
+# 备份包 backup_info 恰好携带 pii_key_secret / fernet_key 字段，一旦进日志即随包外发。
+# 因此键名改为「标识符子串」匹配：允许键名前后带任意标识符片段，
+# 只要其中出现敏感词即命中；同时把键名清单扩展到 20 类。
+_SECRET_KEY_WORDS = (
+    "password",
+    "passwd",
+    "pwd",
+    "token",
+    "secret",
+    "access[_-]?key",
+    "api[_-]?key",
+    "auth[_-]?key",
+    "authorization",
+    "encryption[_-]?key",
+    "private[_-]?key",
+    "fernet[_-]?key",
+    "pii[_-]?key",
+    "backup[_-]?key",
+    "credential",
+    "cookie",
+    "session[_-]?id",
+    "jwt",
+    "bearer",
+    "database[_-]?url",
+)
 _SECRET_KV_RE = re.compile(
-    r"(?i)\b(password|passwd|pwd|token|secret|access[_-]?key|api[_-]?key|authorization)\b"
+    r"(?i)"
+    r"([A-Za-z0-9_.\-]*(?:" + "|".join(_SECRET_KEY_WORDS) + r")[A-Za-z0-9_.\-]*)"
     r"(\s*[\"']?\s*[:=]\s*[\"']?)"
     r"([^\s\"',]+(?:\s+[^\s\"',]+)?)"
 )
+# 兜底：即使没有键名，高熵凭据也不得出站。
+# Fernet token（gAAAAA 开头）/ JWT（三段点分）/ 长 base64（≥40 且大小写数字齐全）。
+_FERNET_TOKEN_RE = re.compile(r"gAAAAA[A-Za-z0-9+/=_\-]{16,}")
+_JWT_RE = re.compile(r"eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}")
+_LONG_B64_RE = re.compile(r"(?<![A-Za-z0-9+/=_\-])[A-Za-z0-9+/=_\-]{40,}(?![A-Za-z0-9+/=_\-])")
+
+
+def _looks_high_entropy(token: str) -> bool:
+    """长串是否像凭据（大小写 + 数字齐全）。
+
+    纯小写十六进制（sha256/md5 校验值）不算凭据，避免把校验单与哈希打码。
+    """
+    has_upper = any(c.isupper() for c in token)
+    has_lower = any(c.islower() for c in token)
+    has_digit = any(c.isdigit() for c in token)
+    return has_upper and has_lower and has_digit
 
 
 def redact_text(raw: str) -> str:
-    """诊断出站文本脱敏：手机号 / 身份证号 / 口令类键值对。"""
-    masked = _PHONE_RE.sub(lambda m: m.group(1) + "*" * 8, raw)
+    """诊断出站文本脱敏：口令类键值对 / 裸凭据 / 手机号 / 身份证号。
+
+    顺序：先按键值对盖（保留键名便于定位），再盖裸凭据，最后盖手机号与
+    身份证（它们的值可能已被前两步替换，避免二次误伤）。
+    """
+    masked = _SECRET_KV_RE.sub(lambda m: m.group(1) + m.group(2) + "***", raw)
+    masked = _FERNET_TOKEN_RE.sub("***", masked)
+    masked = _JWT_RE.sub("***", masked)
+    masked = _LONG_B64_RE.sub(
+        lambda m: "***" if _looks_high_entropy(m.group(0)) else m.group(0), masked
+    )
+    masked = _PHONE_RE.sub(lambda m: m.group(1) + "*" * 8, masked)
     masked = _ID_CARD_RE.sub("*" * 18, masked)
-    masked = _SECRET_KV_RE.sub(lambda m: m.group(1) + m.group(2) + "***", masked)
     return masked
+
+
+def redact_path(path: Optional[Path]) -> Optional[str]:
+    """路径脱敏：只保留末两级，避免单位名与用户名随诊断包外泄。"""
+    if path is None:
+        return None
+    parts = [part for part in Path(path).parts if part not in ("\\", "/")]
+    if not parts:
+        return None
+    tail = parts[-2:] if len(parts) >= 2 else parts
+    return "/".join(tail)
+
+
+# ── 禁词闸门（S0）：打包前扫描最终产物，命中即拒绝导出（fail-closed） ────────
+# 宁可让管理员重试，也不得把密钥/口令随包外发。
+_MIN_KNOWN_SECRET_LEN = 8
+_MIN_PATTERN_VALUE_LEN = 16
+# 键名与 redact_text 同口径（标识符子串），否则 `SECRET_KEY=…` 这类
+# 复合键（敏感词后还有 `_KEY`）会漏过闸门 —— 闸门必须比脱敏更严，不能更松。
+_FORBIDDEN_KV_RE = re.compile(
+    r"(?i)"
+    r"[A-Za-z0-9_.\-]*(?:secret|password|passwd|pwd|token|fernet|pii[_-]?key"
+    r"|encryption[_-]?key|private[_-]?key|credential|database[_-]?url)[A-Za-z0-9_.\-]*"
+    r"\s*[\"']?\s*[:=]\s*[\"']?"
+    r"(?!\*)"  # 已被脱敏为 *** 的不算
+    r"([^\s\"',]{%d,})" % _MIN_PATTERN_VALUE_LEN
+)
+
+
+class DiagnosticsSecretLeak(RuntimeError):
+    """诊断包内出现疑似未脱敏凭据（禁词闸门命中），拒绝导出。"""
+
+
+def _collect_known_secret_values() -> list:
+    """收集本机运行时密钥原文（best-effort，读取失败静默跳过）。
+
+    只用于**比对是否出现在出站文本里**，绝不写入诊断包。
+    """
+    values = []
+    # 只取 Settings 已声明的字段：pydantic v2 对未声明字段的 getattr 会抛
+    # ValueError（不是 AttributeError），裸 getattr 会把闸门自己打崩。
+    # BACKUP_ENCRYPTION_KEY 不在 Settings 上，只从运行时密钥文件读（见下）。
+    candidates = [
+        getattr(settings, "SECRET_KEY", None),
+        getattr(settings, "ENCRYPTION_KEY", None),
+    ]
+    try:
+        from app.utils.runtime_secrets import get_secret
+
+        candidates.extend(
+            [
+                get_secret("PII_AESSIV_KEY"),
+                get_secret("ENCRYPTION_FERNET_KEY"),
+                get_secret("BACKUP_ENCRYPTION_KEY"),
+            ]
+        )
+    except Exception as exc:  # noqa: BLE001 - 闸门取密钥失败只降级为模式匹配  # nosec:swallow
+        logger.debug("禁词闸门读取运行时密钥失败（降级为模式匹配）: %s", type(exc).__name__)
+    for candidate in candidates:
+        if isinstance(candidate, str) and len(candidate.strip()) >= _MIN_KNOWN_SECRET_LEN:
+            values.append(candidate.strip())
+    return values
+
+
+def assert_no_secret_leak(text: str) -> None:
+    """扫描出站文本，命中疑似凭据即抛 :class:`DiagnosticsSecretLeak`。
+
+    两层判据：
+    1. **精确比对**：本机运行时密钥原文出现在文本里（零误报）；
+    2. **模式兜底**：敏感键名后跟长度 ≥16 的未打码值。
+
+    命中时**不重试、不降级**，直接中止导出。
+    """
+    for secret in _collect_known_secret_values():
+        if secret in text:
+            raise DiagnosticsSecretLeak("出站文本包含本机运行时密钥原文")
+    for match in _FORBIDDEN_KV_RE.finditer(text):
+        value = match.group(1)
+        if value.isdigit():
+            continue
+        raise DiagnosticsSecretLeak("疑似未脱敏凭据（敏感键名后跟长值）")
 
 
 def _safe_size(path: Optional[Path]) -> Optional[int]:
@@ -163,7 +300,8 @@ def _migration_snapshot() -> dict:
 def _database_snapshot(db: Session, db_path: Optional[Path]) -> dict:
     """数据库健康：文件大小 / 完整性检查 / 各表行数（截断）。"""
     snapshot: dict = {
-        "path": str(db_path) if db_path else None,
+        # S0：诊断包要外发，绝对路径会带出单位名/用户名，只保留末两级
+        "path": redact_path(db_path),
         "exists": bool(db_path is not None and db_path.is_file()),
         "size_bytes": _safe_size(db_path),
     }
@@ -206,7 +344,8 @@ def _log_snapshot(log_file: Optional[Path]) -> dict:
         modified_at = None
     return {
         "available": True,
-        "file": str(log_file),
+        # S0：同上，路径脱敏
+        "file": redact_path(log_file),
         "size_bytes": _safe_size(log_file),
         "modified_at": modified_at,
     }
@@ -325,11 +464,33 @@ def collect_diagnostics(db: Session) -> dict:
     }
 
 
+_BUNDLE_README = """帮扶管理信息系统 —— 诊断包
+
+用途：交给技术支持远程排查问题。
+
+本包内容
+  summary.json      系统状态（版本/迁移/数据库健康/日志概况/资源/业务状态）
+  app.log.tail      最近 %(tail)d 行日志（已脱敏）
+  checksums.txt     各文件 SHA-256（可用 `sha256sum -c checksums.txt` 校验）
+
+本包不含（硬性保证）
+  × 任何密钥、口令、令牌（键值对与高熵串均已打码为 ***）
+  × 身份证号、手机号（已打码）
+  × 数据库与日志的绝对路径（只保留末两级目录名）
+
+如需核对文件未被改动，请用 checksums.txt 校验。
+生成时间：%(generated_at)s
+"""
+
+
 def _build_bundle_zip(summary: dict) -> bytes:
-    """把诊断摘要 + 日志尾部打包为 ZIP（含 `sha256sum -c` 兼容的校验单）。"""
-    files = {
-        "summary.json": json.dumps(summary, ensure_ascii=False, indent=2).encode("utf-8"),
-    }
+    """把诊断摘要 + 日志尾部打包为 ZIP（含 `sha256sum -c` 兼容的校验单）。
+
+    S0：打包前跑禁词闸门 :func:`assert_no_secret_leak`——命中即抛
+    :class:`DiagnosticsSecretLeak`，**不产出 ZIP**（fail-closed）。
+    """
+    summary_text = json.dumps(summary, ensure_ascii=False, indent=2)
+    files = {"summary.json": summary_text.encode("utf-8")}
     log_file = _resolve_log_file()
     if log_file is None:
         files["app.log.tail.missing"] = "未找到日志文件（LOG_FILE/LOG_DIR 可能未配置）".encode("utf-8")
@@ -339,6 +500,23 @@ def _build_bundle_zip(summary: dict) -> bytes:
             files["app.log.tail"] = redacted.encode("utf-8", errors="replace")
         except OSError as exc:
             files["app.log.tail.unreadable"] = type(exc).__name__.encode("utf-8")
+
+    files["README.txt"] = (
+        _BUNDLE_README
+        % {
+            "tail": TAIL_LINES,
+            "generated_at": summary.get("generated_at", ""),
+        }
+    ).encode("utf-8")
+
+    # 禁词闸门：逐个出站文本扫描，命中即中止（宁可失败也不外发凭据）
+    # 注：files 内全部成员在入表前已 encode 为 bytes（含 README），此处直接 decode 扫描
+    for name, data in files.items():
+        try:
+            assert_no_secret_leak(data.decode("utf-8", errors="replace"))
+        except DiagnosticsSecretLeak:
+            logger.error("诊断包禁词闸门命中，已中止导出（文件=%s）", name)
+            raise
 
     checksums = "".join(
         "%s  %s\n" % (hashlib.sha256(data).hexdigest(), name) for name, data in sorted(files.items())
@@ -352,8 +530,12 @@ def _build_bundle_zip(summary: dict) -> bytes:
     return buffer.getvalue()
 
 
-def _audit_export(db: Session, current_user) -> None:
-    """导出动作写审计（失败不阻断导出，但必须留痕）。"""
+def _audit_export(db: Session, current_user, blocked: bool = False) -> None:
+    """导出动作写审计（失败不阻断导出，但必须留痕）。
+
+    ``blocked=True`` 用于禁词闸门命中（未产出文件）：被拦下这件事本身也要留痕，
+    否则"反复触发闸门"在审计里看不见。
+    """
     try:
         write_work_log(
             db,
@@ -363,7 +545,7 @@ def _audit_export(db: Session, current_user) -> None:
             "diagnostics-bundle",
             user_id=getattr(current_user, "id", None),
             username=getattr(current_user, "username", ""),
-            detail="导出系统诊断包",
+            detail="诊断包导出被禁词闸门拦截（未产出文件）" if blocked else "导出系统诊断包",
         )
     except Exception as exc:  # noqa: BLE001 - 体检单项失败降级为 error_type 返回，不中断整轮体检
         logger.error("诊断包导出审计写入失败: %s", type(exc).__name__, exc_info=True)
@@ -384,13 +566,34 @@ def diagnostics_bundle(
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """返回诊断包 ZIP（summary.json + 脱敏日志尾部 + SHA256 校验单）。"""
+    """返回诊断包 ZIP（summary.json + 脱敏日志尾部 + README + SHA256 校验单）。
+
+    S0：禁词闸门命中时返回 409，**不产出文件**（fail-closed，且不提供重试建议，
+    避免反复触发）。
+    """
     require_admin(current_user)
-    payload = _build_bundle_zip(collect_diagnostics(db))
+    try:
+        payload = _build_bundle_zip(collect_diagnostics(db))
+    except DiagnosticsSecretLeak as exc:
+        # 被拦下也要留痕（失败不阻断 409 返回）
+        _audit_export(db, current_user, blocked=True)
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "诊断包生成失败：为避免泄露密钥，系统中止了导出（日志中出现了密钥类内容）。"
+                "这通常说明日志里记录了不该记录的信息。"
+                "下一步：请把这条提示截图发给技术支持，不要反复重试。"
+                "求助：技术支持。回退：无需回退，未导出任何文件。"
+            ),
+        ) from exc
     _audit_export(db, current_user)
     filename = "diagnostics-%s.zip" % datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     return Response(
         content=payload,
         media_type="application/zip",
-        headers={"Content-Disposition": 'attachment; filename="%s"' % filename},
+        headers={
+            "Content-Disposition": 'attachment; filename="%s"' % filename,
+            # 与 checksums.txt 内的校验值同源：前端"点击复制"直接读它，不必重算
+            "X-Bundle-Sha256": hashlib.sha256(payload).hexdigest(),
+        },
     )

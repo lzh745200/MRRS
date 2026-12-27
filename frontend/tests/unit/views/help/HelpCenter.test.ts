@@ -517,3 +517,33 @@ describe('标题元素渲染', () => {
     wrapper.unmount()
   })
 })
+
+describe('管理员一页纸（id=31）', () => {
+  it('显示打印按钮、版本页眉与截图占位灰框；点击打印调用 window.print', async () => {
+    mockGetArticle.mockResolvedValueOnce({
+      data: {
+        id: 31,
+        title: '管理员一页纸：备份 · 恢复 · 重置超管密码',
+        category: 'admin',
+        tags: ['管理员'],
+        content:
+          '【① 什么时候必须备份】\n- 升级前\n〔截图占位：备份管理-立即备份按钮｜按钮｜运维〕\n',
+      },
+    })
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {})
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.viewArticle({ id: 31 })
+    await nextTick()
+    expect(wrapper.find('[data-test="btn-print-one-pager"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="one-pager-version"]').text()).toContain('管理员一页纸 · 版本')
+    const placeholder = wrapper.find('.shot-placeholder')
+    expect(placeholder.exists()).toBe(true)
+    expect(placeholder.text()).toContain('截图待补：备份管理-立即备份按钮')
+    await wrapper.find('[data-test="btn-print-one-pager"]').trigger('click')
+    expect(printSpy).toHaveBeenCalled()
+    printSpy.mockRestore()
+    wrapper.unmount()
+  })
+})

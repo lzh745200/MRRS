@@ -40,6 +40,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.constants import normalize_role
+from app.core.error_messages import four_part
 from app.core.control_db import (
     DEFAULT_SPACE_ID,
     control_session,
@@ -108,11 +109,21 @@ ERROR_MESSAGES: dict[str, str] = {
     "BACKUP_ENCRYPTED": "备份文件已加密，请提供备份解密密码",
     "BACKUP_PASSWORD_INVALID": "备份解密失败，请检查解密密码或备份文件是否损坏",
     "BACKUP_INTEGRITY_FAILED": "备份数据库完整性校验失败，无法恢复",
-    "BACKUP_AUDIT_CHAIN_BROKEN": "备份中的审计哈希链校验失败，无法恢复为新空间",
+    "BACKUP_AUDIT_CHAIN_BROKEN": four_part(
+        "备份中的审计记录校验不通过：这份备份的审计记录可能被改动过，系统拒绝用它恢复。",
+        "换一份备份；不要强行恢复。",
+        "技术支持（必须附诊断包）",
+        "无需回退，未做任何改动",
+    ),
     "BACKUP_SCHEMA_UNSUPPORTED": "备份数据库版本与当前程序不兼容，无法恢复为新空间",
     "BACKUP_PII_KEY_MISSING": "备份缺少个人信息加密密钥信息，旧版本备份无法恢复为新空间",
     "BACKUP_PII_KEY_MISMATCH": "备份中的个人信息加密密钥校验不一致，无法恢复为新空间",
-    "RESTORE_FAILED": "恢复为新空间失败，请稍后重试或联系管理员",
+    "RESTORE_FAILED": four_part(
+        "恢复没有完成：新空间未启用，当前数据未受影响。",
+        "查看「恢复任务」里的失败原因，重新发起恢复。",
+        "技术支持（请附诊断包）",
+        "可以——当前空间保持原样，可继续正常使用",
+    ),
     "RESTORE_INTERRUPTED": "恢复任务已中断，请重新发起恢复",
     "RESTORE_ACTIVATION_FAILED": "恢复空间激活失败，已回滚，请稍后重试",
     "RESTORE_SPACE_START_FAILED": "恢复空间已创建但启动校验未通过，已被隔离",

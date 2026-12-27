@@ -9,6 +9,7 @@
 
 from starlette.responses import JSONResponse
 
+from app.core.error_messages import four_part
 from app.core.maintenance import should_reject, status
 
 
@@ -29,7 +30,12 @@ class MaintenanceGateMiddleware:
             status_code=503,
             content={
                 "code": 503,
-                "message": "系统正在执行备份恢复，写操作已临时暂停，请稍后重试",
+                "message": four_part(
+                    "现在不能写入：系统正在恢复备份，所有保存 / 提交都会被拒绝（查看不受影响）。",
+                    "等恢复结束后再重试；可在「系统当日状态卡 → 维护模式」看是否已结束。",
+                    "无需找技术支持（恢复期间属正常保护）；找不到恢复入口时找本机管理员",
+                    "无需回退，这次写入没有发生",
+                ),
                 "data": {"maintenance": status()},
             },
             headers={"Retry-After": "5"},

@@ -11,6 +11,7 @@ from app.core.database import get_db  # noqa: F401 — 统一从 database.py re-
 from app.core.security import get_current_user, verify_password
 from app.core.permission_utils import check_permission, is_admin, is_superuser  # noqa: F401 — re-export
 from app.core.constants import ADMIN_ROLES  # noqa: F401 — 单一来源：app.core.constants
+from app.core.error_messages import HELP_ADMIN, four_part
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,14 @@ def require_manager_role(current_user) -> None:
     # 保证存量用户的管理权限不因角色精简而降级
     role = normalize_role(getattr(current_user, "role", ""))
     if role not in ADMIN_ROLES and not is_superuser(current_user):
-        raise HTTPException(status_code=403, detail="权限不足，仅管理员或管理角色可执行此操作")
+        raise HTTPException(
+            status_code=403,
+            detail=four_part(
+                "没有这个操作的权限：当前账号不能执行该功能。",
+                "联系本机管理员开通权限。",
+                HELP_ADMIN,
+            ),
+        )
 
 
 def require_policy_operator_role(current_user) -> None:
@@ -91,13 +99,34 @@ def require_funds_operator_role(current_user) -> None:
     # 空角色没有任何授权基础：normalize_role 会把空值兜底成 user，
     # 沿用该兜底等于让"未分配角色"的账号获得写权限 → 这里直接 fail-closed。
     if not isinstance(raw_role, str) or not raw_role.strip():
-        raise HTTPException(status_code=403, detail="权限不足：账号未分配有效角色")
+        raise HTTPException(
+            status_code=403,
+            detail=four_part(
+                "没有这个操作的权限：账号还没有分配有效角色。",
+                "联系本机管理员为账号分配角色后再试。",
+                HELP_ADMIN,
+            ),
+        )
 
     role = normalize_role(raw_role)
     if role == "viewer":
-        raise HTTPException(status_code=403, detail="权限不足，viewer 角色仅可查看经费数据")
+        raise HTTPException(
+            status_code=403,
+            detail=four_part(
+                "没有这个操作的权限：只读角色只能查看经费数据。",
+                "联系本机管理员开通录入权限。",
+                HELP_ADMIN,
+            ),
+        )
     if role not in _FUNDS_OPERATOR_ROLES:
-        raise HTTPException(status_code=403, detail="权限不足：当前角色无权操作经费数据")
+        raise HTTPException(
+            status_code=403,
+            detail=four_part(
+                "没有这个操作的权限：当前角色不能操作经费数据。",
+                "联系本机管理员开通权限。",
+                HELP_ADMIN,
+            ),
+        )
     return None
 
 

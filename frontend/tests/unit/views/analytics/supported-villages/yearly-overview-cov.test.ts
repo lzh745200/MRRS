@@ -37,7 +37,7 @@ vi.mock('@/api/supportedVillage', () => ({
   importAllSectionsData: (...a: any[]) => mocks.importAllSectionsData(...a),
   deleteYearlySection: (...a: any[]) => mocks.deleteYearlySection(...a),
   resolveSectionApiKey: (k: string) =>
-    (({ force_investment: 'force-investment', party_building: 'party-building' } as any)[k] ?? k),
+    (({ force_investment: 'force-investment', party_building: 'party-building' }) as any)[k] ?? k,
 }))
 
 vi.mock('@/composables/useRouterSafe', () => ({
@@ -47,7 +47,10 @@ vi.mock('@/composables/useRouterSafe', () => ({
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { id: '1' }, query: {} }),
-  useRouter: () => ({ push: vi.fn(), resolve: vi.fn(() => ({ name: 'x', matched: [{ path: '/x' }] })) }),
+  useRouter: () => ({
+    push: vi.fn(),
+    resolve: vi.fn(() => ({ name: 'x', matched: [{ path: '/x' }] })),
+  }),
 }))
 
 vi.mock('element-plus', () => ({ ElMessage: mocks.ElMessage, ElMessageBox: mocks.ElMessageBox }))
@@ -64,9 +67,21 @@ vi.mock('@/utils/echarts', () => ({
 vi.mock('@element-plus/icons-vue', () => {
   const stub = { template: '<i class="icon-stub" />' }
   return {
-    ArrowLeft: stub, Edit: stub, Download: stub, Upload: stub, User: stub,
-    Money: stub, Medal: stub, OfficeBuilding: stub, Tools: stub, Stamp: stub,
-    FirstAidKit: stub, ShoppingCart: stub, Briefcase: stub, Reading: stub, House: stub,
+    ArrowLeft: stub,
+    Edit: stub,
+    Download: stub,
+    Upload: stub,
+    User: stub,
+    Money: stub,
+    Medal: stub,
+    OfficeBuilding: stub,
+    Tools: stub,
+    Stamp: stub,
+    FirstAidKit: stub,
+    ShoppingCart: stub,
+    Briefcase: stub,
+    Reading: stub,
+    House: stub,
   }
 })
 
@@ -93,6 +108,17 @@ vi.mock('@/views/analytics/supported-villages/components/SectionDataForm.vue', (
       '<div class="section-form-stub">' +
       '<button type="button" class="section-close" @click="$emit(\'close\')">close</button>' +
       '</div>',
+  },
+}))
+
+// 四段式错误弹窗：本文件只验证「是否弹出」的接线，桩替换真实组件避免同一 .vue 被多个
+// 测试文件执行（v8 fnMap 分片合并污染，见 vitest.config 注释）；组件自身行为见 ErrorDialog.test.ts
+vi.mock('@/components/common/ErrorDialog.vue', () => ({
+  __esModule: true,
+  default: {
+    name: 'ErrorDialog',
+    props: ['modelValue', 'message', 'canDiagnose'],
+    template: '<div v-if="modelValue" class="error-dialog-stub">{{ message }}</div>',
   },
 }))
 
@@ -141,7 +167,11 @@ beforeEach(() => {
   mocks.downloadSectionTemplate.mockResolvedValue({})
   mocks.downloadAllTemplates.mockResolvedValue({})
   mocks.importSectionData.mockResolvedValue({ imported: 3, failed: 0 })
-  mocks.importAllSectionsData.mockResolvedValue({ imported: 5, failed: 0, sections: ['population'] })
+  mocks.importAllSectionsData.mockResolvedValue({
+    imported: 5,
+    failed: 0,
+    sections: ['population'],
+  })
 })
 
 describe('YearlyOverview.vue 加载与板块统计', () => {
@@ -290,9 +320,7 @@ describe('YearlyOverview.vue 趋势图', () => {
     mocks.getYearlyData.mockClear()
     // 全部年份挂起不 resolve：串行实现此刻只会发出第 1 个请求
     const pending: Array<(value: any) => void> = []
-    mocks.getYearlyData.mockImplementation(
-      () => new Promise((resolve) => pending.push(resolve))
-    )
+    mocks.getYearlyData.mockImplementation(() => new Promise((resolve) => pending.push(resolve)))
     const loading = vm.loadTrendData()
     const expectYears = new Date().getFullYear() + 1 - 2017 + 1
     expect(mocks.getYearlyData).toHaveBeenCalledTimes(expectYears)
@@ -359,7 +387,10 @@ describe('YearlyOverview.vue 导入导出', () => {
     await flushPromises()
     const vm = wrapper.vm as any
     await vm.handleDownloadTemplate('population')
-    expect(mocks.downloadSectionTemplate).toHaveBeenCalledWith('population', new Date().getFullYear())
+    expect(mocks.downloadSectionTemplate).toHaveBeenCalledWith(
+      'population',
+      new Date().getFullYear()
+    )
     expect(vm.downloadingSection).toBe('')
     mocks.downloadSectionTemplate.mockRejectedValue(new Error('x'))
     await vm.handleDownloadTemplate('population')
@@ -418,6 +449,53 @@ describe('YearlyOverview.vue 导入导出', () => {
     expect(vm.sectionImporting).toBe('')
   })
 
+  it('导入失败为四段式文案时弹 ErrorDialog（S5 接线）', async () => {
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const detail =
+      '【发生了什么】模板用错了年份\n【下一步怎么做】下载 2025 年模板重新填写后再导入。\n' +
+      '【找谁求助】本机管理员\n【能否回退】无需回退，未写入任何数据'
+    mocks.importSectionData.mockRejectedValue({ response: { data: { detail } } })
+    await vm.handleImportSection('population', { raw: { name: 'a.xlsx', size: 100 } })
+    expect(vm.errorDialogVisible).toBe(true)
+    expect(vm.errorDialogMessage).toBe(detail)
+    expect(wrapper.find('.error-dialog-stub').text()).toContain('模板用错了年份')
+    // 弹窗关闭（v-model 回写）后状态复位
+    wrapper.findComponent({ name: 'ErrorDialog' }).vm.$emit('update:modelValue', false)
+    expect(vm.errorDialogVisible).toBe(false)
+  })
+
+  it('导入返回空行计数与重复行告警时给出提示（S6）', async () => {
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const warn = {
+      code: 'DUPLICATE_ROW',
+      row: 3,
+      message: '第 3 行与第 2 行重复（同一村同一年），只应保留一行',
+    }
+    mocks.importSectionData.mockResolvedValue({
+      imported: 1,
+      failed: 0,
+      skipped_empty_rows: 2,
+      warnings: [warn],
+    })
+    await vm.handleImportSection('population', { raw: { name: 'a.xlsx', size: 100 } })
+    expect(mocks.ElMessage.info).toHaveBeenCalledWith('跳过空行 2 行')
+    expect(mocks.ElMessage.warning).toHaveBeenCalledWith(warn.message)
+
+    mocks.importAllSectionsData.mockResolvedValue({
+      imported: 1,
+      failed: 0,
+      sections: ['a'],
+      total_skipped_empty_rows: 4,
+      warnings: [warn],
+    })
+    await vm.handleImportAll({ raw: { name: 'all.xlsx', size: 100 } })
+    expect(mocks.ElMessage.info).toHaveBeenCalledWith('跳过空行 4 行')
+  })
+
   it('导入返回逐行错误时弹窗展示，不能只报失败数量', async () => {
     const wrapper = mountComp()
     await flushPromises()
@@ -439,11 +517,9 @@ describe('YearlyOverview.vue 导入导出', () => {
     })
     await vm.handleImportSection('population', { raw: { name: 'a.xlsx', size: 100 } })
     await flushPromises()
-    expect(mocks.ElMessageBox.alert).toHaveBeenCalledWith(
-      expect.anything(),
-      '部分数据未导入',
-      { confirmButtonText: '知道了' }
-    )
+    expect(mocks.ElMessageBox.alert).toHaveBeenCalledWith(expect.anything(), '部分数据未导入', {
+      confirmButtonText: '知道了',
+    })
     const alertContent = mocks.ElMessageBox.alert.mock.calls.at(-1)?.[0] as any
     expect(alertContent.children).toContain(
       '[population] 第 4 行：常住人口不能大于总人口\n总户数缺失\n[income] 人均收入格式错误'
@@ -488,11 +564,9 @@ describe('YearlyOverview.vue 导入导出', () => {
       errors: [{ section_key: 'population', row: 3, message: '总人口格式错误' }],
     })
     await vm.handleImportAll({ raw: { name: 'all.xlsx', size: 100 } })
-    expect(mocks.ElMessageBox.alert).toHaveBeenCalledWith(
-      expect.anything(),
-      '部分数据未导入',
-      { confirmButtonText: '知道了' }
-    )
+    expect(mocks.ElMessageBox.alert).toHaveBeenCalledWith(expect.anything(), '部分数据未导入', {
+      confirmButtonText: '知道了',
+    })
     mocks.importAllSectionsData.mockRejectedValue(new Error('全部导入失败'))
     await vm.handleImportAll({ raw: { name: 'all.xlsx', size: 100 } })
     expect(mocks.ElMessage.error).toHaveBeenCalledWith('全部导入失败')
@@ -650,14 +724,21 @@ describe('YearlyOverview.vue 交互与生命周期', () => {
     expect(vm.availableYears[0]).toBeGreaterThan(2017)
     await vm.loadTrendData()
     await nextTick()
-    const trendOption = mocks.setOption.mock.calls.map((c: any[]) => c[0]).find((o: any) => o.series?.[0]?.type === 'line')
+    const trendOption = mocks.setOption.mock.calls
+      .map((c: any[]) => c[0])
+      .find((o: any) => o.series?.[0]?.type === 'line')
     const trendFmt = trendOption.tooltip.formatter
-    const trendHtml = trendFmt([{ marker: 'm', seriesName: '人均纯收入', value: 1.234 }, { marker: 'm', seriesName: '集体收入', value: 2.5 }])
+    const trendHtml = trendFmt([
+      { marker: 'm', seriesName: '人均纯收入', value: 1.234 },
+      { marker: 'm', seriesName: '集体收入', value: 2.5 },
+    ])
     expect(trendHtml).toContain('万元')
     // 单对象参数（非数组）与 value 为空的兜底分支
     const singleHtml = trendFmt({ marker: 'm', seriesName: '集体收入', value: null })
     expect(singleHtml).toContain('万元')
-    const pieOption = mocks.setOption.mock.calls.map((c: any[]) => c[0]).find((o: any) => o.series?.[0]?.type === 'pie')
+    const pieOption = mocks.setOption.mock.calls
+      .map((c: any[]) => c[0])
+      .find((o: any) => o.series?.[0]?.type === 'pie')
     const pieFmt = pieOption.tooltip.formatter
     const pieHtml = pieFmt({ marker: 'm', name: '产业帮扶', value: 10, percent: 25 })
     expect(pieHtml).toContain('25%')
@@ -684,11 +765,7 @@ describe('YearlyOverview.vue deleteSection 板块 key 映射（H4）', () => {
     await flushPromises()
     const vm = st(wrapper)
     await vm.deleteSection('force_investment')
-    expect(mocks.deleteYearlySection).toHaveBeenCalledWith(
-      1,
-      vm.selectedYear,
-      'force-investment'
-    )
+    expect(mocks.deleteYearlySection).toHaveBeenCalledWith(1, vm.selectedYear, 'force-investment')
   })
 
   it('删除「党建帮扶」时下划线 key party_building 转为连字符 party-building 传后端', async () => {

@@ -31,6 +31,19 @@ export function isRawAxiosMessage(message: unknown): boolean {
   return RAW_AXIOS_PATTERN.test(text) || RAW_BROWSER_PATTERNS.some((re) => re.test(text))
 }
 
+/**
+ * 登录过期四段式（管理员支持能力 §4.3 第 10 条）。
+ *
+ * `error.userMessage` 与 401 状态码兜底共用；`request.ts` 的 toast 仍用短标题
+ * 「登录已过期，请重新登录」（2 秒提示不适合放四段）。
+ */
+export const LOGIN_EXPIRED_MESSAGE = [
+  '【发生了什么】登录已过期：为保护数据，长时间无操作会自动退出。',
+  '【下一步怎么做】重新登录；未保存的填写内容会丢失。',
+  '【找谁求助】无需求助',
+  '【能否回退】不可回退——未保存的输入无法恢复',
+].join('\n')
+
 /** 按 HTTP 状态码给出兜底文案（当服务端没给可读 detail/message 时） */
 export function statusFallbackMessage(status: unknown): string {
   switch (status) {
@@ -38,7 +51,7 @@ export function statusFallbackMessage(status: unknown): string {
     case 422:
       return '请求参数有误，请检查填写内容后重试'
     case 401:
-      return '登录已过期，请重新登录'
+      return LOGIN_EXPIRED_MESSAGE
     case 403:
       return '权限不足，无法执行该操作'
     case 404:

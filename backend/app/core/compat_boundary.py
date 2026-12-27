@@ -13,6 +13,8 @@ from typing import Optional, cast
 
 from fastapi import HTTPException
 
+from app.core.error_messages import HELP_UPPER, four_part
+
 NEW_PRINCIPAL_TYPES = frozenset({"center_admin", "unit_admin", "filler"})
 PUBLIC_PREFIXES = ("/api/v1/auth", "/api/v1/public", "/health", "/docs", "/openapi.json", "/redoc")
 
@@ -103,7 +105,14 @@ def require_unit_scope(user, target_unit_id) -> None:
         raise HTTPException(status_code=403, detail="汇总中心不能直接读写基层明细")
     own = getattr(user, "unit_id", None)
     if own is None or target_unit_id is None or str(own) != str(target_unit_id):
-        raise HTTPException(status_code=403, detail="无权访问其他单位数据")
+        raise HTTPException(
+            status_code=403,
+            detail=four_part(
+                "不能查看其他单位的数据：这是系统的数据隔离保护。",
+                "确认账号是否属于该单位；如需跨单位查看，由上级单位授权。",
+                HELP_UPPER,
+            ),
+        )
 
 
 def require_center_principal(user) -> None:

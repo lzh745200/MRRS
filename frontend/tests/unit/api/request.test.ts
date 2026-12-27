@@ -135,6 +135,7 @@ import {
   parseContentDisposition,
   downloadBlob,
 } from '@/api/request'
+import { LOGIN_EXPIRED_MESSAGE } from '@/utils/getErrorMessage'
 
 const makeConfig = (over: any = {}) => ({
   method: 'GET',
@@ -686,6 +687,8 @@ describe('api/request — 401 与 refresh 续期', () => {
     expect(mockElMessage.error).toHaveBeenCalledWith(
       expect.objectContaining({ message: '登录已过期，请重新登录', grouping: true })
     )
+    // 四段式进 userMessage（供复制/弹窗），toast 仍用短标题
+    expect((error as any).userMessage).toBe(LOGIN_EXPIRED_MESSAGE)
     expect(mockAxiosPost).not.toHaveBeenCalled()
   })
 

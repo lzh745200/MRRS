@@ -160,6 +160,13 @@
         @applied="loadAllData"
       />
     </el-dialog>
+
+    <!-- 四段式错误弹窗（管理员支持能力 §4 / S5） -->
+    <ErrorDialog
+      v-model="errorDialogVisible"
+      :message="errorDialogMessage"
+      :can-diagnose="canDiagnose"
+    />
   </div>
 </template>
 
@@ -219,6 +226,9 @@ import echarts from '@/utils/echarts'
 import { getYearOptions } from '@/utils/yearOptions'
 import { format } from '@/utils'
 import { getErrorMessage } from '@/utils/getErrorMessage'
+import { hasFourPartLabels } from '@/utils/errorDialog'
+import { isAdminUser } from '@/utils/roleAccess'
+import ErrorDialog from '@/components/common/ErrorDialog.vue'
 
 const route = useRoute()
 const { pushSafe } = useRouterSafe()
@@ -230,6 +240,10 @@ const downloadingAll = ref(false)
 const downloadingSection = ref('')
 const importingAll = ref(false)
 const sectionImporting = ref('')
+// 管理员支持能力 §4 / S5：四段式错误（后端 detail）用 ErrorDialog 弹窗，其余仍走 toast
+const errorDialogVisible = ref(false)
+const errorDialogMessage = ref('')
+const canDiagnose = isAdminUser()
 const selectedYear = ref(new Date().getFullYear())
 const yearlyData = ref<YearlyDataSummary | null>(null)
 
@@ -658,6 +672,16 @@ async function handleDownloadTemplate(sectionKey: string) {
   }
 }
 
+function showImportError(err: unknown, fallback: string): void {
+  const message = getErrorMessage(err, fallback)
+  if (hasFourPartLabels(message)) {
+    errorDialogMessage.value = message
+    errorDialogVisible.value = true
+    return
+  }
+  ElMessage.error(message)
+}
+
 function showImportErrors(
   title: string,
   errors: Array<{ section_key?: string; row?: number | null; message: string }>
@@ -700,9 +724,15 @@ async function handleImportSection(sectionKey: string, file: any) {
       ElMessage.warning(`${result.failed} 条导入失败`)
     }
     if (result.errors?.length) showImportErrors('部分数据未导入', result.errors)
+    if (result.skipped_empty_rows) {
+      ElMessage.info(`跳过空行 ${result.skipped_empty_rows} 行`)
+    }
+    if (result.warnings?.length) {
+      ElMessage.warning(result.warnings[0].message)
+    }
     loadAllData()
   } catch (e: any) {
-    ElMessage.error(getErrorMessage(e, '导入失败，请检查文件格式'))
+    showImportError(e, '导入失败，请检查文件格式')
   } finally {
     sectionImporting.value = ''
   }
@@ -733,9 +763,15 @@ async function handleImportAll(file: any) {
       ElMessage.warning(`${result.failed} 条数据导入失败`)
     }
     if (result.errors?.length) showImportErrors('部分数据未导入', result.errors)
+    if (result.total_skipped_empty_rows) {
+      ElMessage.info(`跳过空行 ${result.total_skipped_empty_rows} 行`)
+    }
+    if (result.warnings?.length) {
+      ElMessage.warning(result.warnings[0].message)
+    }
     loadAllData()
   } catch (e: any) {
-    ElMessage.error(getErrorMessage(e, '全部导入失败'))
+    showImportError(e, '全部导入失败')
   } finally {
     importingAll.value = false
   }

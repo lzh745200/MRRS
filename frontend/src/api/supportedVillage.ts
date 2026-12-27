@@ -232,6 +232,16 @@ export interface SectionImportResult {
   sections?: unknown[]
   sheets?: number
   errors?: Array<{ section_key?: string; row?: number | null; message: string }>
+  /** S6：被跳过的空行数（>0 才返回） */
+  skipped_empty_rows?: number
+  /** S6：被跳过的示例行数（>0 才返回） */
+  skipped_example_rows?: number
+  /** S6：整包导入聚合的空行数（>0 才返回） */
+  total_skipped_empty_rows?: number
+  /** S6：告警（重复行 / 旧模板无年度标记） */
+  warnings?: Array<{ section_key?: string; code?: string; row?: number | null; message: string }>
+  /** S6：文件没有年度标记（旧模板），按告警放行 */
+  template_meta_missing?: boolean
   section_key?: string
   year?: number
 }

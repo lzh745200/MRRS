@@ -58,6 +58,17 @@ vi.mock('@/api/spaces', () => ({
   enterSpace: vi.fn(),
 }))
 
+// 四段式错误弹窗：本文件只验证「四段式 → 弹窗、其余 → toast」的接线，桩替换真实组件
+// 避免同一 .vue 被多个测试文件执行（v8 fnMap 分片合并污染）；组件自身行为见 ErrorDialog.test.ts
+vi.mock('@/components/common/ErrorDialog.vue', () => ({
+  __esModule: true,
+  default: {
+    name: 'ErrorDialog',
+    props: ['modelValue', 'message', 'canDiagnose'],
+    template: '<div v-if="modelValue" class="error-dialog-stub">{{ message }}</div>',
+  },
+}))
+
 import DataSpaces from '@/views/system/DataSpaces.vue'
 
 // ── el-table / el-table-column 桩：把 data 行注入作用域插槽，才能执行行内模板分支 ──
@@ -973,6 +984,27 @@ describe('submitRestore 恢复为新空间', () => {
     expect(m.ElMessage.error).toHaveBeenCalledWith(vm.loadError)
     expect(m.getRestoreAuthorizations).toHaveBeenCalledTimes(1)
     expect(vm.restoring).toBe(false)
+  })
+
+  it('恢复 API 失败为四段式 detail → 弹 ErrorDialog（不弹 toast）', async () => {
+    const w = mountComp()
+    await flushPromises()
+    const vm = w.vm as any
+    vm.selectedFile = new File(['z'], 'b.zip')
+    vm.restoreForm.displayName = 'N'
+    vm.restoreForm.confirmPassword = 'pw'
+    const detail =
+      '【发生了什么】恢复没有完成：新空间未启用，当前数据未受影响。\n【下一步怎么做】重新发起恢复。\n' +
+      '【找谁求助】技术支持（请附诊断包）\n【能否回退】可以——当前空间保持原样，可继续正常使用'
+    m.restoreAsNewSpace.mockRejectedValueOnce({ response: { data: { detail } } })
+    m.ElMessage.error.mockClear()
+    await vm.submitRestore()
+    expect(vm.errorDialogVisible).toBe(true)
+    expect(vm.errorDialogMessage).toBe(detail)
+    expect(w.find('.error-dialog-stub').text()).toContain('恢复没有完成')
+    expect(m.ElMessage.error).not.toHaveBeenCalled()
+    w.findComponent({ name: 'ErrorDialog' }).vm.$emit('update:modelValue', false)
+    expect(vm.errorDialogVisible).toBe(false)
   })
 
   it('恢复 API 失败：detail 优先 / 兜底文案，并刷新授权', async () => {

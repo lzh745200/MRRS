@@ -222,7 +222,8 @@ class TestRestoreEndpointsDisabled:
                 "/api/v1/system/backup/restore", json={"filename": "backup.zip"}
             )
         assert resp.status_code == 403
-        assert resp.json()["detail"] == "旧的覆盖式恢复入口已禁用，请使用“恢复为新空间”功能。"
+        assert "该入口已停用" in resp.json()["detail"]
+        assert "【发生了什么】" in resp.json()["detail"]
         svc.restore_backup.assert_not_called()
 
     def test_upload_restore_endpoint_returns_403_without_reading_upload(self, bk_client):
@@ -233,7 +234,8 @@ class TestRestoreEndpointsDisabled:
                 files={"file": ("backup.zip", b"not-a-zip", "application/zip")},
             )
         assert resp.status_code == 403
-        assert resp.json()["detail"] == "旧的覆盖式恢复入口已禁用，请使用“恢复为新空间”功能。"
+        assert "该入口已停用" in resp.json()["detail"]
+        assert "【发生了什么】" in resp.json()["detail"]
         svc.restore_backup.assert_not_called()
 
 

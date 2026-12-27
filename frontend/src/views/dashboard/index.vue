@@ -82,6 +82,9 @@
     <!-- 待办清单 -->
     <TodoListPanel v-if="visible.todos" class="dashboard-section" />
 
+    <!-- 系统当日状态卡（管理员支持能力 §1：仅管理员可见） -->
+    <SystemStatusCard v-if="isAdmin" class="dashboard-section" />
+
     <!-- 图表区（项目进度 / 经费概览 两列） -->
     <ChartRow v-if="visible.charts" class="dashboard-section chart-panel" />
 
@@ -164,6 +167,7 @@ import TodoListPanel from './components/TodoListPanel.vue'
 import QuickActions from './components/QuickActions.vue'
 import ChartRow from './ChartRow.vue'
 import InfoRow from './InfoRow.vue'
+import SystemStatusCard from '@/components/system/SystemStatusCard.vue'
 import { useUserStore } from '@/stores/user'
 import { useAuthStore } from '@/stores/auth'
 import { createBackup } from '@/api/backup'

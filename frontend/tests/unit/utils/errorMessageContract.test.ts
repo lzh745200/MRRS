@@ -10,6 +10,7 @@ import {
   extractServerMessage,
   getErrorMessage,
   isRawAxiosMessage,
+  LOGIN_EXPIRED_MESSAGE,
   statusFallbackMessage,
 } from '@/utils/getErrorMessage'
 
@@ -51,7 +52,7 @@ describe('statusFallbackMessage', () => {
   it.each([
     [400, '请求参数有误，请检查填写内容后重试'],
     [422, '请求参数有误，请检查填写内容后重试'],
-    [401, '登录已过期，请重新登录'],
+    [401, LOGIN_EXPIRED_MESSAGE],
     [403, '权限不足，无法执行该操作'],
     [404, '请求的资源不存在或已被删除'],
     [409, '数据冲突，请刷新后重试'],
@@ -135,7 +136,9 @@ describe('extractServerMessage', () => {
   })
 
   it('数组元素只带 message 键（无 msg）也能读', () => {
-    expect(extractServerMessage(axiosError(422, [{ message: '仅 message 键' }]))).toBe('仅 message 键')
+    expect(extractServerMessage(axiosError(422, [{ message: '仅 message 键' }]))).toBe(
+      '仅 message 键'
+    )
   })
 
   it('errors 数组（本仓库 422 信封）也能读', () => {

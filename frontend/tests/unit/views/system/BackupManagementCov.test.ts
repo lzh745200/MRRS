@@ -70,6 +70,17 @@ vi.mock('@/views/system/DataSpaces.vue', () => ({
   },
 }))
 
+// 四段式错误弹窗：本文件只验证「四段式 → 弹窗、其余 → toast」的接线，桩替换真实组件
+// 避免同一 .vue 被多个测试文件执行（v8 fnMap 分片合并污染）；组件自身行为见 ErrorDialog.test.ts
+vi.mock('@/components/common/ErrorDialog.vue', () => ({
+  __esModule: true,
+  default: {
+    name: 'ErrorDialog',
+    props: ['modelValue', 'message', 'canDiagnose'],
+    template: '<div v-if="modelValue" class="error-dialog-stub">{{ message }}</div>',
+  },
+}))
+
 import BackupManagement from '@/views/system/BackupManagement.vue'
 import { AuthStorage } from '@/utils/authStorage'
 
@@ -883,6 +894,30 @@ describe('模板分支渲染', () => {
       expect(mockPut).toHaveBeenCalledWith('/system/backup/target', { target_dir: 'E:\\bk' })
       expect(ElMessage.success).toHaveBeenCalledWith('备份目标已保存')
       expect(vm.backupDirs.length).toBe(1)
+    })
+
+    it('四段式 detail → ErrorDialog 弹窗（其余仍走 toast）', async () => {
+      mockGet.mockResolvedValue({})
+      mockPut.mockRejectedValueOnce({
+        response: {
+          data: {
+            detail:
+              '【发生了什么】备份没有成功：系统没有权限写入备份目录。\n【下一步怎么做】换一个目录后重试。\n' +
+              '【找谁求助】本机管理员\n【能否回退】无需回退，本次没有改动任何数据',
+          },
+        },
+      })
+      const wrapper = mountComp()
+      await flushPromises()
+      const vm = wrapper.vm as any
+      vm.backupTarget = 'Z:////x'
+      await vm.saveBackupTarget()
+      expect(vm.errorDialogVisible).toBe(true)
+      expect(vm.errorDialogMessage).toContain('没有权限写入备份目录')
+      expect(wrapper.find('.error-dialog-stub').text()).toContain('备份没有成功')
+      expect(ElMessage.error).not.toHaveBeenCalledWith(expect.stringContaining('备份没有成功'))
+      wrapper.findComponent({ name: 'ErrorDialog' }).vm.$emit('update:modelValue', false)
+      expect(vm.errorDialogVisible).toBe(false)
     })
 
     it('saveBackupTarget 失败提示 detail', async () => {
