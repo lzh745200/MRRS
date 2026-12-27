@@ -1,38 +1,79 @@
 # deliverables 目录索引
 
-> 本目录存放对外交付物。**2026-09-14 清理**：历史会话报告归档、旧版 PPT 备份、
-> 旧版校验和与历次门禁日志已删除（均可从 git 历史恢复），目录只保留"当前有效交付物"。
+> 最终交付基线：**v1.19.15**（2026-12-27）。发布提交 `80380f0b`（tag `v1.19.15`），文档收口提交 `44aca4e6`，已推送 `origin/main`。
+> 本目录被 `.gitignore` 忽略；**核心最终交付文档与证据已用 `git add -f` 纳入版本管理**（见下方“已纳入版本管理”标记），其余历史资料保留在工作区供查阅。
 
-## 当前有效文档（v1.15.15 · 2026-10-20）
+## 1. 当前有效交付物（v1.19.15）
 
-| 文档 | 说明 |
+### 1.1 方案与验收文档（核心）
+
+| 文档 | 用途 | 版本管理 |
+|---|---|---|
+| `单机填报汇总方案-v3-复核意见吸收与决策稿-2026-12-26.md` | 本轮验收主依据：复核意见逐条吸收、7 个 P0 钉死项、B1–B4 记录与 §16 最终逐项验收表 | 已纳入（`git add -f`） |
+| `单机填报汇总方案-数据完整性与备份恢复保障专章-2026-12-26.md` | 数据完整性与备份恢复 20 项验收标准、B2 加密恢复演练、§15 干净树最终证据与 P1 待建边界 | 已纳入（`git add -f`） |
+| `表级去向清单-模板-2026-12-26.md` / `.csv` | 130 行逐表签字模板（存量 123 + 新建 7；已建 4 / P1 待建 3） | 已纳入（`git add -f`） |
+| `P0样本库预演报告-20261227_093228.md` | 最终干净树（`44aca4e6`，`dirty=False`）隔离沙箱样本库预演报告：`ok_encrypted`、错误口令拒、模拟行丢失检出、回滚对账通过；RPO 1.95s / RTO 0.59s（仅样本库本机值） | 已纳入（`git add -f`） |
+| `对账基线-开发库-20261227.json`（+ `.sha256`） | 最终干净树只读基线：123 表、digests=123、uploads 35 件/40,054 字节、warnings=0 | 已纳入（`git add -f`） |
+| `对账报告-开发库-20261227.json`（+ `.sha256`） | 最终干净树对账报告：`passed=true`、`failures=[]`、`warnings=[]` | 已纳入（`git add -f`） |
+| `单机填报汇总方案-优化版-v2-2026-12-26.md` | v3 所基于的主方案 v2（历史对照） | 工作区保留 |
+| `单机填报汇总方案-复核评估与改进清单-2026-12-26.md` | 复核评估与改进清单（v3 输入） | 工作区保留 |
+
+### 1.2 发布、部署与测试证据
+
+| 位置 | 内容 |
 |---|---|
-| `遗留风险彻底解决方案计划-2026-09-12.md` | R1–R14 风险清单：根因 / 严重度 / 解决步骤 / 责任分工 / 验证标准 / 复查机制 + **执行进度表**（当前治理主计划） |
-| `archify/架构评估报告.md` | 架构评估结论（P0/P1/P2 整改依据） |
-| `archify/system-map-runtime.html`、`archify/preview.png` | 运行时架构图（交互式 + 静态预览） |
-| `software-company/hardening-r26-architecture.md` | 加固批次（R26）架构说明 |
+| `../docs/04-部署文档/RELEASE_NOTES-v1.19.15.md` | v1.19.15 发布说明（P0 安全基线与新主体单位边界） |
+| `../docs/03-开发文档/09-审计报告/2026-12-27-v1.19.15发布验收回执.md` | 发布验收回执（CI、构建、Release、安装包校验和） |
+| `../CHANGELOG.md` | 版本变更日志（当前版本 `1.19.15`） |
+| `releases/v1.19.15/MRRS-Setup-1.19.15-x64.exe` | 本地下载的 Windows x64 安装包：359,962,128 字节，SHA-256 `af4e667942c18ba633f462c5296350de6c9ac7a5de5a1d39767c136a33ff0110`（与同目录 `SHA256SUMS-windows-x64.txt` 一致） |
+| `releases/v1.19.15/` 其他资产 | `latest.yml`、`MRRS-Setup-1.19.15-x64.exe.blockmap`、`SHA256SUMS-windows-x64.txt`、`SHA256SUMS-electron-deb-arm64.txt`、`SHA256SUMS-standalone-deb-arm64.txt`、`assistance-reset-admin-password`、`Install-MRRS.cmd`、`MRRS-Installer-Helper.ps1`、`MRRS-Shortcut-Repair.ps1` |
+| GitHub Release | `https://github.com/lzh745200/MRRS/releases/tag/v1.19.15`（12 项资产，含 Windows x64 安装包与 ARM64 deb） |
 
-## 演示材料（单一来源）
+### 1.3 演示材料（单一来源）
 
 | 文件 | 说明 |
 |---|---|
-| `../docs/帮扶管理信息系统介绍.pptx` | **唯一的对外演示 PPT**（**51 页，v1.15.15**，含 UI v2.0 设计系统、R35 方案 C UI 精细化、一户一档入口迁移、工作台/大屏三层三页与 v1.15.15 发布口径）——由 `docs/build_ppt.js` 生成（输出路径固定为 `docs/`，脚本内用 `__dirname`），改内容后重跑 `node docs/build_ppt.js` 即可；更新说明见 `docs/帮扶管理信息系统介绍-更新说明-v1.15.15.md`；根目录同名旧副本已于 2026-10-18 删除 |
+| `../docs/帮扶管理信息系统介绍.pptx` | 对外演示 PPT（v1.19.15 口径，由 `node docs/build_ppt.js` 生成） |
+| `../docs/帮扶管理信息系统介绍-零基础版.pptx` | 零基础版 PPT（同一生成链） |
+| `../docs/帮扶管理信息系统-操作培训.pptx` | 操作培训 PPT（同一生成链） |
 
-> 旧版三份 PPT（`帮扶管理系统介绍.pptx` 等）与其 09-12 备份已删除：多份手工维护的
-> 演示稿容易互相漂移，现收敛为"脚本生成 + 一处存放"。
+> PPT 的更新说明见 `../docs/帮扶管理信息系统介绍-更新说明-*.md`；旧 `deliverables/ppt-backup-*` 与 `.scratch/pptx-pre-*` 备份已清理，历史版本可从 git 恢复。
 
-## 安装包与校验和
+## 2. 最终验证数字（2026-12-27）
 
-| 项 | 获取方式 |
+- 后端：**17,354** 用例 / **950** 测试文件（行 + 分支覆盖率 100%）
+- 前端：**358** 测试文件 / **7,823** 用例（12 组 glob 四项 100%）；Electron 测试 24
+- API：**890** 个端点 / **55** 个路由模块；Alembic：**83** 个迁移，单 head `unit_001`
+- 开发库只读快照：**123** 张表（含 `alembic_version`）；模型元数据 **126** 张表（含本期已建 `units`/`unit_legacy_map`/`unit_grants`/`audit_logs_v2` 4 张）
+- CI：PR Checks run `51988890565`（head `44aca4e6`）success；Windows x64 构建 run `51978211641` success；ARM64 构建 run `51978211609` success；`Verify Published Release` run `51979770414` / `51982906763` success
+- 审计现状：`AuditLogger` 同会话**双写镜像**旧 `audit_logs` + 新 `audit_logs_v2`；旧 6 张日志/审计表定时清理默认冻结（`AUDIT_LEGACY_CLEANUP_FROZEN=True`）；P1 才切流停写旧表
+- P1 待建（本期未实现，不得写成现成能力）：`report_packages`、`report_receipts`、`unit_package_keys` + `unit_key_service`（含历史包验签/轮换/吊销）、per-admin 离线恢复密钥、三层保留 7 日/4 周/12 月与 3-2-1 运维 SOP
+
+## 3. 目录结构说明
+
+| 目录/文件 | 内容 |
 |---|---|
-| Windows x64 安装包 | GitHub → Releases（推送 `v*` 标签由 `build-windows.yml` 构建并附带 `latest.yml`/blockmap） |
-| 麒麟 ARM64 deb 包 | 同上（`build-arm64.yml`） |
+| `releases/` | 各版本本地下载产物；当前交付使用 `releases/v1.19.15/` |
+| `表级去向清单-模板-2026-12-26.{md,csv}` | 130 行表级去向签字模板（逐表负责人/签字待现场填写） |
+| `对账基线/报告-开发库-20261227.json*` | 最终对账证据（含同名 `.sha256`） |
+| `P0样本库预演报告-20261227_093228.md` | 最终干净树样本库预演报告（唯一有效签收报告） |
+| `osm-tiles-20261215.rar` / `osm-tiles-20261215/` | 离线地图瓦片当前交付归档与目录；旧版瓦片中间目录已清理 |
+| `archify/`、`software-company/` | 架构评估与加固批次说明（历史审计材料） |
+| 其余 `*.md` / `*.json` | 历年方案、审计报告与修复记录；按日期命名，`ARCHIVE_INDEX.md` 为归档索引 |
+| `../docs/` | 当前有效文档中心（含本版发布说明、部署文档、PPT）；入口见 `../docs/README.md` |
 
-> `SHA256SUMS-1.10.0.txt` 等旧版校验和已删除——校验和随每次 Release 一起发布，避免仓库内
-> 留有过期副本（历史上就出现过"仓库里的校验和与最新安装包不一致"的误读）。
+## 4. 清理记录（2026-12-27）
 
-## 质量证据存放约定
+本轮释放约 **9.8 GB**（仅清理过期/中间产物，未触碰受保护文件）：
 
-- **不再在仓库内堆测试日志**：门禁结论以 GitHub Actions 运行记录 + Release 说明为准；
-  README 的"项目状态"表维护当前基线数字（后端 13,942 用例 / 覆盖率 100%，前端 331 文件 / 6,867 用例、12 组 glob 100%，视觉回归 10 页基线与 UI Token 契约测试；硬编码色 305 / 57 文件）。
-- 需要临时留档时，请在会话结束前把结论**摘要**写进 CHANGELOG 或本目录文档，而不是提交原始日志。
+- 早期无效 P0 预演报告：删除 `20261226_172458/172953/182126/191737/195728/204435/212926` 与脏树 `20261227_093733.md`，仅保留干净树最终报告 `P0样本库预演报告-20261227_093228.md`。
+- `deliverables/`：删除旧版构建/发布副本（`release-v1.18.26*`、`release-v1.18.29/30`、`release-v1.19.6/7/9`、`v1.18.62~65-windows`、`releases/v1.18.*`）、旧 PPT 备份（`ppt-backup-1.18.25`、`tag-v1.18.26-docs`、`tag-smoke-logs`）及旧瓦片目录（`osm-tiles-20261031/`、`osm-tiles-20261212/`）。保留 `releases/v1.19.15/`、`osm-tiles-20261215.rar` 与 `osm-tiles-20261215/`。
+- `.scratch/`：删除 `osm/`（约 1.4 GB 瓦片处理中间件）、`installer-1.19.9/`、`installer-1.19.7/`（各约 1 GB 解包）、`dl11915-x64/`（约 343 MB）、`p0-rehearsal-verify/`、`data-integrity/`、6 个 `pptx-pre-*` 与 `ppt-backup-1197/`、`tmp/`、37 个旧 CI/探针日志文件；旧 `p0-rehearsal/` 沙箱仅保留最终 `20261227_093228/`（文档引用证据）。
+- 明确保留：`backend/data/backup-origin.json`、`backend/data/runtime_secrets.json`、`deliverables/osm-tiles-20261215.rar`、核心方案/专章/表级清单/对账证据与全部历史决策文档。
+
+归档索引已按清理后目录重新生成（`python scripts/index_deliverables.py`）。
+
+## 5. 质量证据存放约定
+
+- 不在仓库内堆测试日志：门禁与覆盖率结论以 GitHub Actions 运行记录 + Release 说明为准；需要留档时仅写结论摘要到 `CHANGELOG.md` 或本目录文档。
+- 最终交付文档中的数字必须与根 `package.json` 版本、代码与 `scripts/check_doc_numbers.py --full` 输出一致。

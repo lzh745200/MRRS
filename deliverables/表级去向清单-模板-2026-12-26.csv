@@ -1,0 +1,131 @@
+﻿序号,表名,当前行数,建议处理,目标表/映射,保留期,核查项,负责人,签字,备注
+1,system_update_logs,126,原样保留（待确认）,—,长期,—,,,
+2,api_access_logs,18,原样保留（旧接口兼容读写）,audit_logs_v2（已建，同会话双写镜像；P1 切流后停写旧表）,旧表：当前双写镜像并兼容读写，定时清理默认冻结（AUDIT_LEGACY_CLEANUP_FROZEN=true）；P1 停写后按 legacy 只读保留 ≥1 个发布周期；新表 ≥3 年,旧表 PATCH/DELETE 兼容保留口径；解冻清理须 P0 书面决策,,,AuditLogger 写旧表的同时镜像追加 audit_logs_v2；新表只追加哈希链、无 PATCH/DELETE；P1 切流后旧表停写并只读保留
+3,system_configs,6,原样保留（待确认）,—,长期,—,,,
+4,audit_logs,2,原样保留（旧接口兼容读写）,audit_logs_v2（已建，同会话双写镜像；P1 切流后停写旧表）,旧表：当前双写镜像并兼容读写，定时清理默认冻结（AUDIT_LEGACY_CLEANUP_FROZEN=true）；P1 停写后按 legacy 只读保留 ≥1 个发布周期；新表 ≥3 年,旧表 PATCH/DELETE 兼容保留口径；解冻清理须 P0 书面决策,,,AuditLogger 写旧表的同时镜像追加 audit_logs_v2；新表只追加哈希链、无 PATCH/DELETE；P1 切流后旧表停写并只读保留
+5,login_attempts,2,原样保留（旧接口兼容读写）,audit_logs_v2（已建，同会话双写镜像；P1 切流后停写旧表）,旧表：当前双写镜像并兼容读写，定时清理默认冻结（AUDIT_LEGACY_CLEANUP_FROZEN=true）；P1 停写后按 legacy 只读保留 ≥1 个发布周期；新表 ≥3 年,旧表 PATCH/DELETE 兼容保留口径；解冻清理须 P0 书面决策,,,AuditLogger 写旧表的同时镜像追加 audit_logs_v2；新表只追加哈希链、无 PATCH/DELETE；P1 切流后旧表停写并只读保留
+6,user_sessions,2,原样保留（待确认）,—,长期,新边界可能引用,,,
+7,alembic_version,1,原样保留（系统表）,—,长期,—,,,迁移后 current == head
+8,organizations,1,原样保留（旧接口继续用）,新建 units + unit_legacy_map 映射（已建，迁移 unit_001；正式回填待维护窗口执行）,长期,含旧权限字段（需确认是否废弃）；新边界可能引用,,,旧接口继续读 organizations；新边界只认 units
+9,users,1,原样保留（旧接口继续用）,新增 principal_type / unit_id 映射列（已建，迁移 user_principal_001）,长期,含 organization_id（需映射 unit_id）；含旧权限字段（需确认是否废弃）；新边界可能引用,,,旧账号 role 兼容；新主体类型独立
+10,account_package_attempts,0,原样保留（旧接口继续用；待确认）,—（新边界不读取）,长期,—,,,P5 旧机制降级后再评估 legacy 只读
+11,account_package_exports,0,原样保留（旧接口继续用；待确认）,—（新边界不读取）,长期,—,,,P5 旧机制降级后再评估 legacy 只读
+12,account_package_receipts,0,原样保留（旧接口继续用；待确认）,—（新边界不读取）,长期,—,,,P5 旧机制降级后再评估 legacy 只读
+13,alert_history,0,原样保留（待确认）,—,长期,—,,,
+14,alert_rules,0,原样保留（待确认）,—,长期,—,,,
+15,allocation_order_items,0,原样保留（待确认）,—,长期,含 organization_id（需映射 unit_id）,,,
+16,annual_industry,0,原样保留（待确认）,—,长期,—,,,
+17,annual_infrastructure,0,原样保留（待确认）,—,长期,—,,,
+18,annual_population,0,原样保留（待确认）,—,长期,—,,,
+19,api_metrics,0,原样保留（待确认）,—,长期,—,,,
+20,approval_nodes,0,原样保留（待确认）,—,长期,—,,,
+21,approval_records,0,原样保留（待确认）,—,长期,—,,,
+22,approval_tasks,0,原样保留（待确认）,—,长期,—,,,
+23,approval_workflows,0,原样保留（待确认）,—,长期,—,,,
+24,audit_changes,0,原样保留（旧接口兼容读写）,audit_logs_v2（已建，同会话双写镜像；P1 切流后停写旧表）,旧表：当前双写镜像并兼容读写，定时清理默认冻结（AUDIT_LEGACY_CLEANUP_FROZEN=true）；P1 停写后按 legacy 只读保留 ≥1 个发布周期；新表 ≥3 年,旧表 PATCH/DELETE 兼容保留口径；解冻清理须 P0 书面决策,,,AuditLogger 写旧表的同时镜像追加 audit_logs_v2；新表只追加哈希链、无 PATCH/DELETE；P1 切流后旧表停写并只读保留
+25,budget_baselines,0,原样保留（待确认）,—,长期,—,,,
+26,budget_versions,0,原样保留（待确认）,—,长期,—,,,
+27,cactus_fruit_plots,0,原样保留（待确认）,—,长期,—,,,
+28,consumption_records,0,原样保留（待确认）,—,长期,含 organization_id（需映射 unit_id）,,,
+29,consumption_support,0,原样保留（待确认）,—,长期,—,,,
+30,dashboard_activities,0,原样保留（待确认）,—,长期,—,,,
+31,data_conflicts,0,原样保留（待确认）,—,长期,—,,,
+32,data_export_logs,0,原样保留（旧接口兼容读写）,audit_logs_v2（已建，同会话双写镜像；P1 切流后停写旧表）,旧表：当前双写镜像并兼容读写，定时清理默认冻结（AUDIT_LEGACY_CLEANUP_FROZEN=true）；P1 停写后按 legacy 只读保留 ≥1 个发布周期；新表 ≥3 年,旧表 PATCH/DELETE 兼容保留口径；解冻清理须 P0 书面决策,,,AuditLogger 写旧表的同时镜像追加 audit_logs_v2；新表只追加哈希链、无 PATCH/DELETE；P1 切流后旧表停写并只读保留
+33,data_packages,0,迁移到新表 + 旧表 legacy 只读,report_packages（P1 待建；legacy_package_id 映射）,至少 1 个发布周期,—,,,逐行回填并核对映射无孤儿
+34,data_reports,0,迁移到新表 + 旧表 legacy 只读,report_receipts（P1 待建；legacy_report_id 映射）,至少 1 个发布周期,—,,,逐行回填并核对映射无孤儿
+35,data_sync_logs,0,原样保留（旧接口继续用；待确认）,—（新边界不读取）,长期,—,,,P5 旧机制降级后再评估 legacy 只读
+36,donation_items,0,原样保留（待确认）,—,长期,含 organization_id（需映射 unit_id）,,,
+37,education_support,0,原样保留（待确认）,—,长期,—,,,
+38,effectiveness_evaluations,0,原样保留（待确认）,—,长期,—,,,
+39,employment_support,0,原样保留（待确认）,—,长期,—,,,
+40,error_reports,0,原样保留（待确认）,—,长期,—,,,
+41,export_tasks,0,原样保留（待确认）,—,长期,—,,,
+42,feedback,0,原样保留（待确认）,—,长期,—,,,
+43,file_blobs,0,原样保留（待确认）,—,长期,—,,,
+44,force_investment,0,原样保留（待确认）,—,长期,—,,,
+45,fund_allocation_orders,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+46,fund_anomalies,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+47,fund_asset_verifications,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+48,fund_attachments,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+49,fund_budgets,0,原样保留（待确认）,—,长期,含 organization_id（需映射 unit_id）；新边界可能引用,,,
+50,fund_contract_payments,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+51,fund_contracts,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+52,fund_field_changes,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+53,fund_operation_logs,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+54,fund_settlements,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+55,fund_status_history,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+56,fund_transactions,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+57,fund_transfer_vouchers,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+58,funds,0,原样保留（待确认）,—,长期,含 organization_id（需映射 unit_id）；新边界可能引用,,,
+59,hidden_dashboard_activities,0,原样保留（待确认）,—,长期,—,,,
+60,household_members,0,原样保留（待确认）,—,长期,含 organization_id（需映射 unit_id）,,,
+61,household_risk_records,0,原样保留（待确认）,—,长期,含 organization_id（需映射 unit_id）,,,
+62,households,0,原样保留（待确认）,—,长期,含 organization_id（需映射 unit_id）,,,
+63,import_export_history,0,原样保留（待确认）,—,长期,—,,,
+64,import_histories,0,原样保留（待确认）,—,长期,—,,,
+65,industry_support,0,原样保留（待确认）,—,长期,—,,,
+66,infrastructure_improvement,0,原样保留（待确认）,—,长期,—,,,
+67,machine_code_permissions,0,原样保留（旧接口继续用；待确认）,—（新边界不读取）,长期,—,,,P5 旧机制降级后再评估 legacy 只读
+68,machine_codes,0,原样保留（旧接口继续用；待确认）,—（新边界不读取）,长期,含 organization_id（需映射 unit_id）,,,P5 旧机制降级后再评估 legacy 只读
+69,machine_recovery_codes,0,原样保留（待确认）,—,长期,—,,,
+70,medical_support,0,原样保留（待确认）,—,长期,—,,,
+71,message_templates,0,原样保留（待确认）,—,长期,—,,,
+72,messages,0,原样保留（待确认）,—,长期,—,,,
+73,notification_preferences,0,原样保留（待确认）,—,长期,—,,,
+74,org_grants,0,迁移 + 旧表 legacy 只读,legacy_org_grants；新表 unit_grants（已建，迁移 unit_001；存量迁移/切流待 P1）,至少 1 个发布周期,含 organization_id（需映射 unit_id）,,,P1 不 DROP；新边界只读 unit_grants
+75,org_module_policies,0,原样保留（待确认）,—,长期,含 organization_id（需映射 unit_id）,,,
+76,package_versions,0,原样保留（待确认）,—,长期,—,,,
+77,pairing_records,0,原样保留（待确认）,—,长期,含 organization_id（需映射 unit_id）,,,
+78,party_building_support,0,原样保留（待确认）,—,长期,—,,,
+79,permission_packs,0,迁移 + 旧表 legacy 只读,legacy_permission_packs；新表 unit_grants（已建，迁移 unit_001；存量迁移/切流待 P1）,至少 1 个发布周期,—,,,P1 不 DROP；新边界不读取
+80,photo_archives,0,原样保留（待确认）,—,长期,含 organization_id（需映射 unit_id）,,,
+81,policies,0,原样保留（待确认）,—,长期,含 organization_id（需映射 unit_id）,,,
+82,policy_categories,0,原样保留（待确认）,—,长期,—,,,
+83,policy_favorites,0,原样保留（待确认）,—,长期,—,,,
+84,project_change_logs,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+85,project_files,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+86,project_fund_phases,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+87,project_milestones,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+88,project_tasks,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+89,projects,0,原样保留（待确认）,—,长期,含 organization_id（需映射 unit_id）；新边界可能引用,,,
+90,rbac_access_logs,0,原样保留（旧接口继续用；待确认）,—（新边界不读取）,长期,—,,,P5 旧机制降级后再评估 legacy 只读
+91,rbac_resource_access,0,原样保留（旧接口继续用；待确认）,—（新边界不读取）,长期,—,,,P5 旧机制降级后再评估 legacy 只读
+92,rbac_role_permissions,0,原样保留（旧接口继续用；待确认）,—（新边界不读取）,长期,—,,,P5 旧机制降级后再评估 legacy 只读
+93,rbac_roles,0,原样保留（旧接口继续用；待确认）,—（新边界不读取）,长期,—,,,P5 旧机制降级后再评估 legacy 只读
+94,rbac_user_permissions,0,原样保留（旧接口继续用；待确认）,—（新边界不读取）,长期,新边界可能引用,,,P5 旧机制降级后再评估 legacy 只读
+95,rbac_user_roles,0,原样保留（旧接口继续用；待确认）,—（新边界不读取）,长期,新边界可能引用,,,P5 旧机制降级后再评估 legacy 只读
+96,regions,0,原样保留（待确认）,—,长期,—,,,
+97,reminder_dispositions,0,原样保留（待确认）,—,长期,—,,,
+98,report_subscriptions,0,原样保留（待确认）,—,长期,—,,,
+99,report_templates,0,原样保留（待确认）,—,长期,—,,,
+100,rural_works,0,原样保留（待确认）,—,长期,含 organization_id（需映射 unit_id）,,,
+101,scholarship_students,0,原样保留（待确认）,—,长期,—,,,
+102,school_attachments,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+103,school_projects,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+104,school_supports,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+105,schools,0,原样保留（待确认）,—,长期,含 organization_id（需映射 unit_id）；新边界可能引用,,,
+106,security_events,0,原样保留（旧接口兼容读写）,audit_logs_v2（已建，同会话双写镜像；P1 切流后停写旧表）,旧表：当前双写镜像并兼容读写，定时清理默认冻结（AUDIT_LEGACY_CLEANUP_FROZEN=true）；P1 停写后按 legacy 只读保留 ≥1 个发布周期；新表 ≥3 年,旧表 PATCH/DELETE 兼容保留口径；解冻清理须 P0 书面决策,,,AuditLogger 写旧表的同时镜像追加 audit_logs_v2；新表只追加哈希链、无 PATCH/DELETE；P1 切流后旧表停写并只读保留
+107,subordinate_instances,0,原样保留（待确认）,—,长期,含 organization_id（需映射 unit_id）,,,
+108,support_funding,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+109,supported_villages,0,原样保留（待确认）,—,长期,含 organization_id（需映射 unit_id）；新边界可能引用,,,
+110,system_monitors,0,原样保留（待确认）,—,长期,—,,,
+111,tea_plantations,0,原样保留（待确认）,—,长期,—,,,
+112,todos,0,原样保留（待确认）,—,长期,—,,,
+113,token_blacklist,0,原样保留（待确认）,—,长期,—,,,
+114,two_factor_auth,0,原样保留（旧接口继续用；待确认）,—（新边界不读取）,长期,—,,,P5 旧机制降级后再评估 legacy 只读
+115,user_organizations,0,原样保留（旧接口继续用；待确认）,—（新边界不读取）,长期,含 organization_id（需映射 unit_id）；含旧权限字段（需确认是否废弃）；新边界可能引用,,,P5 旧机制降级后再评估 legacy 只读
+116,validation_rules,0,原样保留（待确认）,—,长期,—,,,
+117,village_attachments,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+118,village_committee_info,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+119,village_committee_members,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+120,village_income,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+121,village_population,0,原样保留（待确认）,—,长期,新边界可能引用,,,
+122,visit_records,0,原样保留（待确认）,—,长期,含 organization_id（需映射 unit_id）,,,
+123,work_logs,0,原样保留（待确认）,—,长期,—,,,
+124,units,-,已建（中心/基层单位）,—,长期,unit_code 唯一不可变；legacy_organization_id,,,已建：迁移 unit_001；unit_code 唯一不可变；legacy_organization_id
+125,unit_legacy_map,-,已建（旧组织→新单位映射）,—,至少 1 个发布周期,无孤儿映射,,,已建：迁移 unit_001；无孤儿映射
+126,unit_grants,-,已建（单位×表单三态）,—,长期,fill/readonly/disabled，无继承,,,已建：迁移 unit_001；fill/readonly/disabled，无继承
+127,report_packages,-,P1 待建（上报包/版本/幂等）,data_packages 迁移,长期,package_id 唯一；sha256/signature,,,P1 待建；未实现，不得写成现成能力
+128,report_receipts,-,P1 待建（幂等回执）,data_reports 迁移,长期,package_id 唯一,,,P1 待建；未实现，不得写成现成能力
+129,audit_logs_v2,-,已建（只追加哈希链/无 PATCH/DELETE）,—,≥3 年,只追加哈希链；UPDATE/DELETE 触发器；无 PATCH/DELETE 接口,,,已建：迁移 audit_v2_001；AuditLogger 同会话双写镜像；P1 承接停写旧表后的归档策略
+130,unit_package_keys,-,P1 待建（密钥生命周期）,—,长期,纳入备份/恢复对账,,,P1 待建；字段口径待评审；须纳入备份/恢复对账
