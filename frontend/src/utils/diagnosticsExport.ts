@@ -63,8 +63,7 @@ export async function openDiagnosticsExport(): Promise<void> {
     const bundle = await fetchDiagnosticsBundle()
     saveDiagnosticsBundle(bundle)
     const copied = bundle.sha256 ? await copySha(bundle.sha256) : false
-    const suffix =
-      bundle.sha256 && copied ? ` 校验值 ${bundle.sha256.slice(0, 8)}…（已复制）` : ''
+    const suffix = bundle.sha256 && copied ? ` 校验值 ${bundle.sha256.slice(0, 8)}…（已复制）` : ''
     ElMessage.success(`${DIAGNOSTICS_SUCCESS_TEXT}${suffix}`)
     if (bundle.sha256 && !copied) {
       ElMessage.warning(`${DIAGNOSTICS_COPY_FAILED_TEXT}${bundle.sha256}`)

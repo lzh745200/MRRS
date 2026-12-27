@@ -5544,6 +5544,10 @@ VERSION_HISTORY_DATA = [
                 "前端覆盖率缺口：补齐 YearlyOverview.vue warnings section_key、BackupManagement.vue 响应错误分支与 DataSpaces.vue"
                 " data.error 分支的断言。"
             ),
+            (
+                "CI 收尾修复：修复 PR Checks 暴露的新增 mypy 类型告警（单位密钥时间参数、密钥公钥空值、审计链缓存 scope 的 bind 类型、状态卡磁盘最小值类型）与前端 Pret"
+                "tier 格式告警；check_type_debt.py 回到基线以内，定向 118 项通过。"
+            ),
         ],
     },
 ]

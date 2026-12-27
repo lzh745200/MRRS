@@ -13,6 +13,7 @@ import threading
 import time
 from typing import Any, Dict, Iterable, Iterator
 
+from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 
 from app.core.audit_v2 import verify_chain
@@ -67,7 +68,9 @@ def _cache_scope(db: Session) -> str:
     在 A 空间刚校验完后进入 B 空间，会在 TTL 内错误复用 A 的结果；而
     切换回默认空间也必须立即与旧快照隔离。
     """
-    return "%s|%s" % (get_current_space_id(), db.get_bind().url)
+    bind = db.get_bind()
+    url = bind.engine.url if isinstance(bind, Connection) else bind.url
+    return "%s|%s" % (get_current_space_id(), url)
 
 
 def get_chain_status(db: Session) -> Dict[str, Any]:

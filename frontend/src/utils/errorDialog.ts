@@ -81,18 +81,24 @@ export function buildErrorTechnicalDetail(error: unknown): string {
     config?: { method?: unknown; url?: unknown }
     url?: unknown
   }
-  const response = record.response && typeof record.response === 'object' ? record.response : undefined
+  const response =
+    record.response && typeof record.response === 'object' ? record.response : undefined
   const data = response?.data ?? record.data
   const payload = data && typeof data === 'object' ? (data as Record<string, unknown>) : undefined
   const directPayload =
-    record.data && typeof record.data === 'object' ? (record.data as Record<string, unknown>) : undefined
+    record.data && typeof record.data === 'object'
+      ? (record.data as Record<string, unknown>)
+      : undefined
   const detail =
     payload?.detail && typeof payload.detail === 'object'
       ? (payload.detail as Record<string, unknown>)
       : undefined
   const status = typeof response?.status === 'number' ? response.status : record.status
   const code =
-    textValue(record.code) || textValue(directPayload?.code) || textValue(payload?.code) || textValue(detail?.code)
+    textValue(record.code) ||
+    textValue(directPayload?.code) ||
+    textValue(payload?.code) ||
+    textValue(detail?.code)
   const method = textValue(record.config?.method).toUpperCase()
   const rawUrl = textValue(record.config?.url) || textValue(record.url)
   const url = rawUrl.split(/[?#]/, 1)[0]

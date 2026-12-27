@@ -15,7 +15,7 @@
 import logging
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, cast
+from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import text
@@ -274,11 +274,11 @@ def _build_disk(db: Optional[Session] = None) -> Dict[str, Any]:
             min_mb=BACKUP_MIN_FREE_MB, path=backup_target or str(get_backup_path())
         ),
     }
-    measured = [
-        (name, probe.get("free_mb"))
-        for name, probe in probes.items()
-        if isinstance(probe.get("free_mb"), (int, float)) and probe["free_mb"] >= 0
-    ]
+    measured: List[Tuple[str, float]] = []
+    for name, probe in probes.items():
+        free_mb = probe.get("free_mb")
+        if isinstance(free_mb, (int, float)) and free_mb >= 0:
+            measured.append((name, float(free_mb)))
     if not measured:
         raise RuntimeError("磁盘空间检测失败")
     _, worst_free_mb = min(measured, key=lambda item: item[1])
