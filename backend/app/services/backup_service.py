@@ -1661,7 +1661,9 @@ class BackupService:
         与启动迁移同口径：无 alembic_version 但已有业务表 → stamp head；
         否则 upgrade head。失败向上抛，由恢复事务回滚到 pre_restore 快照。
         """
-        from alembic import command as alembic_command
+        # Linux/CI 的 mypy 不把 command 识别为 alembic 包属性（Windows 本地可识别，
+        # 运行时也确为可用子模块）；此处为跨平台静态检查假阳性做定向忽略。
+        from alembic import command as alembic_command  # type: ignore[attr-defined]
         from alembic.config import Config as AlembicConfig
 
         backend_dir = Path(__file__).resolve().parents[2]

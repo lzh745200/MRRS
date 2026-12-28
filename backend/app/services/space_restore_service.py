@@ -981,7 +981,9 @@ def _migrate_staging_database(db_path: Path) -> str:
         raise SpaceRestoreError("BACKUP_SCHEMA_UNSUPPORTED", None, 400)
     cfg.set_main_option("alembic.url_override", "sqlite:///" + db_path.as_posix())
     try:
-        from alembic import command as alembic_command
+        # Linux/CI 的 mypy 不把 command 识别为 alembic 包属性（Windows 本地可识别，
+        # 运行时也确为可用子模块）；此处为跨平台静态检查假阳性做定向忽略。
+        from alembic import command as alembic_command  # type: ignore[attr-defined]
 
         alembic_command.upgrade(cfg, "head")
     except Exception:  # noqa: BLE001 - 迁移失败统一映射

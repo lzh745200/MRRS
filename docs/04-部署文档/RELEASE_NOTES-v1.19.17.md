@@ -26,6 +26,7 @@
 - **验签输入**：`verify_package` 对外部传入的 `null`、非法格式或非时间类型 `signed_at` 返回 `{"valid": false, "reason": "invalid_signed_at"}`，不再抛异常。
 - **导入告警不吞**：`_attach_template_meta_warning` 在模板带年度元数据时为顶层 `warnings` 保留重复行等业务告警；无元数据时保留 `template_meta_missing` 提示并合并业务告警。
 - **回归与门禁**：新增/修复旧入口 API、上传恢复、真实 1.19.11 schema、CLI 工具、密钥轮换/验签、告警合并测试；同步 `check_crud_smoke` 与备份恢复 E2E；更新备份管理、部署/API 文档、帮助与根因报告口径。
+- **CI 跨平台类型债**：两处 Alembic 延迟导入在 Linux CI 被 mypy 报 `[attr-defined]` 假阳性（Windows 本地不报）；加定向 `# type: ignore[attr-defined]` 后本地类型债 66/66、聚焦回归 342 passed，未上调 mypy 基线。
 
 ## 三、测试与验证
 
