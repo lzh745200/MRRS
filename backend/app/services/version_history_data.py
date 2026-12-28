@@ -5582,6 +5582,11 @@ VERSION_HISTORY_DATA = [
             ),
             "导入告警保留：_attach_template_meta_warning 在模板带/不带年度元数据的两种情况下都为顶层 warnings 合并业务告警，整包导入不再吞掉重复行等提示。",
             "测试与覆盖：补齐旧入口、上传恢复、旧 schema 迁移、CLI 及安全边界的回归用例，并同步 crud_smoke 门禁与备份恢复 E2E 用例。",
+            (
+                "跨平台类型债口径：将 mypy 基线收紧到 66 后，Linux CI 额外把两处 from alembic import command 的 Alembic 延迟导入判为 [attr-d"
+                "efined]（Windows 本地不报，运行时有效）。在两处导入行添加定向 # type: ignore[attr-defined] 与原因注释，未上调基线；本地类型债 66/66、聚焦"
+                "回归 342 passed，推送后重新运行 PR Checks。"
+            ),
         ],
     },
 ]
