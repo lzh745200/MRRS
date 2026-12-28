@@ -236,7 +236,7 @@
           <el-input
             v-model="backupForm.password"
             type="password"
-            placeholder="留空则不加密"
+            placeholder="留空=用本机密钥加密（推荐）；跨机拷贝请设密码"
             show-password
           />
         </el-form-item>

@@ -1,9 +1,12 @@
 # -*- coding: utf-8 -*-
 """板块导入 S6（管理员支持能力 §5）：空行/示例行计数、重复行告警、旧模板无元数据告警。"""
 
+import asyncio
+import io
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
+import openpyxl
 from sqlalchemy import Integer
 
 from app.api.v1 import supported_village as sv
@@ -123,6 +126,55 @@ class TestTemplateMeta:
         sv._attach_template_meta_warning(data, {"imported": 1}, True)
         assert "template_meta_missing" not in data
         assert "warnings" not in data
+
+    def test_keeps_business_warnings_when_meta_present(self):
+        warnings = [{"code": "DUPLICATE_ROW", "row": 3, "message": "x"}]
+        data = {"imported": 2}
+        sv._attach_template_meta_warning(data, {"warnings": warnings}, True)
+        assert "template_meta_missing" not in data
+        assert data["warnings"] == warnings
+
+    def test_attach_meta_missing_without_business_warnings(self):
+        data = {"imported": 1}
+        sv._attach_template_meta_warning(data, {}, False)
+        assert data["template_meta_missing"] is True
+        assert [w["code"] for w in data["warnings"]] == ["TEMPLATE_META_MISSING"]
+
+
+class TestImportAllAggregatesWarnings:
+    def test_import_all_keeps_duplicate_warnings_with_template_meta(self):
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "population"
+        ws.append(["总户数", "总人数"])
+        ws.append([100, 200])
+        ws.append([120, 250])
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+
+        class _FakeUpload:
+            async def read(self, size=-1):
+                return buf.read(size)
+
+        with patch.object(sv, "_get_village_or_404", return_value=MagicMock()), \
+                patch.object(sv, "read_metadata", return_value={"year": "2025", "section": "all"}), \
+                patch.object(sv, "_save_section_data", MagicMock()), \
+                patch.object(sv, "safe_commit", MagicMock()):
+            resp = asyncio.run(
+                sv.import_all_sections_data(
+                    village_id=1,
+                    year=2025,
+                    file=_FakeUpload(),
+                    current_user=MagicMock(),
+                    db=MagicMock(),
+                )
+            )
+        data = resp["data"]
+        assert data["imported"] == 2
+        assert "template_meta_missing" not in data
+        assert [w["code"] for w in data["warnings"]] == ["DUPLICATE_ROW"]
+        assert data["warnings"][0]["section_key"] == "population"
 
 
 class TestDuplicatePolicy:

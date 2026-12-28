@@ -344,14 +344,13 @@ class TestRestoreBackup:
                 f"{BASE}/restore",
                 json={"filename": "missing.zip"},
             )
-            assert resp.status_code == 403
-            assert "该入口已停用" in resp.json()["detail"]
+            assert resp.status_code == 404
 
     def test_value_error(self, client_with_mocked_auth):
         with patch("app.api.v1.system.backup.os.path.exists", return_value=True):
             with patch("app.api.v1.system.backup.get_backup_service") as mock_get_svc:
                 mock_svc = MagicMock()
-                mock_svc.restore_backup.side_effect = ValueError("bad backup")
+                mock_svc.restore_backup.side_effect = ValueError("bad backup at C:/secret/path")
                 mock_get_svc.return_value = mock_svc
                 with patch("app.utils.paths.get_backup_path") as mock_path:
                     mock_path.return_value = "/backups"
@@ -359,7 +358,8 @@ class TestRestoreBackup:
                         f"{BASE}/restore",
                         json={"filename": "bad.zip"},
                     )
-                    assert resp.status_code == 403
+                    assert resp.status_code == 400
+                    assert "C:/secret/path" not in resp.json()["detail"]
 
     def test_success(self, client_with_mocked_auth):
         with patch("app.api.v1.system.backup.os.path.exists", return_value=True):
@@ -373,8 +373,8 @@ class TestRestoreBackup:
                         f"{BASE}/restore",
                         json={"filename": "good.zip"},
                     )
-                    assert resp.status_code == 403
-                    assert "该入口已停用" in resp.json()["detail"]
+                    assert resp.status_code == 200
+                    assert resp.json()["success"] is True
 
     def test_error(self, client_with_mocked_auth):
         with patch("app.api.v1.system.backup.os.path.exists", return_value=True):
@@ -388,7 +388,8 @@ class TestRestoreBackup:
                         f"{BASE}/restore",
                         json={"filename": "err.zip"},
                     )
-                    assert resp.status_code == 403
+                    assert resp.status_code == 500
+                    assert "fail" not in resp.json()["detail"]
 
     def test_regular_user_cannot_restore(self, client_with_regular_user_auth):
         resp = client_with_regular_user_auth.post(

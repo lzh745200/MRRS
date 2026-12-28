@@ -1,20 +1,20 @@
 # deliverables 目录索引
 
-> 最终交付基线：**v1.19.15**（2026-12-27）。发布提交 `80380f0b`（tag `v1.19.15`），文档收口提交 `44aca4e6`，已推送 `origin/main`。
+> 最终交付基线：**v1.19.16**（2026-12-28）。发布提交 `ec75b854`（tag `v1.19.16` 指向该提交），文档收口提交 `37737f0b`，已推送 `origin/main`。
 > 本目录被 `.gitignore` 忽略；**核心最终交付文档与证据已用 `git add -f` 纳入版本管理**（见下方“已纳入版本管理”标记），其余历史资料保留在工作区供查阅。
 
-## 1. 当前有效交付物（v1.19.15）
+## 1. 当前有效交付物（v1.19.16）
 
 ### 1.1 方案与验收文档（核心）
 
 | 文档 | 用途 | 版本管理 |
 |---|---|---|
-| `单机填报汇总方案-v3-复核意见吸收与决策稿-2026-12-26.md` | 本轮验收主依据：复核意见逐条吸收、7 个 P0 钉死项、B1–B4 记录与 §16 最终逐项验收表 | 已纳入（`git add -f`） |
-| `单机填报汇总方案-数据完整性与备份恢复保障专章-2026-12-26.md` | 数据完整性与备份恢复 20 项验收标准、B2 加密恢复演练、§15 干净树最终证据与 P1 待建边界 | 已纳入（`git add -f`） |
-| `表级去向清单-模板-2026-12-26.md` / `.csv` | 130 行逐表签字模板（存量 123 + 新建 7；已建 4 / P1 待建 3） | 已纳入（`git add -f`） |
-| `P0样本库预演报告-20261227_093228.md` | 最终干净树（`44aca4e6`，`dirty=False`）隔离沙箱样本库预演报告：`ok_encrypted`、错误口令拒、模拟行丢失检出、回滚对账通过；RPO 1.95s / RTO 0.59s（仅样本库本机值） | 已纳入（`git add -f`） |
-| `对账基线-开发库-20261227.json`（+ `.sha256`） | 最终干净树只读基线：123 表、digests=123、uploads 35 件/40,054 字节、warnings=0 | 已纳入（`git add -f`） |
-| `对账报告-开发库-20261227.json`（+ `.sha256`） | 最终干净树对账报告：`passed=true`、`failures=[]`、`warnings=[]` | 已纳入（`git add -f`） |
+| `单机填报汇总方案-v3-复核意见吸收与决策稿-2026-12-26.md` | 本轮验收主依据：复核意见逐条吸收、7 个 P0 钉死项、B1–B4 记录、§16 最终逐项验收表与 §17 P1 单位密钥实施记录 | 已纳入（`git add -f`） |
+| `单机填报汇总方案-数据完整性与备份恢复保障专章-2026-12-26.md` | 数据完整性与备份恢复 20 项验收标准、B2 加密恢复演练、§15 最终证据与 P1 边界（`unit_package_keys` 已建，剩余待建项显式列明） | 已纳入（`git add -f`） |
+| `表级去向清单-模板-2026-12-26.md` / `.csv` | 130 行逐表签字模板（存量 123 + 新建 7；已建 5 / P1 待建 2） | 已纳入（`git add -f`） |
+| `P0样本库预演报告-20261227_093228.md` | v1.19.15 干净树（`44aca4e6`，`dirty=False`）隔离沙箱样本库预演报告：`ok_encrypted`、错误口令拒、模拟行丢失检出、回滚对账通过；RPO 1.95s / RTO 0.59s（仅样本库本机值；预演基线 123 表，不含 v1.19.16 新增的 `unit_package_keys`） | 已纳入（`git add -f`） |
+| `对账基线-开发库-20261227.json`（+ `.sha256`） | v1.19.15 干净树只读基线：123 表、digests=123、uploads 35 件/40,054 字节、warnings=0（历史基线；2026-12-28 开发库已迁至 head `unit_key_001`，共 129 张表） | 已纳入（`git add -f`） |
+| `对账报告-开发库-20261227.json`（+ `.sha256`） | v1.19.15 干净树对账报告：`passed=true`、`failures=[]`、`warnings=[]`（历史证据） | 已纳入（`git add -f`） |
 | `单机填报汇总方案-优化版-v2-2026-12-26.md` | v3 所基于的主方案 v2（历史对照） | 工作区保留 |
 | `单机填报汇总方案-复核评估与改进清单-2026-12-26.md` | 复核评估与改进清单（v3 输入） | 工作区保留 |
 
@@ -22,47 +22,50 @@
 
 | 位置 | 内容 |
 |---|---|
-| `../docs/04-部署文档/RELEASE_NOTES-v1.19.15.md` | v1.19.15 发布说明（P0 安全基线与新主体单位边界） |
-| `../docs/03-开发文档/09-审计报告/2026-12-27-v1.19.15发布验收回执.md` | 发布验收回执（CI、构建、Release、安装包校验和） |
-| `../CHANGELOG.md` | 版本变更日志（当前版本 `1.19.15`） |
-| `releases/v1.19.15/MRRS-Setup-1.19.15-x64.exe` | 本地下载的 Windows x64 安装包：359,962,128 字节，SHA-256 `af4e667942c18ba633f462c5296350de6c9ac7a5de5a1d39767c136a33ff0110`（与同目录 `SHA256SUMS-windows-x64.txt` 一致） |
-| `releases/v1.19.15/` 其他资产 | `latest.yml`、`MRRS-Setup-1.19.15-x64.exe.blockmap`、`SHA256SUMS-windows-x64.txt`、`SHA256SUMS-electron-deb-arm64.txt`、`SHA256SUMS-standalone-deb-arm64.txt`、`assistance-reset-admin-password`、`Install-MRRS.cmd`、`MRRS-Installer-Helper.ps1`、`MRRS-Shortcut-Repair.ps1` |
-| GitHub Release | `https://github.com/lzh745200/MRRS/releases/tag/v1.19.15`（12 项资产，含 Windows x64 安装包与 ARM64 deb） |
+| `../docs/04-部署文档/RELEASE_NOTES-v1.19.16.md` | v1.19.16 发布说明（管理员支持 S0–S6、单位签名密钥 P1 与状态卡/错误提示/诊断导出加固） |
+| `../docs/03-开发文档/09-审计报告/2026-12-28-v1.19.16全面核查与修复验收报告.md` | 发布验收报告（问题台账、CI、构建、Release 与安装包校验和来源） |
+| `../CHANGELOG.md` | 版本变更日志（当前版本 `1.19.16`） |
+| `releases/v1.19.16/MRRS-Setup-1.19.16-x64.exe` | 本地下载的 Windows x64 安装包：360,026,976 字节，SHA-256 `4ccb8e85efd6841d2f01c4af132d006bb4b1af107dc9191f43cc15f989049160`（与同目录 `SHA256SUMS-windows-x64.txt` 一致） |
+| `releases/v1.19.16/MRRS-Setup-1.19.16-arm64.deb` | Electron 麒麟 ARM64 安装包：333,319,854 字节，SHA-256 `14e2311743b79de3cc9f4dab3cd9c72fb3557be1a1efdd268058c15a0cdb8f55`（与 `SHA256SUMS-electron-deb-arm64.txt` 一致） |
+| `releases/v1.19.16/assistance-management-system_1.19.16_arm64.deb` | 麒麟 ARM64 standalone 包：140,988,344 字节，SHA-256 `0c0a99f3cac82563104e63775f00074367db8fd177d196e0bab484e0f4ff9b73`（与 `SHA256SUMS-standalone-deb-arm64.txt` 一致） |
+| `releases/v1.19.16/` 其他资产 | `latest.yml`、`MRRS-Setup-1.19.16-x64.exe.blockmap`、`SHA256SUMS-windows-x64.txt`、`SHA256SUMS-electron-deb-arm64.txt`、`SHA256SUMS-standalone-deb-arm64.txt`、`assistance-reset-admin-password`、`Install-MRRS.cmd`、`MRRS-Installer-Helper.ps1`、`MRRS-Shortcut-Repair.ps1` |
+| GitHub Release | `https://github.com/lzh745200/MRRS/releases/tag/v1.19.16`（12 项资产已下载至 `releases/v1.19.16/`，含 Windows x64 安装包与 ARM64 deb） |
 
 ### 1.3 演示材料（单一来源）
 
 | 文件 | 说明 |
 |---|---|
-| `../docs/帮扶管理信息系统介绍.pptx` | 对外演示 PPT（v1.19.15 口径，由 `node docs/build_ppt.js` 生成） |
+| `../docs/帮扶管理信息系统介绍.pptx` | 对外演示 PPT（v1.19.16 口径，2026-12-28 生成） |
 | `../docs/帮扶管理信息系统介绍-零基础版.pptx` | 零基础版 PPT（同一生成链） |
 | `../docs/帮扶管理信息系统-操作培训.pptx` | 操作培训 PPT（同一生成链） |
 
 > PPT 的更新说明见 `../docs/帮扶管理信息系统介绍-更新说明-*.md`；旧 `deliverables/ppt-backup-*` 与 `.scratch/pptx-pre-*` 备份已清理，历史版本可从 git 恢复。
 
-## 2. 最终验证数字（2026-12-27）
+## 2. 最终验证数字（2026-12-28）
 
-- 后端：**17,354** 用例 / **950** 测试文件（行 + 分支覆盖率 100%）
-- 前端：**358** 测试文件 / **7,823** 用例（12 组 glob 四项 100%）；Electron 测试 24
-- API：**890** 个端点 / **55** 个路由模块；Alembic：**83** 个迁移，单 head `unit_001`
-- 开发库只读快照：**123** 张表（含 `alembic_version`）；模型元数据 **126** 张表（含本期已建 `units`/`unit_legacy_map`/`unit_grants`/`audit_logs_v2` 4 张）
-- CI：PR Checks run `51988890565`（head `44aca4e6`）success；Windows x64 构建 run `51978211641` success；ARM64 构建 run `51978211609` success；`Verify Published Release` run `51979770414` / `51982906763` success
+- 后端：**17,534** 用例 / **957** 测试文件（v1.19.16 发布基线，全量 12 段 0 skipped，行 + 分支覆盖率 100%）；2026-12-28 增量修复补充 8 条回归用例后当前 collect **17,542**（定向回归已通过，未重跑全量）
+- 前端：**365** 测试文件 / **7,882** 用例（12 组 glob 四项 100%）；Electron 测试 **24**
+- API：**896** 个端点 / **55** 个路由模块；Alembic：**84** 个迁移，单 head `unit_key_001`
+- 模块元数据：**127** 张业务表（含新建 5 张：`units`/`unit_legacy_map`/`unit_grants`/`audit_logs_v2`/`unit_package_keys`）+ 独立控制面 **9** 张表；P1 待建 2 张（`report_packages`/`report_receipts`）
+- 开发库只读核验（2026-12-28）：**129** 张表 = 127 张业务表 + `alembic_version` + `sqlite_stat1`，`alembic_version=unit_key_001`，无缺失模型表（v1.19.15 基线快照为 123 张表，属历史口径）
+- CI：PR Checks run `52182555435`（head `ec75b854`）success；Windows x64 构建 run `52182629381` success；ARM64 构建 run `52182629251` success；`Verify Published Release` run `52185491865` / `52186028146` success
 - 审计现状：`AuditLogger` 同会话**双写镜像**旧 `audit_logs` + 新 `audit_logs_v2`；旧 6 张日志/审计表定时清理默认冻结（`AUDIT_LEGACY_CLEANUP_FROZEN=True`）；P1 才切流停写旧表
-- P1 待建（本期未实现，不得写成现成能力）：`report_packages`、`report_receipts`、`unit_package_keys` + `unit_key_service`（含历史包验签/轮换/吊销）、per-admin 离线恢复密钥、三层保留 7 日/4 周/12 月与 3-2-1 运维 SOP
+- P1 边界（不得混淆）：v1.19.16 已建 `unit_package_keys` + `unit_key_service`（迁移 `unit_key_001`；私钥只存本机 `runtime_secrets.json`，不入库不入备份；生成/轮换/吊销/验签已交付）。**仍未实现（不得写成现成能力）**：`report_packages`、`report_receipts`、per-admin 离线恢复密钥、三层保留 7 日/4 周/12 月与 3-2-1 运维 SOP。`unit_package_keys` 字段口径评审与现场签认仍待人工完成
 
 ## 3. 目录结构说明
 
 | 目录/文件 | 内容 |
 |---|---|
-| `releases/` | 各版本本地下载产物；当前交付使用 `releases/v1.19.15/` |
-| `表级去向清单-模板-2026-12-26.{md,csv}` | 130 行表级去向签字模板（逐表负责人/签字待现场填写） |
-| `对账基线/报告-开发库-20261227.json*` | 最终对账证据（含同名 `.sha256`） |
-| `P0样本库预演报告-20261227_093228.md` | 最终干净树样本库预演报告（唯一有效签收报告） |
+| `releases/` | 各版本本地下载产物；当前交付使用 `releases/v1.19.16/`，`releases/v1.19.15/` 为历史保留 |
+| `表级去向清单-模板-2026-12-26.{md,csv}` | 130 行表级去向签字模板（逐表负责人/签字待现场填写；已建 5 / P1 待建 2） |
+| `对账基线/报告-开发库-20261227.json*` | v1.19.15 基线对账证据（含同名 `.sha256`；123 表，历史口径） |
+| `P0样本库预演报告-20261227_093228.md` | v1.19.15 干净树样本库预演报告（唯一有效签收报告；v1.19.16 新增表未纳入该次预演） |
 | `osm-tiles-20261215.rar` / `osm-tiles-20261215/` | 离线地图瓦片当前交付归档与目录；旧版瓦片中间目录已清理 |
 | `archify/`、`software-company/` | 架构评估与加固批次说明（历史审计材料） |
 | 其余 `*.md` / `*.json` | 历年方案、审计报告与修复记录；按日期命名，`ARCHIVE_INDEX.md` 为归档索引 |
 | `../docs/` | 当前有效文档中心（含本版发布说明、部署文档、PPT）；入口见 `../docs/README.md` |
 
-## 4. 清理记录（2026-12-27）
+## 4. 清理记录（2026-12-27，历史记录）
 
 本轮释放约 **9.8 GB**（仅清理过期/中间产物，未触碰受保护文件）：
 
@@ -70,6 +73,7 @@
 - `deliverables/`：删除旧版构建/发布副本（`release-v1.18.26*`、`release-v1.18.29/30`、`release-v1.19.6/7/9`、`v1.18.62~65-windows`、`releases/v1.18.*`）、旧 PPT 备份（`ppt-backup-1.18.25`、`tag-v1.18.26-docs`、`tag-smoke-logs`）及旧瓦片目录（`osm-tiles-20261031/`、`osm-tiles-20261212/`）。保留 `releases/v1.19.15/`、`osm-tiles-20261215.rar` 与 `osm-tiles-20261215/`。
 - `.scratch/`：删除 `osm/`（约 1.4 GB 瓦片处理中间件）、`installer-1.19.9/`、`installer-1.19.7/`（各约 1 GB 解包）、`dl11915-x64/`（约 343 MB）、`p0-rehearsal-verify/`、`data-integrity/`、6 个 `pptx-pre-*` 与 `ppt-backup-1197/`、`tmp/`、37 个旧 CI/探针日志文件；旧 `p0-rehearsal/` 沙箱仅保留最终 `20261227_093228/`（文档引用证据）。
 - 明确保留：`backend/data/backup-origin.json`、`backend/data/runtime_secrets.json`、`deliverables/osm-tiles-20261215.rar`、核心方案/专章/表级清单/对账证据与全部历史决策文档。
+- 2026-12-28 补充：v1.19.16 发布后新增保留 `releases/v1.19.16/`（当前交付，12 项资产），历史清理记录不变。
 
 归档索引已按清理后目录重新生成（`python scripts/index_deliverables.py`）。
 

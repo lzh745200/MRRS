@@ -131,6 +131,37 @@ def get_active_key(
     return None
 
 
+def _validate_valid_days(valid_days: Optional[int]) -> None:
+    """有效期天数只接受正整数（省略表示不过期）。"""
+    if valid_days is not None and valid_days <= 0:
+        raise UnitKeyError("有效期天数必须为正整数")
+
+
+def _build_new_key(unit_id: int, valid_days: Optional[int], ts: datetime) -> UnitPackageKey:
+    """生成密钥对并写入本机私钥，返回尚未入库的模型对象。
+
+    私钥写盘失败直接抛 ``UnitKeyError``，不留下任何密钥记录；调用方再入库。
+    落库失败最多留下一条未被引用的本机密钥条目（无副作用），不会出现
+    「有记录但签不了名」。
+    """
+    private_hex, public_hex = generate_keypair()
+    key_id = f"uk_{secrets.token_hex(8)}"
+    try:
+        runtime_secrets.set_secret(secret_name(key_id), private_hex)
+    except RuntimeError as exc:
+        raise UnitKeyError(f"无法保存本机私钥材料：{exc}") from exc
+    return UnitPackageKey(
+        unit_id=unit_id,
+        key_id=key_id,
+        algorithm=UNIT_PACKAGE_KEY_ALGORITHM,
+        public_key=public_hex,
+        fingerprint=key_fingerprint(public_hex),
+        status=KEY_STATUS_ACTIVE,
+        not_before=ts,
+        expires_at=(ts + timedelta(days=valid_days)) if valid_days is not None else None,
+    )
+
+
 def generate_key(
     db: Session,
     unit_id: int,
@@ -140,8 +171,7 @@ def generate_key(
 ) -> UnitPackageKey:
     """为单位生成新的启用密钥（同一单位已有启用密钥则冲突）。"""
     _get_unit_or_raise(db, unit_id)
-    if valid_days is not None and valid_days <= 0:
-        raise UnitKeyError("有效期天数必须为正整数")
+    _validate_valid_days(valid_days)
     existing = (
         db.query(UnitPackageKey)
         .filter(
@@ -153,25 +183,7 @@ def generate_key(
     if existing is not None:
         raise UnitKeyError("该单位已有启用密钥，请使用轮换", CODE_CONFLICT)
 
-    ts = _now(now)
-    private_hex, public_hex = generate_keypair()
-    key_id = f"uk_{secrets.token_hex(8)}"
-    # 先落本机私钥再落库：私钥写盘失败就不留密钥记录；落库失败最多留下一条未被引用的
-    # 本机密钥条目（无副作用），不会出现「有记录但签不了名」。
-    try:
-        runtime_secrets.set_secret(secret_name(key_id), private_hex)
-    except RuntimeError as exc:
-        raise UnitKeyError(f"无法保存本机私钥材料：{exc}") from exc
-    key = UnitPackageKey(
-        unit_id=unit_id,
-        key_id=key_id,
-        algorithm=UNIT_PACKAGE_KEY_ALGORITHM,
-        public_key=public_hex,
-        fingerprint=key_fingerprint(public_hex),
-        status=KEY_STATUS_ACTIVE,
-        not_before=ts,
-        expires_at=(ts + timedelta(days=valid_days)) if valid_days is not None else None,
-    )
+    key = _build_new_key(unit_id, valid_days, _now(now))
     db.add(key)
     safe_commit(db)
     db.refresh(key)
@@ -185,9 +197,16 @@ def rotate_key(
     valid_days: Optional[int] = None,
     now: Optional[datetime] = None,
 ) -> UnitPackageKey:
-    """轮换：当前启用密钥置 ``retired``（仍可验历史包），再生成新的启用密钥。"""
+    """轮换：当前启用密钥置 ``retired``（仍可验历史包），再生成新的启用密钥。
+
+    先备好新密钥材料，再在同一事务里把旧密钥置 ``retired`` 并写入新密钥：
+    参数校验失败、私钥写盘失败或提交失败时旧密钥保持 ``active``，
+    不会出现单位没有任何可用密钥的空档。
+    """
     _get_unit_or_raise(db, unit_id)
+    _validate_valid_days(valid_days)
     ts = _now(now)
+    new_key = _build_new_key(unit_id, valid_days, ts)
     actives = (
         db.query(UnitPackageKey)
         .filter(
@@ -198,9 +217,10 @@ def rotate_key(
     )
     for old in actives:
         old.status = KEY_STATUS_RETIRED
-    if actives:
-        safe_commit(db)
-    return generate_key(db, unit_id, valid_days=valid_days, now=ts)
+    db.add(new_key)
+    safe_commit(db)
+    db.refresh(new_key)
+    return new_key
 
 
 def revoke_key(
@@ -277,13 +297,19 @@ def verify_package(
     """按「签名时间 + 当时有效密钥指纹」验签。
 
     返回 ``{"valid": bool, "reason": ...}``；``reason`` ∈
-    ``key_not_found`` / ``not_yet_valid`` / ``expired`` / ``revoked`` /
-    ``bad_signature`` / ``ok``。吊销只影响 ``signed_at >= revoked_at`` 的包。
+    ``key_not_found`` / ``invalid_signed_at`` / ``not_yet_valid`` / ``expired`` /
+    ``revoked`` / ``bad_signature`` / ``ok``。吊销只影响 ``signed_at >= revoked_at`` 的包。
     """
     key = db.query(UnitPackageKey).filter(UnitPackageKey.key_id == key_id).first()
     if key is None:
         return {"valid": False, "reason": "key_not_found"}
-    reason = key_invalid_reason(key, _parse_time(signed_at))
+    if signed_at is None:
+        return {"valid": False, "reason": "invalid_signed_at"}
+    try:
+        signed_ts = _parse_time(signed_at)
+    except (TypeError, ValueError, AttributeError):
+        return {"valid": False, "reason": "invalid_signed_at"}
+    reason = key_invalid_reason(key, signed_ts)
     if reason is not None:
         return {"valid": False, "reason": reason}
     if not verify_payload(payload, signature, cast(str, key.public_key)):

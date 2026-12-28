@@ -436,20 +436,14 @@ def test_report_scenario_requires_parent_and_package():
 
 
 class _RestoreStub:
-    """scenario_restore（v1.19.12 新语义）的替身：按调用语义返回固定响应。"""
+    """scenario_restore 的替身：按调用语义返回固定响应，不起真实实例。"""
 
-    def __init__(self, restored_name=None, job_status="completed", legacy_status=403, legacy_text=None):
-        self.job_status = job_status
-        self.legacy_status = legacy_status
-        self.legacy_text = legacy_text
+    def __init__(self, restored_name=None):
+        self.restored_name = restored_name
         self.original = ""
         self.renamed = ""
         self.village_reads = 0
         self.deleted = []
-        self.legacy_headers = None
-        self.restore_headers = None
-        self.job_polls = 0
-        self.space_id = "sp_0123456789abcdef"
 
     def post(self, path, payload=None, timeout=None, headers=None):
         if path == "/api/v1/supported-villages":
@@ -459,22 +453,10 @@ class _RestoreStub:
             return _json_response(200, {"code": 200, "data": {"file_name": "backup_x.zip", "file_size": 10}})
         if path == "/api/v1/system/backup/restore":
             assert payload == {"filename": "backup_x.zip"}
-            self.legacy_headers = headers
-            if self.legacy_status == 403:
-                body = self.legacy_text or {"detail": "旧的覆盖式恢复入口已禁用，请使用“恢复为新空间”功能。"}
-                return _json_response(403, body)
-            return _json_response(self.legacy_status, {"success": True, "data": {"success": True}})
-        if path == "/api/v1/system/spaces/restore":
+            # 高风险恢复必须携带当前账号密码请求头，否则后端返回 428 REAUTH_REQUIRED
             assert headers == {"X-Confirm-Password": gate.ep.FACTORY_ADMIN_PASSWORD}
             self.restore_headers = headers
-            return _json_response(
-                202,
-                {
-                    "code": 200,
-                    "data": {"job_id": "job-1", "id": "job-1", "target_space_id": self.space_id, "status": "pending"},
-                    "message": "恢复任务已受理",
-                },
-            )
+            return _json_response(200, {"success": True, "message": "系统恢复成功", "data": {"success": True}})
         raise AssertionError("unexpected POST " + path)
 
     def put(self, path, payload=None, timeout=None):
@@ -488,56 +470,32 @@ class _RestoreStub:
             if self.village_reads == 1:
                 name = self.renamed
             else:
-                # 恢复为新空间不覆盖当前库：改名后的值始终保持
-                name = self.renamed
+                name = self.restored_name or self.original
             return _json_response(200, {"code": 200, "data": {"id": 42, "village_name": name}, "message": "ok"})
         if path == "/api/v1/auth/me":
             return _json_response(
                 200,
                 {"code": 200, "data": {"username": gate.ep.FACTORY_ADMIN_USERNAME}, "message": "ok"},
             )
-        if path == "/api/v1/system/spaces/restore-jobs/job-1":
-            self.job_polls += 1
-            return _json_response(
-                200,
-                {"code": 200, "data": {"id": "job-1", "job_id": "job-1", "status": self.job_status}, "message": "ok"},
-            )
-        if path == "/api/v1/system/spaces":
-            return _json_response(
-                200,
-                {
-                    "code": 200,
-                    "data": [
-                        {"id": "default", "is_default": True, "status": "active"},
-                        {"id": self.space_id, "is_default": False, "status": "active"},
-                    ],
-                    "message": "ok",
-                },
-            )
-        if path == "/api/v1/system/spaces/" + self.space_id + "/reviews":
-            return _json_response(
-                200,
-                {"code": 200, "data": {"items": [{"user_id": 1, "username": "admin", "status": "pending"}]}, "total": 1},
-            )
         raise AssertionError("unexpected GET " + path)
 
     def delete(self, path, timeout=None):
         self.deleted.append(path)
         if path.startswith("/api/v1/system/backup/"):
-            return _json_response(200, {"code": 200, "data": None, "message": "ok"})
+            return _json_response(404, {"detail": "备份文件不存在"})
         return _json_response(200, {"code": 200, "data": None, "message": "ok"})
 
 
 def test_scenarios_place_backup_restore_between_backup_and_logout():
     names = [name for name, _scenario in gate.SCENARIOS]
     assert "备份恢复" in names
-    # 恢复场景操作备份与空间控制面，排在「备份」之后、「登出」之前（登出会让令牌立即失效）。
+    # 恢复会把整库回滚到备份时点，必须排在所有写场景之后；登录令牌属于库内数据，所以登出仍在最后。
     assert names.index("备份") < names.index("备份恢复")
     assert names.index("备份恢复") < names.index("登出")
     assert gate.SCENARIOS[-1][0] == "登出"
 
 
-def test_restore_scenario_restores_as_new_space_without_overwriting():
+def test_restore_scenario_records_rollback_proof():
     client = _RestoreStub()
     steps = []
     gate.scenario_restore(client, steps)
@@ -546,36 +504,25 @@ def test_restore_scenario_restores_as_new_space_without_overwriting():
         "恢复标记创建",
         "恢复用备份创建",
         "恢复前改名 + 回读",
-        "旧覆盖式恢复入口已禁用（403 + 引导新功能）",
-        "当前空间数据未被覆盖（仍为改名后值）",
-        "恢复为新空间受理（异步作业）",
-        "恢复作业完成（status=completed）",
-        "新空间出现在列表且为 active（默认空间仍在）",
-        "恢复超管进入待复核列表",
-        "原空间会话不受影响（GET /auth/me）",
-        "原空间数据保持不变（恢复为独立空间）",
-        "恢复用备份已删除",
+        "从备份恢复（维护窗口 + 连接池重建）",
+        "恢复后数据回滚到备份时点",
+        "恢复后会话仍可用（GET /auth/me）",
+        "恢复用备份记录随库回滚（DELETE 404 属预期）",
         "恢复场景清理",
     ]
-    kept = [step for step in steps if step.name.startswith("原空间数据保持不变")][0]
-    assert kept.detail == client.renamed
+    rollback = [step for step in steps if step.name.startswith("恢复后数据回滚")][0]
+    assert rollback.detail == client.original
+    # 回滚后这个备份的 DB 记录也随库消失 → DELETE 404 是恢复生效的证据，不能判失败
+    assert any(path.startswith("/api/v1/system/backup/") for path in client.deleted)
     assert client.deleted[-1] == "/api/v1/supported-villages/42"
-    assert client.legacy_headers == {"X-Confirm-Password": gate.ep.FACTORY_ADMIN_PASSWORD}
     assert client.restore_headers == {"X-Confirm-Password": gate.ep.FACTORY_ADMIN_PASSWORD}
 
 
-def test_restore_scenario_rejects_legacy_entry_still_working():
-    client = _RestoreStub(legacy_status=200)
+def test_restore_scenario_flags_missing_rollback():
+    client = _RestoreStub(restored_name="恢复失败后的名字")
     with pytest.raises(gate.SmokeFailure) as excinfo:
         gate.scenario_restore(client, [])
-    assert "旧覆盖式恢复入口应拒绝" in str(excinfo.value)
-
-
-def test_restore_scenario_flags_failed_job():
-    client = _RestoreStub(job_status="failed")
-    with pytest.raises(gate.SmokeFailure) as excinfo:
-        gate.scenario_restore(client, [])
-    assert "completed" in str(excinfo.value)
+    assert "未回滚" in str(excinfo.value)
 
 
 def test_isolated_env_pins_control_plane_and_runtime_dirs(tmp_path):

@@ -140,6 +140,29 @@ class TestRotate:
             svc.rotate_key(session, 9999)
         assert exc.value.code == svc.CODE_NOT_FOUND
 
+    def test_rotate_invalid_days_keeps_old_active(self, session, unit):
+        old = svc.generate_key(session, unit.id, now=T0)
+        with pytest.raises(UnitKeyError) as exc:
+            svc.rotate_key(session, unit.id, valid_days=0, now=T0 + timedelta(days=1))
+        assert exc.value.code == svc.CODE_INVALID
+        session.refresh(old)
+        assert old.status == KEY_STATUS_ACTIVE
+        assert session.query(UnitPackageKey).count() == 1
+
+    def test_rotate_secret_write_failure_keeps_old_active(self, session, unit, monkeypatch):
+        old = svc.generate_key(session, unit.id, now=T0)
+
+        def _boom(key, value):
+            raise RuntimeError("disk full")
+
+        monkeypatch.setattr(svc.runtime_secrets, "set_secret", _boom)
+        with pytest.raises(UnitKeyError) as exc:
+            svc.rotate_key(session, unit.id, now=T0 + timedelta(days=1))
+        assert "无法保存本机私钥材料" in str(exc.value)
+        session.refresh(old)
+        assert old.status == KEY_STATUS_ACTIVE
+        assert session.query(UnitPackageKey).count() == 1
+
 
 class TestRevoke:
     def test_revoke_marks_revoked(self, session, unit):
@@ -270,6 +293,15 @@ class TestSignAndVerify:
             session, key_id="uk_missing", payload={"a": 1}, signature="ab", signed_at=T0,
         )
         assert result == {"valid": False, "reason": "key_not_found"}
+
+    @pytest.mark.parametrize("bad_signed_at", [None, "not-a-date", 12345])
+    def test_verify_invalid_signed_at(self, session, unit, bad_signed_at):
+        key = svc.generate_key(session, unit.id, now=T0)
+        result = svc.verify_package(
+            session, key_id=key.key_id, payload={"a": 1}, signature="ab",
+            signed_at=bad_signed_at,
+        )
+        assert result == {"valid": False, "reason": "invalid_signed_at"}
 
     def test_verify_not_yet_valid(self, session, unit):
         key = svc.generate_key(session, unit.id, now=T0)

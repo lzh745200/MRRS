@@ -1,3 +1,25 @@
+## [1.19.17] - 2026-12-28 — 旧版备份兼容恢复与边界修复
+
+> 补丁版本：在严格限制入口权限的前提下恢复旧版覆盖恢复能力，修复旧备份格式兼容、单位密钥事务和导入告警合并问题。无新增迁移，单 head 仍为 `unit_key_001`。
+
+### Added
+
+- **旧版备份兼容恢复**：恢复 `/api/v1/system/backup/restore`、`/upload-restore` 作为旧版备份包兼容入口（仅默认空间本地超级管理员 + `X-Confirm-Password` 二次确认，保留维护窗口、密钥指纹校验与失败回滚；未传密码时自动尝试本机 `BACKUP_ENCRYPTION_KEY`；兼容旧库路径、无 `alembic_version`、无 PII 指纹旧包并标记 `pii_key_unverified`；上传 8MB 分块 + 10GB 上限，成功/失败统一清理临时文件并写 `system_restore` 审计）。「恢复为新空间」仍严格 fail-closed：不自动使用本机运行时密钥，无 `pii_key_secret` 的旧包仍拒绝。真实 1.19.11 schema 的备份可经旧入口迁移到当前 head，播种数据与上传附件不丢失。
+- **旧备份恢复 CLI**：新增 `scripts/restore_old_backup.py`（仅标准库，自动探测本机 8000–8010 端口，支持 `--file` / `--filename`、`--password`、`--backup-password`、`--allow-key-mismatch`、`--yes`），通过登录会话调用旧版覆盖恢复入口。
+- **文档与回归**：新增旧备份格式、旧入口 API、上传恢复和 CLI 回归测试；同步备份管理/部署/API/帮助文档与根因报告口径。`check_type_debt` 基线同步更新（mypy 69→66，broad_except 923→926，新增 3 处为旧入口兜底）。
+
+### Fixed
+
+- **旧入口空间边界**：两个旧版覆盖恢复入口在解析文件、读取服务前统一执行 `require_superuser` 与默认空间本地管理员校验；非默认空间及非本地上下文稳定返回 403，避免绕过新空间恢复边界。
+- **单位签名密钥一致性**：`generate_key`/`rotate_key` 统一在写私钥、写入新密钥后才将旧密钥置为 retired；轮换参数校验失败、私钥写盘失败或提交失败时旧密钥保持 active，不出现无可验签密钥的空档；`verify_package` 对外部传入的无效 `signed_at` 返回 `invalid_signed_at` 而非抛异常。
+- **导入告警保留**：`_attach_template_meta_warning` 在模板带/不带年度元数据的两种情况下都为顶层 `warnings` 合并业务告警，整包导入不再吞掉重复行等提示。
+- **测试与覆盖**：补齐旧入口、上传恢复、旧 schema 迁移、CLI 及安全边界的回归用例，并同步 `crud_smoke` 门禁与备份恢复 E2E 用例。
+
+### 验证
+
+- 本地后端 12 段全量 **17,590 passed、0 failed、0 skipped**（耗时 3,737s；语句 57,118 / 分支 14,856，覆盖率 **100%**）；前端 **365 文件 / 7,882 用例**、Electron **24 用例**全部通过；flake8 0、ESLint 0、vue-tsc 0、Bandit 无高危，类型债基线持平。
+- `run_gates.py --slow`：**52 PASS / 1 SKIP / 0 FAIL**；唯一 SKIP 为 `frozen_smoke`（本机未构建 PyInstaller 冻结包，按既有本地口径跳过）。
+
 ## [1.19.16] - 2026-12-28 — 管理员支持、单位签名密钥与状态卡加固
 
 > 补丁版本：落地 v1.19.15 之后的管理员支持能力 S0–S6 与单位签名密钥 P1，并补齐状态卡、错误提示、诊断导出与覆盖测试。

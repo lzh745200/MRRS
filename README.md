@@ -1,14 +1,21 @@
 # 帮扶管理信息系统
 
-> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.16
+> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.17
 
-![Version](https://img.shields.io/badge/version-1.19.16-blue)
+![Version](https://img.shields.io/badge/version-1.19.17-blue)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20ARM64-orange)
-![Tests](https://img.shields.io/badge/tests-25%2C440-brightgreen)
+![Tests](https://img.shields.io/badge/tests-25%2C496-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
 
-## 本版亮点（v1.19.16）
+## 本版亮点（v1.19.17）
+
+- 🔄 **旧版备份兼容恢复（严格限定入口）**：恢复 `/api/v1/system/backup/restore`、`/upload-restore` 作为旧版备份包兼容入口（仅默认空间本地超级管理员 + 二次确认，未传密码时回退本机运行时密钥，兼容旧库路径/无 `alembic_version`/无 PII 指纹并告警，统一清理临时文件并写 `system_restore` 审计）；「恢复为新空间」仍严格 fail-closed，不自动使用本机运行时密钥。
+- 🧰 **旧备份恢复 CLI**：新增 `scripts/restore_old_backup.py`，纯标准库自动探测本机后端，支持上传备份文件或按备份目录文件名调用旧版覆盖恢复入口，提供交互确认、备份密码与密钥不一致显式放行开关。
+- 🔐 **一致性与边界修复**：旧入口统一校验默认空间本地超级管理员；单位密钥轮换改为先备新密钥再原子切换；非法 `signed_at` 返回 `invalid_signed_at`；整包导入保留全部业务 warnings。
+- 🧪 后端 **17,590** 用例（本地 12 段全量通过，0 failed / 0 skipped；行+分支覆盖率 100%）、前端 **365 files / 7,882 tests**、Electron **24**；API 端点 **896**、路由模块 **55**、迁移 **84**（单 head `unit_key_001`）。详见 `CHANGELOG.md` 的 1.19.17 段与发布说明。
+
+## 历史亮点（v1.19.16）
 
 - 🩺 **管理员支持能力 S0–S6**：新增只读 `GET /api/v1/system/status-card`（9 项运行状态）、工作台状态卡与系统总览、诊断包导出加固、帮助中心第 31/32 篇、导入结果四段式提示、重复行/空行检测与 ErrorDialog 技术详情。
 - 🔐 **单位签名密钥（P1）**：新增 `unit_package_keys` 与迁移 `unit_key_001`，基层单位管理员可生成本单位密钥/轮换，中心管理员可查看/吊销；私钥只落本机密钥文件，吊销与验签限定本单位。
@@ -38,7 +45,7 @@
 - 🛡 **密钥自动接管收紧来源认证**：只有本机签名绑定（`installation_id` + HMAC-SHA256）且 zip 完整性校验通过的备份包，才会在恢复时自动接管本机 PII / Fernet 密钥；跨机、伪造或被篡改的包一律拒绝自动接管，本机密钥不会被替换。
 - 🔎 **恢复前只读预检**：仅本地超管或持有效预授权的账号可调用，只返回「备份可用 / 是否加密 / PII 密钥是否有效」三个布尔提示，不接收口令、不写库、不建作业、不记录口令或比对结果。
 - 🧯 **失败回滚兜底**：恢复补偿与失败收尾的审计写入改为 best-effort，审计通道故障不再让作业卡住或留下半成品空间；复制暂存失败自动清理暂存目录。
-- 📝 **文案与引导统一**：旧覆盖式恢复两个 403 入口提示统一；恢复页须知与登录后首用引导明确跨机无密钥旧包不承诺解密，备份步骤指向「数据空间 → 恢复为新空间」。
+- 📝 **文案与引导统一**：旧覆盖式恢复两个 403 入口（后续版本已恢复为旧版备份包兼容入口）；恢复页须知与登录后首用引导明确跨机无密钥旧包不承诺解密，备份步骤指向「数据空间 → 恢复为新空间」。
 - 🧪 后端 **17,131** / 前端 **355 files / 7,795 tests** / Electron **24** 全绿；静态门禁全部通过。详见 `CHANGELOG.md` 的 1.19.13 段与发布说明。
 
 ## 历史亮点（v1.19.12）
@@ -46,7 +53,7 @@
 - 🗂 **多数据空间与独立部署**：控制面统一管理数据空间，业务库、上传目录、导出与密钥按空间隔离；
   可在同一台电脑上以「恢复为新数据空间」保留多个彼此隔离的数据空间并切换登录，也可只使用一个
   独立数据空间（纯单机版）。旧数据空间与默认空间保持兼容。
-- 🛡 **恢复不再覆盖当前数据空间**：旧「上传备份并恢复」入口统一 403 并审计留痕；备份只能恢复为
+- 🛡 **恢复不再覆盖当前数据空间**：旧「上传备份并恢复」入口在本版统一 403 并审计留痕（后续版本已恢复为旧版备份包兼容入口）；默认只能恢复为
   **新数据空间**，需默认空间本地超级管理员发起、预授权或复核批准；恢复所得超级管理员为
   **影子账号**（仅标记与审批，不可登录），由本地超级管理员复核启用。异常备份不入正式目录，
   失败隔离并保留原空间，密钥责任边界与 PII 可读性单独校验。
@@ -490,7 +497,7 @@
 
 | 指标 | 结果 |
 |------|------|
-| 后端测试 | **17,534 用例**, 0 skipped（本地 12 段全量；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
+| 后端测试 | **17,590 用例**（本地 12 段全量，0 skipped；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
 | 前端测试 | **7,882 passed**（365 个 `.test.ts`），0 失败 |
 | 后端覆盖率 | **100%**（可覆盖集口径，门禁 `backend/.coveragerc` fail_under=100） |
 | 分支覆盖 | **100%**（`.coveragerc` `branch=True` 严格门禁 + 棘轮基线 100.0） |
@@ -511,9 +518,9 @@
 | 深审台账 | OCR 2026-09-17 全量审查的 358 条 critical/high 已逐条复核（LIVE 337 条），本轮处置与遗留见 `deliverables/ocr-findings-ledger-2026-09-30.md` |
 | 真实 HTTP 探测 | 11 个探针脚本（`backend/tests/probe/`，覆盖认证/帮扶村/学校/经费/项目/政策/组织/报表/备份/审批/数据包），**与运行时刻/时区无关**（v1.12.11 起 `probe_r10` 的 `next_send_at` 断言按本地语义解析带偏移的 ISO） |
 
-> **本次全量验证**: 2026-12-28（v1.19.16 发布前复检）— 后端 **17,534** 用例（本地 12 段等价，0 skipped）、
+> **本次全量验证**: 2026-12-28（v1.19.17 发布前复检）— 后端 **17,590** 用例（本地 12 段等价，0 skipped）、
 > 前端 **365 个 `.test.ts` / 7,882 用例**、
-> Electron 外壳 **24 用例**；质量门禁脚本全绿。
+> Electron 外壳 **24 用例**；质量门禁脚本全绿（`run_gates.py --slow`：52 PASS / 1 SKIP / 0 FAIL；唯一 SKIP 为本地未构建冻结包的 `frozen_smoke`）。
 > 覆盖率门禁：后端行+分支 **100%**、前端 12 组 glob 阈值 **100%**（CI 实测，精确分母以 CI 报告为准）。
 > flake8 app 0 / vue-tsc 0 / 源码 eslint 0；Alembic 单 head；
 > 三层对齐、菜单对齐、同步覆盖率、零断言棘轮、迁移自证等门禁全绿。
@@ -601,11 +608,11 @@ cd frontend && npm install && npm run dev
 
 | 测试类型 | 工具 | 数量 | 覆盖范围 |
 |---------|------|------|---------|
-| 后端测试（全量） | pytest | 17,534（0 skipped；行/分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
+| 后端测试（全量） | pytest | 17,590（0 skipped；行+分支覆盖率 100%） | API/Service/Core/Model/Utils 全覆盖 |
 | 后端集成测试 | pytest | 8 套 | Auth/Users/Policies/Search/Audit/API |
 | 后端安全测试 | pytest | 3 套 | Data Isolation/Audit/Retry |
 | 前端单元测试 | Vitest | 7,882（365 文件） | API/Store/Component/Composable/Utils |
-| E2E 测试 | Playwright | 154+ 流程（17 个 spec） | Login/Dashboard/Projects/Approval/Funds/导航正确性/响应时间 |
+| E2E 测试 | Playwright | 154+ 流程（18 个 spec） | Login/Dashboard/Projects/Approval/Funds/导航正确性/响应时间 |
 | 视觉回归 | Playwright | 44 个关键页面（DOM 结构快照，非像素；含 26 个 tab 与 4 个表单） | 工作台/帮扶村/项目/经费/一户一档/影像库/消费帮扶/系统管理/数据校验/大屏 等 |
 | UI Token 契约 | Vitest | `tests/unit/ui/ui-tokens.test.ts` | 主题 3 套/字号缩放/密度/高对比/简化/大屏字号档/全局类 |
 | 性能测试 | Locust | 配置可用 | 负载测试 |
@@ -685,14 +692,14 @@ npm run verify:installer             # 必跑：校验安装包真的带 7z 载�
 ## 项目结构
 
 ```
-├── backend/app/              # 后端（FastAPI，376 个 py / 12 万+ 行）
-│   ├── api/v1/               # API 接口层（52 个路由模块文件 + 5 子包；845 个端点）
+├── backend/app/              # 后端（FastAPI，446 个 py / 12 万+ 行）
+│   ├── api/v1/               # API 接口层（55 个路由模块文件 + 5 子包；896 个端点）
 │   ├── core/                 # 核心：config, security, database, transaction, cache, maintenance(维护闸门)
-│   ├── models/               # SQLAlchemy 数据模型（64 个文件 / 124 张表，含 W22 新增 household/media/consumption）
-│   ├── services/             # 业务逻辑层（107 个服务文件 / 5 个子包，含 ocr_service / household_service / media_service）
+│   ├── models/               # SQLAlchemy 数据模型（69 个文件 / 127 张业务表（含新建 5 张）+ 9 张控制面表）
+│   ├── services/             # 业务逻辑层（135 个服务文件 = 顶层 121 + 5 个子包 14，含 ocr_service / household_service / media_service）
 │   ├── middleware/           # CSRF, 审计, 请求日志, 指标, maintenance_gate(写请求闸门)
 │   └── startup/              # 启动钩子（种子/监控/恢复/环境自检 + 组织树自愈）
-├── frontend/src/             # 前端（Vue 3 + TypeScript，330+ 个源文件：144 个页面 .vue / 32 个组件 .vue / 60 个 API 模块）
+├── frontend/src/             # 前端（Vue 3 + TypeScript，376 个源文件：159 个页面 .vue / 36 个组件 .vue / 63 个 API 模块）
 │   ├── views/                # 页面视图（含 system/console 6 聚合页、households 一户一档、media 影像库、consumption 消费帮扶）
 │   ├── components/           # 通用 + 业务组件（common/ 6 个通用组件、nav/ 菜单搜索、settings/ 外观设置）
 │   ├── composables/          # 组合式函数（useUiPrefs 显示偏好、useRecentMenus / useMenuFavorites）

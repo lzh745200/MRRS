@@ -106,7 +106,10 @@ ERROR_MESSAGES: dict[str, str] = {
     "BACKUP_ZIP_UNSAFE": "备份包包含不安全的路径或文件类型，已拒绝恢复",
     "BACKUP_TOO_LARGE": "备份包解压后体积超出限制，已拒绝恢复",
     "BACKUP_INCOMPLETE": "备份包不完整，未找到数据库文件",
-    "BACKUP_ENCRYPTED": "备份文件已加密，请提供备份解密密码",
+    "BACKUP_ENCRYPTED": (
+        "备份文件已加密，请提供备份解密密码（恢复为新空间不会自动使用本机平台密钥；"
+        "本机自动/手动生成的加密备份请填写创建时设置的密码，或改用旧版覆盖恢复入口）"
+    ),
     "BACKUP_PASSWORD_INVALID": "备份解密失败，请检查解密密码或备份文件是否损坏",
     "BACKUP_INTEGRITY_FAILED": "备份数据库完整性校验失败，无法恢复",
     "BACKUP_AUDIT_CHAIN_BROKEN": four_part(

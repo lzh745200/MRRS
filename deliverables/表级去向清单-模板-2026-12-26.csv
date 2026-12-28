@@ -128,4 +128,4 @@
 127,report_packages,-,P1 待建（上报包/版本/幂等）,data_packages 迁移,长期,package_id 唯一；sha256/signature,,,P1 待建；未实现，不得写成现成能力
 128,report_receipts,-,P1 待建（幂等回执）,data_reports 迁移,长期,package_id 唯一,,,P1 待建；未实现，不得写成现成能力
 129,audit_logs_v2,-,已建（只追加哈希链/无 PATCH/DELETE）,—,≥3 年,只追加哈希链；UPDATE/DELETE 触发器；无 PATCH/DELETE 接口,,,已建：迁移 audit_v2_001；AuditLogger 同会话双写镜像；P1 承接停写旧表后的归档策略
-130,unit_package_keys,-,P1 待建（密钥生命周期）,—,长期,纳入备份/恢复对账,,,P1 待建；字段口径待评审；须纳入备份/恢复对账
+130,unit_package_keys,-,已建（密钥生命周期；迁移 unit_key_001）,—,长期,unit_id/key_id/public_key/fingerprint/status/not_before/expires_at/revoked_at,,,P1 已建：Ed25519 公钥 + 生命周期（active/retired/revoked）；私钥只在本机 runtime_secrets.json，不入库不入备份；验签按「签名时间 + 当时有效密钥指纹」，吊销不追溯历史包；纳入备份/恢复对账

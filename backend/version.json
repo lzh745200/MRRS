@@ -1,8 +1,8 @@
 {
-  "version": "1.19.16",
+  "version": "1.19.17",
   "build": "20261228",
   "release_date": "2026-12-28",
-  "description": "管理员支持、单位签名密钥与状态卡加固",
+  "description": "旧版备份兼容恢复与边界修复",
   "features": [
     "新主体单位边界：新增 units/unit_legacy_map/unit_grants 与迁移 unit_001，/center/units 与 /unit/me 接口及中心/基层单位独立页；users 新增可空 principal_type/unit_id 字段。",
     "兼容边界 403 门禁：新主体访问未迁移 legacy 路由一律 403 并写审计，is_admin 与旧角色不构成旁路；旧账号行为不变。",

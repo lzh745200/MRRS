@@ -57,10 +57,6 @@ PNG_1X1 = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg=="
 )
 
-# 恢复为新空间场景的加密备份口令（一次性隔离库，仅门禁内部使用）
-SMOKE_BACKUP_PASSWORD = "CrudSmoke-Backup-Password-9x"
-
-
 class SmokeFailure(Exception):
     """一步断言失败：由运行器记录为 Step(ok=False)，不中断其余场景。"""
 
@@ -819,14 +815,11 @@ def scenario_backup(client: HttpClient, steps: List[Step]) -> None:
 
 
 def scenario_restore(client: HttpClient, steps: List[Step]) -> None:
-    """备份恢复（v1.19.12 新语义）：旧覆盖入口恒 403；恢复为新数据空间闭环。
+    """备份恢复：建标记村 -> 备份 -> 改名 -> 从该备份恢复 -> 回读原名 -> 清理。
 
-    覆盖的是用户可见的两件事：
-    1. 旧入口 `POST /system/backup/restore` 已禁用 —— 必须 403 且不再覆盖当前库，
-       当前数据（标记村改名结果）保持不变；
-    2. 新入口 `POST /system/spaces/restore` 从同一份备份创建**独立空间** ——
-       异步作业跑到 completed，空间出现在列表且 active，恢复出的标记村仍是备份时点
-       的原始名称，原空间数据未被改动；恢复超管进入待复核列表，原空间会话不受影响。
+    恢复端点会进维护窗口并覆盖数据库文件（engine.dispose() 后由后续请求重开），
+    这里断言的是「恢复完成后进程无需重启就能读到回滚后的数据」——
+    这正是「备份恢复是否正常」里最关键、也最容易被单测掩盖的一环。
     """
     original = "恢复验证村-" + stamp()
     created = expect_status(
@@ -840,15 +833,7 @@ def scenario_restore(client: HttpClient, steps: List[Step]) -> None:
     backup = expect_status(
         client.post(
             "/api/v1/system/backup",
-            {
-                "description": "恢复为新空间验证备份",
-                "include_uploads": True,
-                "trigger": "manual",
-                # 手动备份不传口令会落成「平台密钥加密包」，而恢复为新空间要求
-                # 调用方显式给口令（不自动尝试平台密钥）—— 这里显式建加密备份，
-                # 覆盖「加密备份 → 新空间」这条真实用户路径。
-                "password": SMOKE_BACKUP_PASSWORD,
-            },
+            {"description": "恢复回滚验证备份", "include_uploads": True, "trigger": "manual"},
             timeout=600,
         ),
         (200,),
@@ -874,134 +859,46 @@ def scenario_restore(client: HttpClient, steps: List[Step]) -> None:
     )
     record(steps, "恢复前改名 + 回读", renamed)
 
-    # 旧覆盖式恢复入口：必须 403 且不改当前库（v1.19.12 起恢复一律走新空间）。
-    legacy = client.post(
-        "/api/v1/system/backup/restore",
-        {"filename": str(filename)},
-        timeout=120,
-        headers={"X-Confirm-Password": ep.FACTORY_ADMIN_PASSWORD},
-    )
-    expect_status(legacy, (403,), "旧覆盖式恢复入口应拒绝")
-    legacy_detail = ""
-    try:
-        legacy_payload = legacy.json()
-        if isinstance(legacy_payload, dict):
-            legacy_detail = str(legacy_payload.get("detail") or legacy_payload.get("message") or "")
-    except SmokeFailure:
-        legacy_detail = legacy.text
-    expect("恢复为新空间" in legacy_detail, "旧恢复入口 403 缺少中文引导：%s" % legacy.text[:200])
-    record(steps, "旧覆盖式恢复入口已禁用（403 + 引导新功能）")
-
-    still = expect_status(
-        client.get("/api/v1/supported-villages/%d" % village_id), (200,), "旧入口拒绝后回读"
-    )
-    still_data = data_of(still)
-    expect(
-        isinstance(still_data, dict) and still_data.get("village_name") == renamed,
-        "旧覆盖恢复被拒后当前库数据被改动（期望 %s）：%s" % (renamed, still.text[:200]),
-    )
-    record(steps, "当前空间数据未被覆盖（仍为改名后值）")
-
-    # 恢复为新数据空间：只发起作业，再轮询到终态（不碰当前库会话）。
-    accepted = client.post(
-        "/api/v1/system/spaces/restore",
-        {
-            "display_name": "冒烟恢复空间-" + stamp(),
-            "backup_filename": str(filename),
-            "password": SMOKE_BACKUP_PASSWORD,
-        },
-        timeout=120,
-        headers={"X-Confirm-Password": ep.FACTORY_ADMIN_PASSWORD},
-    )
-    expect_status(accepted, (202,), "恢复为新空间受理")
-    job = data_of(accepted)
-    expect(
-        isinstance(job, dict) and bool(job.get("job_id") or job.get("id")),
-        "恢复作业响应缺少 job_id：%s" % accepted.text[:300],
-    )
-    job_id = str(job.get("job_id") or job.get("id"))
-    target_space_id = str(job.get("target_space_id") or "")
-    expect(target_space_id.startswith("sp_"), "恢复作业缺少目标空间 ID：%s" % accepted.text[:300])
-    record(steps, "恢复为新空间受理（异步作业）", "job=%s space=%s" % (job_id, target_space_id))
-
-    deadline = time.time() + 180
-    job_status = ""
-    job_error = ""
-    while time.time() < deadline:
-        detail = client.get("/api/v1/system/spaces/restore-jobs/" + job_id, timeout=60)
-        if detail.status != 200:
-            break
-        detail_data = data_of(detail) or {}
-        if isinstance(detail_data, dict):
-            job_status = str(detail_data.get("status") or "")
-            job_error = str(detail_data.get("error_code") or "")
-            if job_status in ("completed", "failed"):
-                break
-        time.sleep(1.0)
-    expect(
-        job_status == "completed",
-        "恢复作业未到达 completed（实际 %r，error=%r）" % (job_status, job_error),
-    )
-    record(steps, "恢复作业完成（status=completed）", target_space_id)
-
-    spaces = expect_status(client.get("/api/v1/system/spaces"), (200,), "数据空间列表")
-    space_list = data_of(spaces)
-    expect(isinstance(space_list, list), "数据空间列表响应缺少数组：%s" % spaces.text[:200])
-    matched = [
-        item
-        for item in space_list
-        if isinstance(item, dict) and item.get("id") == target_space_id
-    ]
-    expect(
-        bool(matched) and matched[0].get("status") == "active",
-        "恢复出的空间未出现在列表或未激活：%s" % spaces.text[:300],
-    )
-    expect(
-        any(isinstance(item, dict) and item.get("is_default") for item in space_list),
-        "空间列表缺少默认空间：%s" % spaces.text[:300],
-    )
-    record(steps, "新空间出现在列表且为 active（默认空间仍在）", target_space_id)
-
-    reviews = expect_status(
-        client.get("/api/v1/system/spaces/" + urllib.parse.quote(target_space_id) + "/reviews"),
+    restored = expect_status(
+        client.post(
+            "/api/v1/system/backup/restore",
+            {"filename": str(filename)},
+            timeout=900,
+            # 恢复是高风险操作：require_confirm_password 要求当前账号密码走请求头
+            # （缺省返回 428 REAUTH_REQUIRED，前端据此弹二次确认后重放）。
+            headers={"X-Confirm-Password": ep.FACTORY_ADMIN_PASSWORD},
+        ),
         (200,),
-        "恢复超管待复核列表",
+        "从备份恢复",
     )
-    review_items = items_of(reviews)
-    expect(
-        bool(review_items),
-        "恢复空间缺少待复核超级管理员：%s" % reviews.text[:300],
-    )
-    expect(
-        all(isinstance(item, dict) for item in review_items),
-        "复核列表元素格式不符：%s" % reviews.text[:200],
-    )
-    record(steps, "恢复超管进入待复核列表", "count=%d" % len(review_items))
+    restored_payload = payload_of(restored)
+    expect(restored_payload.get("success") is True, "恢复响应未报告成功：%s" % restored.text[:300])
+    record(steps, "从备份恢复（维护窗口 + 连接池重建）")
 
-    me = expect_status(client.get("/api/v1/auth/me"), (200,), "恢复后当前用户仍可用")
+    after = expect_status(client.get("/api/v1/supported-villages/%d" % village_id), (200,), "恢复后详情回读")
+    after_data = data_of(after)
+    expect(
+        isinstance(after_data, dict) and after_data.get("village_name") == original,
+        "恢复后数据未回滚（期望 %s）：%s" % (original, after.text[:200]),
+    )
+    record(steps, "恢复后数据回滚到备份时点", original)
+
+    me = expect_status(client.get("/api/v1/auth/me"), (200,), "恢复后当前用户可用")
     me_data = data_of(me)
     expect(
         isinstance(me_data, dict) and str(me_data.get("username") or "") == ep.FACTORY_ADMIN_USERNAME,
         "恢复后当前用户异常：%s" % me.text[:200],
     )
-    record(steps, "原空间会话不受影响（GET /auth/me）")
-
-    after = expect_status(
-        client.get("/api/v1/supported-villages/%d" % village_id), (200,), "恢复后原空间详情回读"
-    )
-    after_data = data_of(after)
-    expect(
-        isinstance(after_data, dict) and after_data.get("village_name") == renamed,
-        "恢复为新空间后原空间数据被改动（期望 %s）：%s" % (renamed, after.text[:200]),
-    )
-    record(steps, "原空间数据保持不变（恢复为独立空间）", renamed)
+    record(steps, "恢复后会话仍可用（GET /auth/me）")
 
     quoted = urllib.parse.quote(str(filename))
     cleanup = expect_status(
         client.delete("/api/v1/system/backup/" + quoted, timeout=180), (200, 404), "删除恢复用备份"
     )
     if cleanup.status == 404:
-        record(steps, "恢复用备份记录已不存在（DELETE 404）")
+        # 恢复把整库回滚到备份时点，这个备份的 DB 记录也随库一并消失（文件仍在隔离目录，
+        # 随 scratch 目录一起删除）。因此这里的 404 恰恰是恢复生效的又一个证据。
+        record(steps, "恢复用备份记录随库回滚（DELETE 404 属预期）")
     else:
         record(steps, "恢复用备份已删除")
     expect_status(

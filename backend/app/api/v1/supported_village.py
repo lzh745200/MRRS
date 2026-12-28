@@ -1948,17 +1948,24 @@ def _assert_template_matches(
 
 
 def _attach_template_meta_warning(data: Dict[str, Any], result: Dict[str, Any], has_meta: bool) -> None:
-    """无元数据旧模板：兼容放行但给出告警（C2：告警不阻断）。"""
-    if has_meta:
-        return
-    data["template_meta_missing"] = True
-    data["warnings"] = [
-        {
-            "code": "TEMPLATE_META_MISSING",
-            "row": None,
-            "message": "这份文件没有年度标记，无法确认是否本年度模板，请核对列是否齐全",
-        }
-    ] + list(result.get("warnings") or [])
+    """合并业务告警；无元数据旧模板另加模板提示（C2：兼容放行但告警不阻断）。
+
+    重复行等业务告警无论模板是否带元数据都要保留在顶层 ``warnings``，
+    避免整包导入（import-all）在正常模板下吞掉告警。
+    """
+    warnings: List[Dict[str, Any]] = list(result.get("warnings") or [])
+    if not has_meta:
+        data["template_meta_missing"] = True
+        warnings.insert(
+            0,
+            {
+                "code": "TEMPLATE_META_MISSING",
+                "row": None,
+                "message": "这份文件没有年度标记，无法确认是否本年度模板，请核对列是否齐全",
+            },
+        )
+    if warnings:
+        data["warnings"] = warnings
 
 
 def _select_section_sheet(wb: Any, section_key: str):

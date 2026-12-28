@@ -5554,4 +5554,34 @@ VERSION_HISTORY_DATA = [
             ),
         ],
     },
+    {
+        "version": "1.19.17",
+        "date": "2026-12-28",
+        "description": "旧版备份兼容恢复与边界修复",
+        "features": [
+            (
+                "旧版备份兼容恢复：恢复 /api/v1/system/backup/restore、/upload-restore 作为旧版备份包兼容入口（仅默认空间本地超级管理员 + X-Confirm"
+                "-Password 二次确认，保留维护窗口、密钥指纹校验与失败回滚；未传密码时自动尝试本机 BACKUP_ENCRYPTION_KEY；兼容旧库路径、无 alembic_version、无"
+                " PII 指纹旧包并标记 pii_key_unverified；"
+            ),
+            (
+                "旧备份恢复 CLI：新增 scripts/restore_old_backup.py（仅标准库，自动探测本机 8000–8010 端口，支持 --file / --filename、--p"
+                "assword、--backup-password、--allow-key-mismatch、--yes），通过登录会话调用旧版覆盖恢复入口。"
+            ),
+            (
+                "文档与回归：新增旧备份格式、旧入口 API、上传恢复和 CLI 回归测试；同步备份管理/部署/API/帮助文档与根因报告口径。check_type_debt 基线同步更新（mypy 69→"
+                "66，broad_except 923→926，新增 3 处为旧入口兜底）。"
+            ),
+            (
+                "旧入口空间边界：两个旧版覆盖恢复入口在解析文件、读取服务前统一执行 require_superuser 与默认空间本地管理员校验；非默认空间及非本地上下文稳定返回 403，避免绕过新空间恢"
+                "复边界。"
+            ),
+            (
+                "单位签名密钥一致性：generate_key/rotate_key 统一在写私钥、写入新密钥后才将旧密钥置为 retired；轮换参数校验失败、私钥写盘失败或提交失败时旧密钥保持 acti"
+                "ve，不出现无可验签密钥的空档；verify_package 对外部传入的无效 signed_at 返回 invalid_signed_at 而非抛异常。"
+            ),
+            "导入告警保留：_attach_template_meta_warning 在模板带/不带年度元数据的两种情况下都为顶层 warnings 合并业务告警，整包导入不再吞掉重复行等提示。",
+            "测试与覆盖：补齐旧入口、上传恢复、旧 schema 迁移、CLI 及安全边界的回归用例，并同步 crud_smoke 门禁与备份恢复 E2E 用例。",
+        ],
+    },
 ]
