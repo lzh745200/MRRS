@@ -52,6 +52,26 @@ echo "[2/8] 创建数据目录..."
 mkdir -p "${DATA_DIR}"/{database,uploads,exports,cache,backups}
 mkdir -p "${LOG_DIR}"
 
+# 离线地图瓦片可写仓：DEB 把预置瓦片装在只读的 INSTALL_DIR，运行用户不能向
+# 那里导入；复制到 DATA_DIR/map-tiles，kylin.env 把 MAP_TILES_DIR 指向它。
+# 同版本重装/重启不再覆盖用户导入的瓦片；升级到新版本时重新同步内置瓦片
+# （同名内置文件更新，用户额外导入的文件保留）。标记文件与 Electron 用户目录
+# 种子同步共用同一文件名约定。
+TILE_SRC="${INSTALL_DIR}/backend/_internal/resources/map-tiles"
+TILE_DIR="${DATA_DIR}/map-tiles"
+TILE_SEED_VERSION="$(dpkg-query -W -f='${Version}' "${APP_NAME}" 2>/dev/null || true)"
+if [ -z "${TILE_SEED_VERSION}" ]; then
+    TILE_SEED_VERSION="install-$(date +%s)"
+fi
+if [ -d "${TILE_SRC}" ]; then
+    if bash "${INSTALL_DIR}/scripts/sync-map-tiles.sh" \
+            "${TILE_SRC}" "${TILE_DIR}" "${TILE_SEED_VERSION}"; then
+        echo "  离线瓦片可写目录已就绪: ${TILE_DIR}"
+    else
+        echo "  警告: 离线瓦片初始化失败，地图瓦片导入将不可用"
+    fi
+fi
+
 # 如果数据库目录为空且存在初始数据库，复制过去
 if [ ! -f "${DATA_DIR}/database/rural_revitalization.db" ]; then
     if [ -f "${INSTALL_DIR}/backend/database/rural_revitalization.db" ]; then

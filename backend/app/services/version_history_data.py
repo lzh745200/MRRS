@@ -5589,4 +5589,29 @@ VERSION_HISTORY_DATA = [
             ),
         ],
     },
+    {
+        "version": "1.19.18",
+        "date": "2026-12-29",
+        "description": "麒麟安装后地图瓦片写入目录修复",
+        "features": [
+            (
+                "地图瓦片导入根因修复：两类麒麟安装包原先将预置瓦片放在 root 所有的 /opt/.../resources/map-tiles，Electron/standalone 均把它直接作为 "
+                "MAP_TILES_DIR（或未设置时回退到同一路径）。普通用户/服务用户导入时 _write_tile 触发 PermissionError，最终显示「瓦片包写入失败，请检查瓦片目录写入"
+                "权限或磁盘空间」。"
+            ),
+            (
+                "Electron DEB：新增 electron/tiles-store.js；打包态 MAP_TILES_DIR 指向 userData/map-tiles，首次启动或升级时从 reso"
+                "urces/map-tiles 复制种子到可写仓并写入 .bundled-tiles-version，同版本不重复覆盖用户瓦片，新版本覆盖同名内置瓦片并保留用户额外文件；显式 MAP_TI"
+                "LES_DIR 优先，不自动复制。"
+            ),
+            (
+                "麒麟 standalone DEB：kylin.env 的 MAP_TILES_DIR 指向 /var/lib/assistance-management-system/map-tiles"
+                "；postinst 在 chown 数据目录前调用新增的 sync-map-tiles.sh 播种（同步脚本随 Dockerfile 打入并赋可执行权限）；"
+            ),
+            (
+                "回归与文档：新增 electron/tests/tiles-store.test.js 和 backend/tests/unit/test_offline_map_tiles_writab"
+                "le.py，覆盖路径解析/显式覆盖/首次播种/同版本不覆盖/新版本刷新/用户额外文件保留/只读种子不变，以及 kylin.env、postinst 顺序、直启回退、脚本文法与权限；"
+            ),
+        ],
+    },
 ]

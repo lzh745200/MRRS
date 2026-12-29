@@ -9,6 +9,7 @@ const fs = require('fs');
 // M50/M49：路径白名单与分块读取收口到可独立测试的模块（主进程与 worker 共用）
 const { isPathAllowed } = require('./path-guard');
 const { readFileChunk } = require('./file-chunk');
+const { resolveTilesLayout, syncBundledTiles } = require('./tiles-store');
 
 // ─── 全局变量 ───
 let mainWindow = null;
@@ -104,21 +105,21 @@ function getFrontendPath() {
 }
 
 /**
- * 离线瓦片仓目录（F 区：安装包预置瓦片 + 离线导入）。
+ * 离线瓦片仓布局（F 区：安装包预置瓦片 + 离线导入）。
  *
- * 打包态用 extraResources 复制到 <resources>/map-tiles 的预置瓦片；
- * 开发态（app 未打包，process.resourcesPath 指向 Electron 自带 resources）
- * 回退到仓库根 resources/map-tiles。两者都用 existsSync 守卫，避免把不存在的
- * 路径注入后端（后端 MAP_TILES_DIR 是"环境变量优先、不校验存在性"的语义）。
+ * 打包态写入 Electron userData/map-tiles（普通用户可写），<resources>/map-tiles
+ * 只作为内置种子；否则在 /opt/... 或 Program Files 的只读安装目录里导入会 500。
+ * 运维显式 MAP_TILES_DIR 时完全尊重其选择（不自动种子）；开发态继续使用
+ * 仓库根 resources/map-tiles。具体同步语义见 tiles-store.js。
  */
-function getTilesDir() {
-  const packagedTiles = path.join(process.resourcesPath, 'map-tiles');
-  try {
-    if (app.isPackaged && fs.existsSync(packagedTiles)) return packagedTiles;
-  } catch (_) {}
-  const devTiles = path.join(__dirname, '..', 'resources', 'map-tiles');
-  if (fs.existsSync(devTiles)) return devTiles;
-  return packagedTiles;
+function getTilesLayout() {
+  return resolveTilesLayout({
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    appRoot: path.join(__dirname, '..'),
+    userDataPath: getUserDataPath(),
+    envTilesDir: process.env.MAP_TILES_DIR,
+  });
 }
 
 function getIconPath() {
@@ -466,6 +467,20 @@ async function startBackend(stderrCapture = null, isFirstStart = false) {
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
   });
 
+  const tilesLayout = getTilesLayout();
+  console.log(`[Tiles] 地图瓦片目录: ${tilesLayout.dir}`);
+  writeDiagnosticLog(`地图瓦片目录: ${tilesLayout.dir}`);
+  try {
+    const tileSeed = syncBundledTiles(tilesLayout, appVersion);
+    if (tileSeed.copied) {
+      console.log('[Tiles] 已将安装包内置离线瓦片同步到用户可写目录');
+      writeDiagnosticLog(`瓦片仓已初始化: ${tileSeed.reason}`);
+    }
+  } catch (err) {
+    console.warn('[Tiles] 初始化用户可写瓦片目录失败:', err.message);
+    writeDiagnosticLog(`瓦片仓初始化失败: ${err.message}`);
+  }
+
   const env = {
     ...process.env,
     DATABASE_URL: `sqlite:///${dbPath}`,
@@ -476,7 +491,7 @@ async function startBackend(stderrCapture = null, isFirstStart = false) {
     CACHE_DIR: cacheDir,
     EXPORT_DIR: exportsDir,
     FRONTEND_DIST_PATH: getFrontendPath(),
-    MAP_TILES_DIR: process.env.MAP_TILES_DIR || getTilesDir(),
+    MAP_TILES_DIR: tilesLayout.dir,
     ENVIRONMENT: 'production',
     PROJECT_VERSION: appVersion,
     INTERNAL_BACKUP_KEY,

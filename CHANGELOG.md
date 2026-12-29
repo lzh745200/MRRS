@@ -1,3 +1,18 @@
+## [1.19.18] - 2026-12-29 — 麒麟安装后地图瓦片写入目录修复
+
+> 补丁版本：修复 Electron DEB 与麒麟 standalone DEB 安装后地图瓦片导入写入只读安装目录导致的 500 错误。无新增迁移（单 head 仍为 `unit_key_001`），无新增 API 端点。
+
+### Fixed
+
+- **地图瓦片导入根因修复**：两类麒麟安装包原先将预置瓦片放在 root 所有的 `/opt/.../resources/map-tiles`，Electron/standalone 均把它直接作为 `MAP_TILES_DIR`（或未设置时回退到同一路径）。普通用户/服务用户导入时 `_write_tile` 触发 `PermissionError`，最终显示「瓦片包写入失败，请检查瓦片目录写入权限或磁盘空间」。现安装目录仅作只读种子，运行仓改为用户可写目录。
+- **Electron DEB**：新增 `electron/tiles-store.js`；打包态 `MAP_TILES_DIR` 指向 `userData/map-tiles`，首次启动或升级时从 `resources/map-tiles` 复制种子到可写仓并写入 `.bundled-tiles-version`，同版本不重复覆盖用户瓦片，新版本覆盖同名内置瓦片并保留用户额外文件；显式 `MAP_TILES_DIR` 优先，不自动复制。启动时输出瓦片目录诊断日志；开发态继续读取仓库 `resources/map-tiles`。
+- **麒麟 standalone DEB**：`kylin.env` 的 `MAP_TILES_DIR` 指向 `/var/lib/assistance-management-system/map-tiles`；`postinst` 在 `chown` 数据目录前调用新增的 `sync-map-tiles.sh` 播种（同步脚本随 Dockerfile 打入并赋可执行权限）；`start-kylin.sh` 的直启回退也导出可写 `MAP_TILES_DIR` 并在缺少 `MANIFEST.json` 时播种；`verify_deb_smoke.sh` 增加部署契约断言。
+- **回归与文档**：新增 `electron/tests/tiles-store.test.js` 和 `backend/tests/unit/test_offline_map_tiles_writable.py`，覆盖路径解析/显式覆盖/首次播种/同版本不覆盖/新版本刷新/用户额外文件保留/只读种子不变，以及 `kylin.env`、`postinst` 顺序、直启回退、脚本文法与权限；同步 `docs/04-部署文档/07-离线地图瓦片说明.md`、系统管理用户手册及部署校验脚本。
+
+### 验证
+
+- 新增定向回归：后端 `test_offline_map_tiles_writable.py` **7 passed**；Electron 瓦片存储测试 **9 项通过**，`npm run test:electron` **25 项通过**。后端 12 段全量首轮 seg01–11 通过、seg12 发现新增测试未显式指定 `subprocess.run(encoding=...)` 违反 `subprocess_encoding` 门禁（已补 `encoding="utf-8", errors="replace"` 并重跑 seg12 **3,605 passed**），合计 **17,597 passed、0 failed**；前端 **365 文件 / 7,882 用例**通过，行+分支覆盖率 **100%**；快速门禁 **45 PASS**、慢门禁 **52 PASS / 1 SKIP / 0 FAIL**（SKIP 为无本机冻结包的 `frozen_smoke`）。验收与发布回执见 `docs/03-开发文档/09-审计报告/2026-12-29-v1.19.18麒麟地图瓦片导入修复验收报告.md`。
+
 ## [1.19.17] - 2026-12-28 — 旧版备份兼容恢复与边界修复
 
 > 补丁版本：在严格限制入口权限的前提下恢复旧版覆盖恢复能力，修复旧备份格式兼容、单位密钥事务和导入告警合并问题。无新增迁移，单 head 仍为 `unit_key_001`。

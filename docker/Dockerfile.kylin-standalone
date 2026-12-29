@@ -275,7 +275,7 @@ RUN apt-get update -o Acquire::Check-Valid-Until=false && apt-get install -y --n
     fakeroot \
     && rm -rf /var/lib/apt/lists/*
 
-ARG VERSION=1.19.17
+ARG VERSION=1.19.18
 WORKDIR /package
 
 # 创建目录结构
@@ -305,6 +305,7 @@ COPY --from=backend-builder /build/dist/assistance-management-backend/ ./opt/ass
 # 复制部署配置
 COPY deploy/kylin/config/kylin.env ./opt/assistance-management-system/config/
 COPY deploy/kylin/scripts/start-kylin.sh ./opt/assistance-management-system/scripts/
+COPY deploy/kylin/scripts/sync-map-tiles.sh ./opt/assistance-management-system/scripts/
 COPY deploy/kylin/scripts/reset-admin-password.sh ./opt/assistance-management-system/scripts/
 COPY deploy/kylin/scripts/clear-reset-notice.sh ./opt/assistance-management-system/scripts/
 COPY deploy/kylin/systemd/assistance-management-system.service ./opt/assistance-management-system/systemd/
@@ -333,6 +334,7 @@ RUN find DEBIAN opt/assistance-management-system/scripts opt/assistance-manageme
         -exec sed -i 's/\r$//' {} + && \
     chmod 755 DEBIAN/postinst DEBIAN/prerm DEBIAN/postrm && \
     chmod 755 opt/assistance-management-system/scripts/start-kylin.sh \
+              opt/assistance-management-system/scripts/sync-map-tiles.sh \
               opt/assistance-management-system/scripts/reset-admin-password.sh \
               opt/assistance-management-system/scripts/clear-reset-notice.sh && \
     chmod 755 opt/assistance-management-system/backend/assistance-management-backend 2>/dev/null || true

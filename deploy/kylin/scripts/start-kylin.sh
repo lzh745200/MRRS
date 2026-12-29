@@ -69,6 +69,21 @@ _direct_start() {
         export BACKUP_DIR="$DATA_DIR/backups"
         export LOG_DIR="$LOG_BASE"
         export LOG_FILE="$LOG_BASE/app.log"
+        # 离线瓦片必须写到普通用户可写的仓库；/opt 中的预置瓦片是 root 只读的
+        # 种子，不能直接当 MAP_TILES_DIR，否则地图瓦片导入会 500 权限错误。
+        # 系统目录不可写而降级到 XDG 数据目录时，从安装包种子首次初始化；
+        # 后续启动不再覆盖用户导入的瓦片（无 manifest 才重新种子）。
+        # 通常由 postinst 同步到 DATA_DIR/map-tiles；这里只负责直启降级路径。
+        local TILE_SEED="/opt/assistance-management-system/backend/_internal/resources/map-tiles"
+        local TILE_SYNC="/opt/assistance-management-system/scripts/sync-map-tiles.sh"
+        export MAP_TILES_DIR="$DATA_DIR/map-tiles"
+        if [ ! -f "$MAP_TILES_DIR/MANIFEST.json" ] && [ -d "$TILE_SEED" ]; then
+            if { [ -f "$TILE_SYNC" ] && bash "$TILE_SYNC" "$TILE_SEED" "$MAP_TILES_DIR"; } 2>/dev/null; then
+                log "离线瓦片已初始化到用户可写目录: $MAP_TILES_DIR"
+            else
+                warn "离线瓦片初始化失败，可在系统设置中手动导入瓦片包"
+            fi
+        fi
         export HOST=127.0.0.1
         export PORT=8000
         exec "$BACKEND"

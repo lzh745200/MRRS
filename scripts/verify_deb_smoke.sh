@@ -162,11 +162,30 @@ if [ -f "root/opt/assistance-management-system/backend/assistance-management-bac
     echo "FAIL: 主服务必须保持 ProtectSystem=full（不得放开 /opt 写权限）"
     FAIL=1
   fi
+  TILE_HELPER="root/opt/assistance-management-system/scripts/sync-map-tiles.sh"
+  if [ -x "$TILE_HELPER" ] && ! grep -q $'\r' "$TILE_HELPER" && bash -n "$TILE_HELPER"; then
+    echo "内置瓦片同步脚本已入库、可执行且语法检查 OK"
+  else
+    echo "FAIL: 缺少可执行且 LF 行尾的 ${TILE_HELPER}（v1.19.18 首次启动种子同步）"
+    FAIL=1
+  fi
   KYLIN_ENV="root/opt/assistance-management-system/config/kylin.env"
   if [ -f "$KYLIN_ENV" ] && grep -q "CONTROL_DATABASE_URL" "$KYLIN_ENV" && grep -q "RESET_PASSWORD_STAGING_FILE" "$KYLIN_ENV"; then
     echo "kylin.env 控制面/重置路径配置 OK"
   else
     echo "FAIL: kylin.env 缺少控制面或重置通知配置"
+    FAIL=1
+  fi
+  if [ -f "$KYLIN_ENV" ] && grep -qx "MAP_TILES_DIR=/var/lib/assistance-management-system/map-tiles" "$KYLIN_ENV"; then
+    echo "kylin.env 瓦片运行目录指向服务用户可写数据目录 OK"
+  else
+    echo "FAIL: kylin.env 未设置可写的 MAP_TILES_DIR（不得使用 /opt 只读安装目录）"
+    FAIL=1
+  fi
+  if [ -f "ctrl/DEBIAN/postinst" ] && grep -q "sync-map-tiles.sh" "ctrl/DEBIAN/postinst"; then
+    echo "postinst 已接线内置瓦片种子同步 OK"
+  else
+    echo "FAIL: postinst 未调用 sync-map-tiles.sh"
     FAIL=1
   fi
 else

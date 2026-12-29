@@ -1,14 +1,20 @@
 # 帮扶管理信息系统
 
-> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.17
+> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.18
 
-![Version](https://img.shields.io/badge/version-1.19.17-blue)
+![Version](https://img.shields.io/badge/version-1.19.18-blue)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20ARM64-orange)
-![Tests](https://img.shields.io/badge/tests-25%2C496-brightgreen)
+![Tests](https://img.shields.io/badge/tests-25%2C504-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
 
-## 本版亮点（v1.19.17）
+## 本版亮点（v1.19.18）
+
+- 🗺 **麒麟地图瓦片导入根因修复**：Electron DEB 与 Linux standalone 安装后，预置 `map-tiles` 位于 root 所有的只读安装目录；旧实现将其直接作为 `MAP_TILES_DIR`，普通用户导入瓦片时写入失败并返回 500。Electron 改用 `userData/map-tiles`，麒麟 standalone 改用 `/var/lib/assistance-management-system/map-tiles`，安装目录只读种子不再承担写入。
+- 💾 **升级安全播种**：Electron 与 standalone 在首次启动/升级时复制内置瓦片；同版本只播种一次，不覆盖用户后来导入的同坐标瓦片；新版本刷新内置同名文件并保留用户额外文件。显式 `MAP_TILES_DIR` 始终优先，不自动复制。
+- 🧪 **回归与文档**：新增 `electron/tests/tiles-store.test.js` 与 `backend/tests/unit/test_offline_map_tiles_writable.py`，覆盖 Electron 路径/播种幂等性、麒麟 postinst 播种与权限顺序、`kylin.env`、直启回退、辅助脚本升级语义以及 `verify_deb_smoke.sh` 契约；同步离线地图部署说明与用户手册。
+
+## 历史亮点（v1.19.17）
 
 - 🔄 **旧版备份兼容恢复（严格限定入口）**：恢复 `/api/v1/system/backup/restore`、`/upload-restore` 作为旧版备份包兼容入口（仅默认空间本地超级管理员 + 二次确认，未传密码时回退本机运行时密钥，兼容旧库路径/无 `alembic_version`/无 PII 指纹并告警，统一清理临时文件并写 `system_restore` 审计）；「恢复为新空间」仍严格 fail-closed，不自动使用本机运行时密钥。
 - 🧰 **旧备份恢复 CLI**：新增 `scripts/restore_old_backup.py`，纯标准库自动探测本机后端，支持上传备份文件或按备份目录文件名调用旧版覆盖恢复入口，提供交互确认、备份密码与密钥不一致显式放行开关。
@@ -497,7 +503,7 @@
 
 | 指标 | 结果 |
 |------|------|
-| 后端测试 | **17,590 用例**（本地 12 段全量，0 skipped；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
+| 后端测试 | **17,597 用例**（本地 12 段全量，0 skipped；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
 | 前端测试 | **7,882 passed**（365 个 `.test.ts`），0 失败 |
 | 后端覆盖率 | **100%**（可覆盖集口径，门禁 `backend/.coveragerc` fail_under=100） |
 | 分支覆盖 | **100%**（`.coveragerc` `branch=True` 严格门禁 + 棘轮基线 100.0） |
@@ -518,9 +524,9 @@
 | 深审台账 | OCR 2026-09-17 全量审查的 358 条 critical/high 已逐条复核（LIVE 337 条），本轮处置与遗留见 `deliverables/ocr-findings-ledger-2026-09-30.md` |
 | 真实 HTTP 探测 | 11 个探针脚本（`backend/tests/probe/`，覆盖认证/帮扶村/学校/经费/项目/政策/组织/报表/备份/审批/数据包），**与运行时刻/时区无关**（v1.12.11 起 `probe_r10` 的 `next_send_at` 断言按本地语义解析带偏移的 ISO） |
 
-> **本次全量验证**: 2026-12-28（v1.19.17 发布前复检）— 后端 **17,590** 用例（本地 12 段等价，0 skipped）、
+> **本次全量验证**: 2026-12-29（v1.19.18 发布前复检）— 后端 **17,597** 用例（本地 12 段等价，0 skipped）、
 > 前端 **365 个 `.test.ts` / 7,882 用例**、
-> Electron 外壳 **24 用例**；质量门禁脚本全绿（`run_gates.py --slow`：52 PASS / 1 SKIP / 0 FAIL；唯一 SKIP 为本地未构建冻结包的 `frozen_smoke`）。
+> Electron 外壳 **25 用例**；质量门禁脚本全绿（`run_gates.py --slow`：52 PASS / 1 SKIP / 0 FAIL；唯一 SKIP 为本地未构建冻结包的 `frozen_smoke`）。
 > 覆盖率门禁：后端行+分支 **100%**、前端 12 组 glob 阈值 **100%**（CI 实测，精确分母以 CI 报告为准）。
 > flake8 app 0 / vue-tsc 0 / 源码 eslint 0；Alembic 单 head；
 > 三层对齐、菜单对齐、同步覆盖率、零断言棘轮、迁移自证等门禁全绿。
