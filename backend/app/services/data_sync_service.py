@@ -146,6 +146,22 @@ class DataSyncService:
                 f"同步表配置了但模型元数据缺失（将被忽略）: {sorted(_missing_meta)}"
             )
 
+    def current_sync_dir(self) -> Path:
+        """返回当前数据空间的同步包目录。
+
+        默认空间保留实例属性 ``sync_dir``（旧测试会直接替换该属性）；恢复
+        空间必须走自己的 exports/data_sync，不能写回默认空间。
+        """
+        from app.core.space_context import get_current_space_id
+
+        if get_current_space_id() == "default":
+            return self.sync_dir
+        from app.utils.paths import get_runtime_exports_path
+
+        directory = get_runtime_exports_path("data_sync")
+        directory.mkdir(parents=True, exist_ok=True)
+        return directory
+
     @contextmanager
     def _get_db_context(self):
         """数据库连接上下文管理器，确保连接正确关闭"""
@@ -349,7 +365,7 @@ class DataSyncService:
 
     def _save_export_package(self, export_data: Dict[str, Any], package_name: str, include_files: bool) -> Path:
         """保存导出数据包（同步实现；端点负责整体放入工作线程）。"""
-        package_path = self.sync_dir / f"{package_name}.zip"
+        package_path = self.current_sync_dir() / f"{package_name}.zip"
 
         with zipfile.ZipFile(package_path, "w", zipfile.ZIP_DEFLATED) as zipf:
             # 分块编码并直接写入 ZIP 成员。旧的 json.dumps(export_data) 会先构造
@@ -363,9 +379,9 @@ class DataSyncService:
 
             # 如果需要，打包上传文件
             if include_files:
-                from app.utils.paths import get_uploads_path
+                from app.utils.paths import get_runtime_uploads_path
 
-                uploads_dir = get_uploads_path()
+                uploads_dir = get_runtime_uploads_path()
                 resolved_uploads = uploads_dir.resolve()
                 if uploads_dir.exists():
                     for item in uploads_dir.rglob("*"):
@@ -1020,7 +1036,7 @@ class DataSyncService:
                 }
 
                 # 加密并创建 .rrs 文件 (AES-256-GCM + PBKDF2-SHA256)
-                package_path = self.sync_dir / f"{package_name}.rrs"
+                package_path = self.current_sync_dir() / f"{package_name}.rrs"
                 package_data = {
                     "metadata": metadata,
                     "data": export_data,

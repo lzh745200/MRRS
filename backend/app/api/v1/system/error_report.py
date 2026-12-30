@@ -18,12 +18,21 @@ from sqlalchemy import func
 from app.core.response import ok_list
 from app.core.database import SessionLocal
 from app.core.security import get_current_user
+from app.core.space_context import get_current_space_id
+from app.core.space_registry import new_space_session
 from app.models.error_report import ErrorReport
 from app.core.transaction import safe_commit
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/error-reports", tags=["错误报告"])
+
+
+def _session_for_current_space():
+    """沿用模块级 SessionLocal 供既有测试替换；非默认空间打开该空间的库。"""
+    if get_current_space_id() == "default":
+        return SessionLocal()
+    return new_space_session()
 
 
 # ==================== Pydantic 模型 ====================
@@ -54,7 +63,7 @@ async def report_error(
     current_user=Depends(get_current_user),
 ):
     """上报系统错误信息"""
-    db = SessionLocal()
+    db = _session_for_current_space()
     try:
         record = ErrorReport(
             source=report.source,
@@ -117,7 +126,7 @@ async def list_error_reports(
     from app.core.permission_utils import require_admin
 
     require_admin(current_user)
-    db = SessionLocal()
+    db = _session_for_current_space()
     try:
         query = db.query(ErrorReport)
         if source:
@@ -155,7 +164,7 @@ async def get_error_stats(current_user=Depends(get_current_user)):
     from app.core.permission_utils import require_admin
 
     require_admin(current_user)
-    db = SessionLocal()
+    db = _session_for_current_space()
     try:
         total = db.query(func.count(ErrorReport.id)).scalar() or 0
         open_errors = db.query(func.count(ErrorReport.id)).filter(ErrorReport.status == "open").scalar() or 0
@@ -198,7 +207,7 @@ async def get_error_report(
     from app.core.permission_utils import require_admin
 
     require_admin(current_user)
-    db = SessionLocal()
+    db = _session_for_current_space()
     try:
         record = db.query(ErrorReport).filter(ErrorReport.id == report_id).first()
         if not record:
@@ -215,7 +224,7 @@ async def update_error_report(
     current_user=Depends(get_current_user),
 ):
     """更新错误报告处理状态（仅本人或管理员）"""
-    db = SessionLocal()
+    db = _session_for_current_space()
     try:
         record = db.query(ErrorReport).filter(ErrorReport.id == report_id).first()
         if not record:
@@ -258,7 +267,7 @@ async def report_current_exception(
     current_user=Depends(get_current_user),
 ):
     """简化版异常上报接口"""
-    db = SessionLocal()
+    db = _session_for_current_space()
     try:
         record = ErrorReport(
             source=source,

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.services.data_scope_query import scoped_filter  # B1 下沉：服务层统一入口
 from app.core.database import get_db
 from app.core.security import get_current_user
+from app.core.space_registry import new_space_session
 from app.models.fund import Fund
 from app.models.policy import Policy
 from app.models.project import Project
@@ -268,10 +269,9 @@ async def global_search(
 
     # 并行执行 6 个独立搜索查询（响应时间从 sum→max）
     import asyncio
-    from app.core.database import SessionLocal
 
     def _search_villages():
-        sess = SessionLocal()
+        sess = new_space_session()
         try:
             result = []
             _append_village_results(result, q, each, sess, current_user)
@@ -280,7 +280,7 @@ async def global_search(
             sess.close()
 
     def _search_projects():
-        sess = SessionLocal()
+        sess = new_space_session()
         try:
             result = []
             _append_project_results(result, q, each, sess, current_user)
@@ -289,7 +289,7 @@ async def global_search(
             sess.close()
 
     def _search_policies():
-        sess = SessionLocal()
+        sess = new_space_session()
         try:
             result = []
             _append_policy_results(result, q, each, sess, current_user=current_user)
@@ -298,7 +298,7 @@ async def global_search(
             sess.close()
 
     def _search_schools():
-        sess = SessionLocal()
+        sess = new_space_session()
         try:
             result = []
             _append_school_results(result, q, each, sess, current_user)
@@ -307,7 +307,7 @@ async def global_search(
             sess.close()
 
     def _search_funds():
-        sess = SessionLocal()
+        sess = new_space_session()
         try:
             result = []
             _append_fund_results(result, q, each, sess, current_user)
@@ -316,7 +316,7 @@ async def global_search(
             sess.close()
 
     def _search_users():
-        sess = SessionLocal()
+        sess = new_space_session()
         try:
             result = []
             _append_user_results(result, q, each, sess, is_superuser)

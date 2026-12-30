@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.logging import logger
 from app.core.database import SessionLocal
+from app.core.space_context import get_current_space_id
 from app.core.transaction import safe_commit
 
 
@@ -426,7 +427,12 @@ class DataTierService:
         }
 
         # 获取实际存储大小
-        _session = SessionLocal()
+        if get_current_space_id() == "default":
+            _session = SessionLocal()
+        else:
+            from app.core.space_registry import new_space_session
+
+            _session = new_space_session()
         try:
             stats = self.get_archive_stats(_session)
         finally:

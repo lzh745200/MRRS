@@ -56,6 +56,23 @@ def _safe_filename(filename: str) -> str:
     return safe_name
 
 
+def _data_sync_upload_dir() -> Path:
+    """返回当前数据空间的同步包上传暂存目录。
+
+    默认空间沿用历史目录（app_data/data_sync/uploads）；恢复空间不能写回
+    默认空间，落自身 exports/data_sync/uploads。
+    """
+    from app.core.space_context import get_current_space_id
+
+    if get_current_space_id() == "default":
+        from app.utils.paths import get_app_data_dir
+
+        return get_app_data_dir() / "data_sync" / "uploads"
+    from app.utils.paths import get_runtime_exports_path
+
+    return get_runtime_exports_path("data_sync") / "uploads"
+
+
 async def _save_upload_file(file: UploadFile, upload_dir: Path, default_name: str) -> Path:
     """
     分块保存上传的文件，避免大文件占用过多内存
@@ -208,11 +225,12 @@ async def download_export_package(
     if not re.match(r"^[a-zA-Z0-9_\-\.]+$", package_name):
         raise HTTPException(status_code=400, detail="无效的数据包名称")
     try:
-        # 与 DataSyncService.sync_dir 同源（get_app_data_dir()/data_sync）。
+        # 与 DataSyncService.current_sync_dir() 同源：默认空间是 app_data/data_sync，
+        # 恢复空间是自身 exports/data_sync。
         # 历史缺陷：相对路径 Path("data_sync") 依赖进程工作目录——开发态碰巧
         # 重合可过测试，打包/Electron 注入环境下与导出写入目录分叉 → 下载恒
         # 400/404（路径双源，同备份模块 2026-08-30 的病根）。
-        base_dir = data_sync_service.sync_dir.resolve()
+        base_dir = data_sync_service.current_sync_dir().resolve()
         # 尝试 .zip 格式
         package_path = (base_dir / f"{package_name}.zip").resolve()
         if not package_path.exists():
@@ -247,9 +265,7 @@ async def import_data(
     file_path: Path | None = None
     try:
         # 保存上传的文件（分块读取，避免内存占用）
-        from app.utils.paths import get_app_data_dir
-
-        upload_dir = get_app_data_dir() / "data_sync" / "uploads"
+        upload_dir = _data_sync_upload_dir()
         upload_dir.mkdir(parents=True, exist_ok=True)
         file_path = await _save_upload_file(file, upload_dir, "upload.zip")
 
@@ -286,9 +302,7 @@ async def import_encrypted_data(
     file_path: Path | None = None
     try:
         # 保存上传的文件（分块读取，避免内存占用）
-        from app.utils.paths import get_app_data_dir
-
-        upload_dir = get_app_data_dir() / "data_sync" / "uploads"
+        upload_dir = _data_sync_upload_dir()
         upload_dir.mkdir(parents=True, exist_ok=True)
         file_path = await _save_upload_file(file, upload_dir, "upload.rrs")
 

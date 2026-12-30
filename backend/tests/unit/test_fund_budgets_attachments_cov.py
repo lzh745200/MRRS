@@ -143,12 +143,12 @@ class TestBudgetAttachments:
         "file_name": "批复文件.pdf",
         "file_size": 2048,
         "file_type": "application/pdf",
+        "url": "/uploads/fund-budgets/1/abc.pdf",
     }
 
     def test_upload_attachment_success(self, client, mock_db):
         _set_db_first(mock_db, _make_existing_budget(remarks=None))
-        with patch("app.utils.upload_helper.save_upload_file", new=pytest_asyncio_wrap(self.UPLOAD_INFO)), \
-             patch("app.api.v1.fund_budgets.settings.UPLOAD_DIR", "C:/uploads"):
+        with patch("app.utils.upload_helper.save_upload_file", new=pytest_asyncio_wrap(self.UPLOAD_INFO)):
             resp = client.post(
                 "/fund-budgets/1/attachments",
                 files={"file": ("批复文件.pdf", b"%PDF-1.4", "application/pdf")},
@@ -184,8 +184,7 @@ class TestBudgetAttachments:
 
         app.include_router(router)
         c = TestClient(app, raise_server_exceptions=False)
-        with patch("app.utils.upload_helper.save_upload_file", new=pytest_asyncio_wrap(self.UPLOAD_INFO)), \
-                patch("app.api.v1.fund_budgets.settings.UPLOAD_DIR", "C:/uploads"):
+        with patch("app.utils.upload_helper.save_upload_file", new=pytest_asyncio_wrap(self.UPLOAD_INFO)):
             resp = c.post(
                 "/fund-budgets/1/attachments",
                 files={"file": ("a.pdf", b"%PDF", "application/pdf")},

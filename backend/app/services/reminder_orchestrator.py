@@ -130,10 +130,10 @@ def list_reminders(
         logger.warning("list_reminders 缺少 user_id，按 fail-closed 返回空列表")
         return []
 
-    from app.core.database import SessionLocal
+    from app.core.space_registry import new_space_session
     from app.services.reminder_disposition_service import load_dispositions, serialize_disposition
 
-    db = SessionLocal()
+    db = new_space_session()
     try:
         rows = (
             db.query(Message)

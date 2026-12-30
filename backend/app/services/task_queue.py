@@ -5,11 +5,13 @@
 """
 
 import asyncio
+import contextvars
 import logging
 import time
 import uuid
 from dataclasses import dataclass
 from enum import Enum
+from functools import partial
 from typing import Any, Callable, Dict, List, Optional, cast
 
 from sqlalchemy.orm import Session
@@ -71,6 +73,7 @@ class Task:
         task_id: Optional[str] = None,
         name: Optional[str] = None,
         priority: int = TaskPriority.NORMAL,
+        context: Optional[contextvars.Context] = None,
     ):
         self.id = task_id or str(uuid.uuid4())
         self.name = name or func.__name__
@@ -78,6 +81,9 @@ class Task:
         self.args = args
         self.kwargs = kwargs or {}
         self.priority = priority
+        # 提交时的 ContextVar 副本（主要是当前数据空间）。worker 与提交方
+        # 分属不同任务，直接 await/线程池执行会丢失请求上下文。
+        self.context = context
         self.status = TaskStatus.PENDING
         self.result = None
         self.error = None
@@ -185,7 +191,14 @@ class LocalTaskQueue:
         Returns:
             任务ID
         """
-        task = Task(func, args, kwargs, name=name, priority=priority)
+        task = Task(
+            func,
+            args,
+            kwargs,
+            name=name,
+            priority=priority,
+            context=contextvars.copy_context(),
+        )
         self._tasks[task.id] = task
 
         # 队列未启动时自动启动 worker（自愈：应用未显式调用 start() 也能执行任务）
@@ -281,12 +294,17 @@ class LocalTaskQueue:
 
             task.status = TaskStatus.RUNNING
             task.started_at = time.time()
+            ctx = task.context or contextvars.copy_context()
 
             try:
                 if asyncio.iscoroutinefunction(task.func):
-                    task.result = await task.func(*task.args, **task.kwargs)
+                    task.result = await ctx.run(
+                        lambda: asyncio.ensure_future(task.func(*task.args, **task.kwargs))
+                    )
                 else:
-                    task.result = await loop.run_in_executor(None, lambda: task.func(*task.args, **task.kwargs))
+                    task.result = await loop.run_in_executor(
+                        None, partial(ctx.run, task.func, *task.args, **task.kwargs)
+                    )
 
                 # 执行完再次检查取消状态
                 if not task.is_cancelled:

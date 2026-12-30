@@ -5614,4 +5614,33 @@ VERSION_HISTORY_DATA = [
             ),
         ],
     },
+    {
+        "version": "1.19.19",
+        "date": "2026-12-30",
+        "description": "数据空间线程上下文与导入导出作用域修复",
+        "features": [
+            (
+                "恢复空间导出外键失败（P0）：app/core/async_utils.run_in_thread 直接用 loop.run_in_executor(lambda: func(...))，"
+                "未复制当前线程的 space_context；"
+            ),
+            (
+                "异步导出任务上下文：TaskQueue 在 submit 时复制调用方 context 并随任务保存；同步工作线程与异步 coroutine 的创建均在复制 context 中执行。Asy"
+                "ncExportService._run_export_task 改用 new_space_session()，不再固定使用默认空间的 SessionLocal()。"
+            ),
+            (
+                "请求路径会话隔离：搜索、性能指标、错误上报、授权守卫（write grant）、数据看板、导入 dry-run、组织策略门禁、业务指标、数据分层、提醒、审批流程、审计日志服务及审计中间件均"
+                "改用当前空间会话；审计中间件批量落库按每条记录的 _space_id 分组后用对应空间短会话写入。默认空间保留模块级 SessionLocal 测试接缝，非默认空间走 new_space_"
+                "session。"
+            ),
+            (
+                "上传/导出/缓存路径隔离：upload_helper、通用文件上传清理、用户头像、政策法规附件、学校附件、帮扶村年度附件、经费预算附件、分块上传、data_sync 导出包与上传目录、数据"
+                "包导入导出目录、备份公开目录白名单统一使用 get_runtime_uploads_path() / get_runtime_exports_path() 等空间运行目录；经费预算附件直接"
+                "返回 file_info[\"url\"]。"
+            ),
+            (
+                "回归与文档：新增 backend/tests/unit/test_space_scope_uploads_r11919.py（23 项），并在 test_async_utils.py、te"
+                "st_task_queue.py 增加上下文回归（+3）；覆盖上传落盘、政策附件、同步导出、异步任务、审计分空间、看板/搜索/指标/告警/授权/分块等会话与缓存隔离。"
+            ),
+        ],
+    },
 ]

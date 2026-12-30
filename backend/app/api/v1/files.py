@@ -18,12 +18,12 @@ from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.core.database import get_db
 from app.core.office_formats import DOCUMENT_UPLOAD_EXTS
 from app.core.security import get_current_user
 from app.core.response import success_response
 from app.models.policy import Policy
+from app.utils.paths import get_runtime_uploads_path
 from app.utils.upload_helper import save_upload_file
 
 logger = logging.getLogger(__name__)
@@ -164,7 +164,7 @@ def delete_orphan_upload(
         if isinstance(urls, list) and url in urls:
             raise HTTPException(status_code=409, detail="附件仍被政策引用，拒绝删除")
 
-    uploads_root = Path(settings.UPLOAD_DIR).resolve()
+    uploads_root = Path(get_runtime_uploads_path()).resolve()
     target = (uploads_root / "generic" / "policies" / name).resolve()
     # 双重校验：resolve 后必须仍在 policies 目录内
     if target.parent != (uploads_root / "generic" / "policies").resolve():

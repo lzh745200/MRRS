@@ -1,14 +1,21 @@
 # 帮扶管理信息系统
 
-> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.18
+> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.19
 
-![Version](https://img.shields.io/badge/version-1.19.18-blue)
+![Version](https://img.shields.io/badge/version-1.19.19-blue)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20ARM64-orange)
-![Tests](https://img.shields.io/badge/tests-25%2C504-brightgreen)
+![Tests](https://img.shields.io/badge/tests-25%2C530-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
 
-## 本版亮点（v1.19.18）
+## 本版亮点（v1.19.19）
+
+- 🧭 **恢复空间导出恢复**：修复在备份恢复的数据空间中使用影子管理员（如 `local_admin_1`）导出时报 `FOREIGN KEY constraint failed`。后台线程改用复制后的数据空间上下文，导出日志与数据读取写回当前空间数据库，不再误用默认库。
+- 🛡 **跨空间会话与缓存收口**：搜索、指标、错误报告、授权守卫、看板、导入 dry-run、审计日志/中间件、业务指标、提醒等请求路径改用当前空间会话；审计中间件按记录所属空间写库，缓存键在非默认空间加空间前缀，避免恢复空间串读默认数据。
+- 📁 **上传与导出目录按空间隔离**：政策法规附件、学校/帮扶村/经费附件、头像、通用文件清理、分块上传、数据同步导出包/上传目录、数据包目录统一落到当前空间的 `uploads`/`exports`；修复恢复空间中文件落错目录及列表/预览不一致。
+- 🧪 **回归规模**：新增 26 个后台上下文与空间隔离回归用例（后端总计 **17,623** 用例），并同步校验版本、文档、更新日志与验收报告。
+
+## 历史亮点（v1.19.18）
 
 - 🗺 **麒麟地图瓦片导入根因修复**：Electron DEB 与 Linux standalone 安装后，预置 `map-tiles` 位于 root 所有的只读安装目录；旧实现将其直接作为 `MAP_TILES_DIR`，普通用户导入瓦片时写入失败并返回 500。Electron 改用 `userData/map-tiles`，麒麟 standalone 改用 `/var/lib/assistance-management-system/map-tiles`，安装目录只读种子不再承担写入。
 - 💾 **升级安全播种**：Electron 与 standalone 在首次启动/升级时复制内置瓦片；同版本只播种一次，不覆盖用户后来导入的同坐标瓦片；新版本刷新内置同名文件并保留用户额外文件。显式 `MAP_TILES_DIR` 始终优先，不自动复制。
@@ -503,7 +510,7 @@
 
 | 指标 | 结果 |
 |------|------|
-| 后端测试 | **17,597 用例**（本地 12 段全量，0 skipped；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
+| 后端测试 | **17,623 用例**（本地 12 段全量，0 skipped；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
 | 前端测试 | **7,882 passed**（365 个 `.test.ts`），0 失败 |
 | 后端覆盖率 | **100%**（可覆盖集口径，门禁 `backend/.coveragerc` fail_under=100） |
 | 分支覆盖 | **100%**（`.coveragerc` `branch=True` 严格门禁 + 棘轮基线 100.0） |
@@ -524,7 +531,7 @@
 | 深审台账 | OCR 2026-09-17 全量审查的 358 条 critical/high 已逐条复核（LIVE 337 条），本轮处置与遗留见 `deliverables/ocr-findings-ledger-2026-09-30.md` |
 | 真实 HTTP 探测 | 11 个探针脚本（`backend/tests/probe/`，覆盖认证/帮扶村/学校/经费/项目/政策/组织/报表/备份/审批/数据包），**与运行时刻/时区无关**（v1.12.11 起 `probe_r10` 的 `next_send_at` 断言按本地语义解析带偏移的 ISO） |
 
-> **本次全量验证**: 2026-12-29（v1.19.18 发布前复检）— 后端 **17,597** 用例（本地 12 段等价，0 skipped）、
+> **本次全量验证**: 2026-12-30（v1.19.19 发布前复检）— 后端 **17,623** 用例（本地 12 段等价，0 skipped）、
 > 前端 **365 个 `.test.ts` / 7,882 用例**、
 > Electron 外壳 **25 用例**；质量门禁脚本全绿（`run_gates.py --slow`：52 PASS / 1 SKIP / 0 FAIL；唯一 SKIP 为本地未构建冻结包的 `frozen_smoke`）。
 > 覆盖率门禁：后端行+分支 **100%**、前端 12 组 glob 阈值 **100%**（CI 实测，精确分母以 CI 报告为准）。

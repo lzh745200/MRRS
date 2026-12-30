@@ -57,6 +57,7 @@ from typing import Any, Dict, Optional, Tuple
 from starlette.responses import JSONResponse
 
 from app.core.config import settings
+from app.core.space_context import get_current_space_id
 from app.core.module_edit_rules import (
     DEFAULT_GATE_MODE,
     MODE_ENFORCE,
@@ -220,9 +221,9 @@ def load_policy_edit_mode(db, organization_id: int, module_key: str) -> Optional
 
 def _open_session():
     """惰性打开数据库会话（便于测试替换，避免模块导入期建连接）。"""
-    from app.core.database import SessionLocal
+    from app.core.space_registry import new_space_session
 
-    return SessionLocal()
+    return new_space_session()
 
 
 # ── 策略 TTL 缓存 ───────────────────────────────────────────────────
@@ -238,7 +239,7 @@ CACHE_TTL_SECONDS = 5.0
 _monotonic = time.monotonic
 
 _CACHE_MISS = object()
-_POLICY_CACHE: Dict[Tuple[int, str], Tuple[float, Optional[str]]] = {}
+_POLICY_CACHE: Dict[Tuple[str, int, str], Tuple[float, Optional[str]]] = {}
 _CACHE_LOCK = threading.Lock()
 
 
@@ -248,7 +249,7 @@ def clear_policy_cache() -> None:
         _POLICY_CACHE.clear()
 
 
-def _cache_get(key: Tuple[int, str]) -> Any:
+def _cache_get(key: Tuple[str, int, str]) -> Any:
     """取缓存值；未命中或已过期返回 ``_CACHE_MISS``（过期项顺手删除）。"""
     now = _monotonic()
     with _CACHE_LOCK:
@@ -262,7 +263,7 @@ def _cache_get(key: Tuple[int, str]) -> Any:
         return edit_mode
 
 
-def _cache_set(key: Tuple[int, str], edit_mode: Optional[str]) -> None:
+def _cache_set(key: Tuple[str, int, str], edit_mode: Optional[str]) -> None:
     """写缓存；``None``（无策略）也缓存，避免每次都回查空结果。"""
     with _CACHE_LOCK:
         _POLICY_CACHE[key] = (_monotonic() + CACHE_TTL_SECONDS, edit_mode)
@@ -270,7 +271,7 @@ def _cache_set(key: Tuple[int, str], edit_mode: Optional[str]) -> None:
 
 def load_policy_edit_mode_cached(db, organization_id: int, module_key: str) -> Optional[str]:
     """带 5 秒 TTL 缓存的策略查询；返回 None 表示该组织该模块无策略。"""
-    key = (organization_id, module_key)
+    key = (get_current_space_id(), organization_id, module_key)
     cached = _cache_get(key)
     if cached is not _CACHE_MISS:
         return cached

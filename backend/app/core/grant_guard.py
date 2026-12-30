@@ -155,10 +155,10 @@ async def enforce_write_grant(request: Request) -> None:
         return
 
     # 只有确定要裁决时才建会话（off / 读方法 / 豁免路径都不会走到这里）
-    from app.core.database import SessionLocal
+    from app.core.space_registry import new_space_session
     from app.services.effective_grant_service import get_grant_matrix
 
-    db = SessionLocal()
+    db = new_space_session()
     try:
         user = resolve_user(request, db)
         if user is None:
@@ -228,10 +228,10 @@ async def enforce_read_grant(request: Request) -> None:
         )
         return
 
-    from app.core.database import SessionLocal
+    from app.core.space_registry import new_space_session
     from app.services.effective_grant_service import get_grant_matrix
 
-    db = SessionLocal()
+    db = new_space_session()
     try:
         user = resolve_user(request, db)
         if user is None:

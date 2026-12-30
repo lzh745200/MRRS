@@ -1,3 +1,19 @@
+## [1.19.19] - 2026-12-30 — 数据空间线程上下文与导入导出作用域修复
+
+> 补丁版本：修复从备份恢复的数据空间中，后台线程/异步任务丢失当前数据空间上下文，导出日志写入默认库触发外键失败，以及上传、导出、缓存、审计会话在非默认空间串用默认库/默认目录的问题。无新增迁移，单 head 仍为 `unit_key_001`（84 个迁移），API 契约不变。
+
+### Fixed
+
+- **恢复空间导出外键失败（P0）**：`app/core/async_utils.run_in_thread` 直接用 `loop.run_in_executor(lambda: func(...))`，未复制当前线程的 `space_context`；在恢复空间中操作时工作线程回到 `default` 空间，`get_db()` 返回默认库，而 `DataSyncLog.user_id` 来自恢复空间的影子管理员（如 `local_admin_1`、id=3），插入 `data_sync_logs` 时报 `sqlite3.IntegrityError: FOREIGN KEY constraint failed`（接口返回「导出数据失败」）。现用 `contextvars.copy_context().run(partial(func, *args, **kwargs))` 在复制上下文中执行每个线程任务，修复同步导出并覆盖所有 `run_in_thread` 调用。
+- **异步导出任务上下文**：`TaskQueue` 在 `submit` 时复制调用方 context 并随任务保存；同步工作线程与异步 coroutine 的创建均在复制 context 中执行。`AsyncExportService._run_export_task` 改用 `new_space_session()`，不再固定使用默认空间的 `SessionLocal()`。
+- **请求路径会话隔离**：搜索、性能指标、错误上报、授权守卫（write grant）、数据看板、导入 dry-run、组织策略门禁、业务指标、数据分层、提醒、审批流程、审计日志服务及审计中间件均改用当前空间会话；审计中间件批量落库按每条记录的 `_space_id` 分组后用对应空间短会话写入。默认空间保留模块级 `SessionLocal` 测试接缝，非默认空间走 `new_space_session`。
+- **上传/导出/缓存路径隔离**：`upload_helper`、通用文件上传清理、用户头像、政策法规附件、学校附件、帮扶村年度附件、经费预算附件、分块上传、`data_sync` 导出包与上传目录、数据包导入导出目录、备份公开目录白名单统一使用 `get_runtime_uploads_path()` / `get_runtime_exports_path()` 等空间运行目录；经费预算附件直接返回 `file_info["url"]`。看板、业务指标、组织策略、地图距离与审计用户缓存键在非默认空间加空间前缀，默认空间保持旧键兼容。
+- **回归与文档**：新增 `backend/tests/unit/test_space_scope_uploads_r11919.py`（23 项），并在 `test_async_utils.py`、`test_task_queue.py` 增加上下文回归（+3）；覆盖上传落盘、政策附件、同步导出、异步任务、审计分空间、看板/搜索/指标/告警/授权/分块等会话与缓存隔离。同步版本、README、部署/用户文档与验收报告；应用内更新日志由 `scripts/sync_update_log.py` 重建。
+
+### 验证
+
+- 本地全量：后端首轮 12 段中 11 段通过；seg08 因旧测试桩仍 monkeypatch `get_uploads_path` 产生 1 条失败，测试桩改指 `get_runtime_uploads_path` 后重跑 seg08 **2,984 passed**，12 段合计 **17,623 passed、0 failed、0 skipped**，coverage **57,209/14,888（100%）**；前端 **365 文件 / 7,882 用例**、Electron **25 用例** 通过；`flake8 app/`、`py_compile` exit 0，类型债棘轮未恶化（mypy 66/66、as any 4/4、broad_except 926/926）；快速门禁 **45 PASS**，慢门禁 **52 PASS / 1 SKIP / 0 FAIL**（SKIP 为无本机冻结包的 `frozen_smoke`）；`check_doc_numbers --full`、`check_changelog`、`sync-version --check`、`sync_update_log --check` 通过。验收与发布回执见 `docs/03-开发文档/09-审计报告/2026-12-30-v1.19.19数据空间上下文修复验收报告.md`。
+
 ## [1.19.18] - 2026-12-29 — 麒麟安装后地图瓦片写入目录修复
 
 > 补丁版本：修复 Electron DEB 与麒麟 standalone DEB 安装后地图瓦片导入写入只读安装目录导致的 500 错误。无新增迁移（单 head 仍为 `unit_key_001`），无新增 API 端点。

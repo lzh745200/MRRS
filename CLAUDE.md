@@ -77,7 +77,7 @@ cd frontend && npm install && npm run dev
 ### 测试
 
 ```bash
-cd backend && .venv/Scripts/python.exe -m pytest tests/ -q --cov=app   # 后端 17,597 用例（本地 12 段全量 0 skipped；CI 4 分片矩阵）+ 覆盖率门禁 100%
+cd backend && .venv/Scripts/python.exe -m pytest tests/ -q --cov=app   # 后端 17,623 用例（本地 12 段全量 0 skipped；CI 4 分片矩阵）+ 覆盖率门禁 100%
 # ⚠️ 单进程跑全量会在约 88% 处进程级崩溃（SQLAlchemy engine.dispose 的 Windows
 #    access violation，崩溃前无 FAILED）。本地等价 CI 请用分段执行器：
 cd .. && backend/.venv/Scripts/python.exe scripts/run_backend_tests_segmented.py
@@ -368,6 +368,7 @@ make build-kylin-arm64                            # 麒麟 ARM64 安装包（Doc
 - **维护窗口** (2026-09-14, R7): 备份恢复入口必须包 `app/core/maintenance.maintenance_window()` —— 期间写请求 503（`maintenance_gate.py` 中间件）、读放行、等在途请求归零（≤10s）、`finally` 解除；`/health` 出 `maintenance` 字段。禁止在恢复路径上跳过该闸门。
 - **上传与解压一律限长** (2026-09-13/14, R2): `UploadFile` 必须走 `read_upload_with_limit`/`save_upload_file`/带长度分块读；ZIP 先 `ensure_zip_within_limit` 再 `read_zip_member`（数据包、权限包、管控包、上报包、备份校验全覆盖）。
 - **地图瓦片运行目录可写** (2026-12-29, v1.19.18): 安装目录内 `map-tiles` 只读种子不可写；Electron 打包态用 `userData/map-tiles`（缺失时从 `resources/map-tiles` 播种，`.bundled-tiles-version` 保证同版本不覆盖用户瓦片）；麒麟 standalone 的 `MAP_TILES_DIR` 指向 `/var/lib/assistance-management-system/map-tiles`，由 `postinst` 用 `sync-map-tiles.sh` 从安装种子初始化；显式 `MAP_TILES_DIR` 优先。禁止将导入目录指回 `/opt/.../resources/map-tiles`。回归：`electron/tests/tiles-store.test.js`、`backend/tests/unit/test_offline_map_tiles_writable.py`。
+- **数据空间上下文必须显式传播** (2026-12-30, v1.19.19): `run_in_thread` 与 `TaskQueue` 必须在 `copy_context()` 捕获的上下文中执行；请求路径禁止直接 `SessionLocal()` / `settings.UPLOAD_DIR` / `settings.EXPORT_DIR` / `settings.CACHE_DIR`（默认空间遗留测试接缝除外），统一使用 `new_space_session()` 及 `get_runtime_*_path()`/`get_runtime_exports_path()`。回归 `backend/tests/unit/test_space_scope_uploads_r11919.py`。
 - **组织树元数据** (2026-09-14, R14): 新建/变更组织必须落 `path`（根 `/{id}/`、子 `{父 path}{id}/`）与 `level`；`OrganizationService.repair_organization_paths()` 在启动自检幂等回填历史 NULL 值。缺失会让组织级数据权限 fail-closed 成"成员一律无权限"（导出恒 403）。
 - **优雅关闭** (2026-09-14, R12-5): 关机/重启一律 `signal.raise_signal(SIGINT)`，禁止 `os._exit`（`check_os_exit.py` 拦截）。
 

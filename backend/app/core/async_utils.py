@@ -5,10 +5,11 @@ and async-safe file/DB operations.
 """
 
 import asyncio
+import contextvars
 import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from functools import wraps
+from functools import partial, wraps
 from typing import Any, Callable, Coroutine, Optional, TypeVar
 
 logger = logging.getLogger(__name__)
@@ -47,7 +48,14 @@ async def run_in_thread(func: Callable[..., T], *args, **kwargs) -> T:
         The return value of *func*.
     """
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(_get_executor(), lambda: func(*args, **kwargs))
+    # ContextVar（尤其 current_space_id）不会自动传播到 run_in_executor 的
+    # 工作线程。若丢失请求上下文，空间感知的 DB/路径助手会静默回落到默认
+    # 空间里，导致恢复空间导出外键失败或读错/写错数据。与 asyncio.to_thread
+    # 一致：只传上下文副本，工作线程内的修改不会反写到请求线程。
+    ctx = contextvars.copy_context()
+    return await loop.run_in_executor(
+        _get_executor(), partial(ctx.run, func, *args, **kwargs)
+    )
 
 
 async def run_in_executor(func: Callable[..., T], *args, **kwargs) -> T:

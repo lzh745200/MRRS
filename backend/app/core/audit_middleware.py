@@ -18,6 +18,7 @@ SQLite 单写者模型下与业务事务形成第二个写者竞争，拖慢全�
 跳过路径（/health 等）判定逻辑保持不变，仍不记录。
 """
 import atexit
+import contextlib
 import logging
 import threading
 import time
@@ -25,6 +26,7 @@ import time
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from app.core.space_context import get_current_space_id
 from app.core.transaction import safe_commit
 
 logger = logging.getLogger(__name__)
@@ -52,14 +54,24 @@ def _lookup_user_id(username):
     """按用户名反查 users.id，带进程内缓存；任何异常返回 None（审计不得影响请求）。"""
     if not username:
         return None
-    if username in _USER_ID_CACHE:
-        return _USER_ID_CACHE[username]
+    cache_key = username
+    space_id = get_current_space_id()
+    if space_id != "default":
+        cache_key = (space_id, username)
+    if cache_key in _USER_ID_CACHE:
+        return _USER_ID_CACHE[cache_key]
     uid = None
     try:
-        from app.core.database import SessionLocal
         from app.models.user import User
 
-        db = SessionLocal()
+        if space_id == "default":
+            from app.core.database import SessionLocal
+
+            db = SessionLocal()
+        else:
+            from app.core.space_registry import new_space_session
+
+            db = new_space_session()
         try:
             row = db.query(User.id).filter(User.username == username).first()
             uid = row[0] if row else None
@@ -69,7 +81,7 @@ def _lookup_user_id(username):
         logger.debug("访问日志 user_id 反查失败 username=%s: %s", username, exc)
         return None
     if len(_USER_ID_CACHE) < _USER_ID_CACHE_MAX:
-        _USER_ID_CACHE[username] = uid
+        _USER_ID_CACHE[cache_key] = uid
     return uid
 
 
@@ -119,6 +131,7 @@ class AuditMiddleware(BaseHTTPMiddleware):
         # O(1) 入缓冲，无 DB I/O、不阻塞事件循环。record 的键与
         # APIAccessLog 列一一对应，落库时直接 APIAccessLog(**record)。
         record = {
+            "_space_id": get_current_space_id(),
             "user_id": user_id_int,
             "username": username,
             "endpoint": request.url.path,
@@ -230,23 +243,32 @@ def _persist_batch(records):
     """
     if not records:
         return
-    try:
-        from app.core.database import SessionLocal
-        from app.models.audit import APIAccessLog
+    grouped: dict = {}
+    for record in records:
+        row = dict(record)
+        space_id = row.pop("_space_id", "default")
+        grouped.setdefault(space_id, []).append(row)
 
-        db = SessionLocal()
+    from app.core.space_registry import new_space_session
+    from app.models.audit import APIAccessLog
+
+    for space_id, space_records in grouped.items():
+        db = None
         try:
-            db.add_all([APIAccessLog(**record) for record in records])
+            db = new_space_session(space_id)
+            db.add_all([APIAccessLog(**record) for record in space_records])
             safe_commit(db)
+        except Exception as e:
+            logger.warning(
+                "api_access_logs 批量落库失败，丢弃 %d 条审计记录: %s",
+                len(space_records),
+                e,
+                exc_info=True,
+            )
         finally:
-            db.close()
-    except Exception as e:
-        logger.warning(
-            "api_access_logs 批量落库失败，丢弃 %d 条审计记录: %s",
-            len(records),
-            e,
-            exc_info=True,
-        )
+            if db is not None:
+                with contextlib.suppress(Exception):
+                    db.close()
 
 
 def _final_flush():

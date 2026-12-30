@@ -25,9 +25,16 @@ _global_config_service: Optional["SystemConfigService"] = None
 
 def _config_session():
     """创建独立短会话（全局函数自行管理生命周期，不依赖全局实例注入）"""
-    from app.core.database import SessionLocal
+    from app.core.space_context import get_current_space_id
 
-    return SessionLocal()
+    if get_current_space_id() == "default":
+        from app.core.database import SessionLocal
+
+        return SessionLocal()
+
+    from app.core.space_registry import new_space_session
+
+    return new_space_session()
 
 
 def get_config(key: str, default: Any = None) -> Optional[str]:

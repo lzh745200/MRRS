@@ -1,4 +1,4 @@
-# 部署文档（v1.19.18）
+# 部署文档（v1.19.19）
 
 ## 快速链接
 
@@ -14,8 +14,8 @@
 | **交付前清空业务数据** | — | — | [运行数据重置](07-运行数据重置.md)（归档后清空库/附件/备份/日志，保留密钥；高危，需 `--yes`） |
 | **多数据空间 / 恢复为新空间** | — | — | [多数据空间与独立部署操作指南](04-多数据空间与独立部署操作指南.md)（空间隔离、预授权、影子超管复核、切换与回退） |
 | **阶段 3 试点验证记录** | — | — | [阶段3试点验证记录-v1.19.14](阶段3试点验证记录-v1.19.14.md)（写守卫按单位灰度的真实 HTTP 正反例、指标、紧急回退与影响范围脚本） |
-| **本版发布说明** | — | — | [RELEASE_NOTES-v1.19.18](RELEASE_NOTES-v1.19.18.md)（麒麟安装后地图瓦片导入写入只读安装目录的修复与内置瓦片播种） |
-| **上一版发布说明** | — | — | [RELEASE_NOTES-v1.19.17](RELEASE_NOTES-v1.19.17.md)（旧版备份兼容恢复、旧入口边界、单位密钥轮换与告警合并修复） |
+| **本版发布说明** | — | — | [RELEASE_NOTES-v1.19.19](RELEASE_NOTES-v1.19.19.md)（恢复空间中线程上下文丢失、导出/上传/缓存/会话作用域修复） |
+| **上一版发布说明** | — | — | [RELEASE_NOTES-v1.19.18](RELEASE_NOTES-v1.19.18.md)（麒麟安装后地图瓦片导入写入只读安装目录的修复与内置瓦片播种） |
 | **更早发布说明** | — | — | [RELEASE_NOTES-v1.19.16](RELEASE_NOTES-v1.19.16.md)（管理员支持 S0–S6、单位签名密钥、状态卡口径加固与错误诊断） |
 | **更早发布说明** | — | — | [RELEASE_NOTES-v1.19.15](RELEASE_NOTES-v1.19.15.md)（P0 安全基线：升级/迁移前备份 fail-closed、加密备份恢复演练、审计哈希链、兼容边界 403 与单位主体） |
 | **首次登录与出厂口令（仅部署负责人）** | — | — | [首次登录与出厂口令](01-Windows部署/首次登录与出厂口令.md)（口令值 / 保密部署 / 遗失处理 / 交付验证） |
@@ -107,16 +107,14 @@
 - 生产建议：在反向代理层对 `/uploads/` 加 `auth_request` 或签名 URL；不要把后端端口直接暴露到公网。
   如使用 Nginx，至少限制来源网段并禁用目录列表（目录列表默认已关闭）。
 
-## 本版发布物（v1.19.18，2026-12-29）
+## 本版发布物（v1.19.19，2026-12-30）
 
-- **Windows x64**：`MRRS-Setup-1.19.18-x64.exe`（NSIS，含 `latest.yml` / `.blockmap` 供增量更新）。
-- **Linux ARM64（麒麟）**：`MRRS-Setup-1.19.18-arm64.deb` 与 standalone
-  `assistance-management-system_1.19.18_arm64.deb`。
+- **Windows x64**：`MRRS-Setup-1.19.19-x64.exe`（NSIS，含 `latest.yml` / `.blockmap` 供增量更新）。
+- **Linux ARM64（麒麟）**：`MRRS-Setup-1.19.19-arm64.deb` 与 standalone
+  `assistance-management-system_1.19.19_arm64.deb`。
 - 本版无新增迁移（共 84 个，单 head `unit_key_001`）；升级前仍须完成完整备份。
-  修复两类麒麟安装包安装后地图瓦片导入写入只读安装目录导致的 500：Electron 打包态使用 `userData/map-tiles`，
-  麒麟 standalone 使用 `/var/lib/assistance-management-system/map-tiles`；安装目录中的内置瓦片仅作种子，
-  首次启动/升级播种，显式 `MAP_TILES_DIR` 始终优先。详见 [RELEASE_NOTES-v1.19.18](RELEASE_NOTES-v1.19.18.md)。
-- 安装包与校验值以 GitHub Release `v1.19.18` 页面为准；升级前请先备份
+  修复恢复数据空间中后台线程/异步任务丢失数据空间上下文（导出写入 `data_sync_logs` 外键失败）、请求路径会话与上传/导出目录、缓存、审计写入误用默认空间的问题。详见 [RELEASE_NOTES-v1.19.19](RELEASE_NOTES-v1.19.19.md)。
+- 安装包与校验值以 GitHub Release `v1.19.19` 页面为准；升级前请先备份
   `backend/data/rural_revitalization.db` 与上传目录。
 
 ## 历史发布物（v1.18.34，2026-11-02）

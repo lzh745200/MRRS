@@ -318,9 +318,9 @@ class ApprovalWorkflowService:
             role = normalize_role(str(role_identifier or ""))
             from app.models.user import User as UserModel
 
-            from app.core.database import SessionLocal
+            from app.core.space_registry import new_space_session
 
-            session = SessionLocal()
+            session = new_space_session()
             try:
                 if role in ("admin", "super_admin"):
                     user = (

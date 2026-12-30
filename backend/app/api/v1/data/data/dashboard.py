@@ -27,6 +27,8 @@ from app.core.database import SessionLocal, get_db
 from app.core.response import success_response
 from app.core.permission_utils import is_admin
 from app.core.security import get_current_user
+from app.core.space_context import get_current_space_id
+from app.core.space_registry import new_space_session
 from app.models.approval import ApprovalTask
 from app.models.fund import Fund
 from app.models.project import Project
@@ -91,6 +93,19 @@ _CACHE_TTL = 0
 _cache_initialized = False
 
 
+def _session_for_current_space():
+    """沿用模块级 SessionLocal 供既有测试替换；非默认空间打开该空间的库。"""
+    if get_current_space_id() == "default":
+        return SessionLocal()
+    return new_space_session()
+
+
+def _scoped_cache_key(key: str) -> str:
+    """磁盘缓存在各空间之间共用同一目录，非默认空间必须带空间前缀。"""
+    space_id = get_current_space_id()
+    return key if space_id == "default" else f"{space_id}:{key}"
+
+
 def _get_cache():
     """懒初始化仪表盘缓存，返回 cache 对象或 None。
 
@@ -114,7 +129,7 @@ def _get_cached(key: str):
     if cache is None:
         return None
     try:
-        return cache.get(key)
+        return cache.get(_scoped_cache_key(key))
     except Exception:
         logger.warning("仪表盘缓存读取失败", exc_info=True)
         return None
@@ -126,7 +141,7 @@ def _set_cached(key: str, value, ttl: int = 0):
     if cache is None:
         return
     try:
-        cache.set(key, value, expire=ttl or _CACHE_TTL)
+        cache.set(_scoped_cache_key(key), value, expire=ttl or _CACHE_TTL)
     except Exception:
         logger.debug("写入仪表盘缓存失败")
 
@@ -833,7 +848,7 @@ async def get_dashboard_summary(
 
 
 def _fetch_hidden_activities() -> set:
-    sess = SessionLocal()
+    sess = _session_for_current_space()
     try:
         return {r[0] for r in sess.query(HiddenDashboardActivity.activity_id).all()}
     except Exception as e:
@@ -850,7 +865,7 @@ def _format_activity_time(value) -> str:
 
 
 def _fetch_custom_activities() -> list:
-    sess = SessionLocal()
+    sess = _session_for_current_space()
     items = []
     try:
         for act in sess.query(DashboardActivity).order_by(DashboardActivity.created_at.desc()).limit(10).all():
@@ -875,7 +890,7 @@ def _fetch_project_activities(data_scope: OrgScopeFilter) -> list:
     其它组织的项目名与负责人（与 M9 ``/messages/recent-activities`` 同类）。
     现按与其它仪表盘端点一致的 ``OrgScopeFilter`` 口径过滤。
     """
-    sess = SessionLocal()
+    sess = _session_for_current_space()
     items = []
     try:
         query = data_scope.filter_by_org_ids(
@@ -900,7 +915,7 @@ def _fetch_project_activities(data_scope: OrgScopeFilter) -> list:
 
 def _fetch_fund_activities(data_scope: OrgScopeFilter) -> list:
     """最近经费动态（数据域过滤口径同项目动态，R28 补漏）。"""
-    sess = SessionLocal()
+    sess = _session_for_current_space()
     items = []
     try:
         status_label_map = {"approved": "审批通过", "allocated": "已拨付", "pending": "待审批", "planned": "已规划"}
@@ -931,7 +946,7 @@ def _fetch_approval_activities(data_scope: OrgScopeFilter) -> list:
     ``created_by``，无法复用按组织列的过滤；非全量访问者按「与我相关」
     （我提交 / 待我审批）收敛，避免普通用户看到跨组织审批标题与提交人。
     """
-    sess = SessionLocal()
+    sess = _session_for_current_space()
     items = []
     try:
         status_label_map = {"pending": "待审批", "approved": "已通过", "rejected": "已驳回", "withdrawn": "已撤回"}
@@ -1047,7 +1062,7 @@ async def create_activity(
         # 清除缓存
         if _cache:
             try:
-                _cache.delete("dashboard_recent_activities")
+                _cache.delete(_scoped_cache_key("dashboard_recent_activities"))
             except Exception:
                 logger.debug("清除仪表盘活动缓存失败")
         return success_response(data={
@@ -1094,7 +1109,7 @@ async def update_activity(
             # 清除缓存
             if _cache:
                 try:
-                    _cache.delete("dashboard_recent_activities")
+                    _cache.delete(_scoped_cache_key("dashboard_recent_activities"))
                 except Exception:
                     logger.debug("清除仪表盘活动缓存失败")
             return success_response(message="更新成功")
@@ -1140,7 +1155,7 @@ async def delete_activity(
         # 清除缓存
         if _cache:
             try:
-                _cache.delete("dashboard_recent_activities")
+                _cache.delete(_scoped_cache_key("dashboard_recent_activities"))
             except Exception:
                 logger.debug("清除仪表盘活动缓存失败")
         return success_response(message="删除成功")

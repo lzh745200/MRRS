@@ -206,16 +206,18 @@ class DataPackageService:
     def __init__(self, db: Session, upload_dir: str = None):
         self.db = db
         if upload_dir is None:
-            from app.utils.paths import get_app_data_dir
-            upload_dir = str(get_app_data_dir() / "uploads" / "packages")
+            from app.utils.paths import get_runtime_uploads_path
+
+            upload_dir = str(get_runtime_uploads_path("packages"))
         self.upload_dir = upload_dir
         self.org_service = OrganizationService(db)
 
         try:
             os.makedirs(upload_dir, exist_ok=True)
         except PermissionError:
-            from app.utils.paths import get_app_data_dir
-            upload_dir = str(get_app_data_dir() / "uploads" / "packages")
+            from app.utils.paths import get_runtime_uploads_path
+
+            upload_dir = str(get_runtime_uploads_path("packages"))
             os.makedirs(upload_dir, exist_ok=True)
             self.upload_dir = upload_dir
 

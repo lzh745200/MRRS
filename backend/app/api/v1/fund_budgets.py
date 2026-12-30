@@ -11,9 +11,7 @@ from sqlalchemy import update as sa_update
 from sqlalchemy.orm import Session
 
 import json as _json
-import os
 
-from app.core.config import settings
 from app.core.database import get_db
 from app.core.data_permission import apply_data_scope, assert_org_reachable
 from app.core.response import ok_list, success_response
@@ -503,9 +501,9 @@ async def upload_budget_attachment(
         file=file,
         sub_dir=f"fund-budgets/{budget_id}",
     )
-    base_upload = os.path.abspath(settings.UPLOAD_DIR)
-    rel_path = os.path.relpath(file_info["file_path"], base_upload).replace("\\", "/")
-    url = f"/uploads/{rel_path}"
+    # save_upload_file 已按当前数据空间计算 /uploads URL；不能再按默认
+    # settings.UPLOAD_DIR 反推相对路径，否则恢复空间的附件 URL 会错位。
+    url = file_info["url"]
 
     # 记录到预算备注（保留上传轨迹）
     _record_attachment(budget, url, file_info["file_name"], current_user, db)

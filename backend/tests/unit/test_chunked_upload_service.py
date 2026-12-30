@@ -196,7 +196,7 @@ class TestChunkedUploadService:
     # -- __init__ -----------------------------------------------------------
 
     def test_init_with_custom_paths(self, tmp_path):
-        """Direct string paths → no import of get_uploads_path."""
+        """Direct string paths → no import of runtime upload-path helper."""
         t = str(tmp_path / "c")
         f = str(tmp_path / "d")
         service = ChunkedUploadService(temp_dir=t, final_dir=f)
@@ -206,7 +206,7 @@ class TestChunkedUploadService:
     def test_init_with_defaults(self, tmp_path):
         """temp_dir=None, final_dir=None → import succeeds (happy path)."""
         with patch(
-            "app.utils.paths.get_uploads_path",
+            "app.utils.paths.get_runtime_uploads_path",
             side_effect=[tmp_path / "chunks", tmp_path / "files"],
         ):
             service = ChunkedUploadService()
@@ -214,14 +214,14 @@ class TestChunkedUploadService:
         assert service.final_dir == tmp_path / "files"
 
     def test_init_with_defaults_import_try_fails(self, tmp_path):
-        """First get_uploads_path call in try raises → except handles it."""
+        """First runtime upload-path call in try raises → except handles it."""
         mock = MagicMock(side_effect=[
             Exception("fail"),            # try temp_dir
             tmp_path / "chunks",           # except temp_dir
             Exception("fail"),            # try final_dir
             tmp_path / "files",            # except final_dir
         ])
-        with patch("app.utils.paths.get_uploads_path", mock):
+        with patch("app.utils.paths.get_runtime_uploads_path", mock):
             service = ChunkedUploadService()
         assert service.temp_dir == tmp_path / "chunks"
         assert service.final_dir == tmp_path / "files"

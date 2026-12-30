@@ -1089,7 +1089,7 @@ class AuditLogService:
         入参 db 仅为向后兼容保留，不再使用；username 从 kwargs 取出写入（原实现丢弃，
         导致审计行 username 恒 NULL，无法按人检索）。
         """
-        from app.core.database import SessionLocal
+        from app.core.space_registry import new_space_session
 
         own = None
         try:
@@ -1099,7 +1099,7 @@ class AuditLogService:
             # - resource → resource_type（模型列名）
             # - ip_address → user_ip（模型列名）
             # - details → metadata_（JSON 字段，存储额外详情；模型无 details 列）
-            own = SessionLocal()
+            own = new_space_session()
             log_entry = AuditLog(
                 user_id=user_id,
                 username=kwargs.get("username"),

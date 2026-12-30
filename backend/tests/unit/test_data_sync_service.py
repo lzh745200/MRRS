@@ -300,7 +300,7 @@ class TestDataSyncService:
             m = MagicMock()
             mock_zip.return_value.__enter__ = MagicMock(return_value=m)
             mock_zip.return_value.__exit__ = MagicMock()
-            with patch("app.utils.paths.get_uploads_path") as mock_uploads:
+            with patch("app.utils.paths.get_runtime_uploads_path") as mock_uploads:
                 up = MagicMock(spec=Path)
                 up.exists.return_value = True
                 up.resolve.return_value = up
@@ -322,7 +322,7 @@ class TestDataSyncService:
             m = MagicMock()
             mock_zip.return_value.__enter__ = MagicMock(return_value=m)
             mock_zip.return_value.__exit__ = MagicMock()
-            with patch("app.utils.paths.get_uploads_path") as mock_uploads:
+            with patch("app.utils.paths.get_runtime_uploads_path") as mock_uploads:
                 up = MagicMock(spec=Path)
                 unsafe_file = MagicMock(spec=Path)
                 unsafe_file.is_file.return_value = True
@@ -341,7 +341,7 @@ class TestDataSyncService:
             m = MagicMock()
             mock_zip.return_value.__enter__ = MagicMock(return_value=m)
             mock_zip.return_value.__exit__ = MagicMock()
-            with patch("app.utils.paths.get_uploads_path") as mock_uploads:
+            with patch("app.utils.paths.get_runtime_uploads_path") as mock_uploads:
                 up = MagicMock(spec=Path)
                 up.exists.return_value = False
                 mock_uploads.return_value = up

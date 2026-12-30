@@ -12,12 +12,13 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core.data_permission import DataScope, apply_scope_filter, get_data_scope
 from app.core.database import get_db
+from app.core.config import settings
+from app.core.space_context import get_current_space_id
 from app.core.exceptions import AuthenticationException, NotFoundException
 from app.core.permission_utils import is_superuser, require_admin
 from app.core.response import ok_list
 from app.core.security import get_current_user, get_password_hash
 from app.core.cache import cache_result
-from app.core.config import settings
 from app.api.v1.deps import require_confirm_password
 from app.models.machine_code import MachineCode
 from app.models.organization import Organization
@@ -1263,8 +1264,14 @@ async def upload_avatar(
         error_detail="头像文件不能超过 2MB",
     )
 
-    # 保存文件到 uploads/avatars/（使用 settings.UPLOAD_DIR，兼容打包模式）
-    upload_dir = _Path(settings.UPLOAD_DIR) / "avatars"
+    # 保存文件到当前数据空间的 uploads/avatars/（兼容打包模式）。
+    # 默认空间保留 settings.UPLOAD_DIR 的旧测试接缝，恢复空间用其独立目录。
+    if get_current_space_id() == "default":
+        upload_dir = _Path(settings.UPLOAD_DIR) / "avatars"
+    else:
+        from app.utils.paths import get_runtime_uploads_path
+
+        upload_dir = _Path(get_runtime_uploads_path()) / "avatars"
     upload_dir.mkdir(parents=True, exist_ok=True)
     ext = (_os.path.splitext(avatar.filename or "avatar.png")[1] or ".png").lower()
     if ext not in (".jpg", ".jpeg", ".png", ".gif", ".webp"):

@@ -163,24 +163,24 @@ class ChunkedUploadService:
         """
         if temp_dir is None:
             try:
-                from app.utils.paths import get_uploads_path
+                from app.utils.paths import get_runtime_uploads_path
 
-                temp_dir = str(get_uploads_path("chunks"))
+                temp_dir = str(get_runtime_uploads_path("chunks"))
             except Exception as exc:  # noqa: BLE001 - 兜底但必须留痕
                 logger.warning('__init__ 兜底失败（已降级）: %s', exc, exc_info=True)
-                from app.utils.paths import get_uploads_path
+                from app.utils.paths import get_runtime_uploads_path
 
-                temp_dir = str(get_uploads_path("chunks"))
+                temp_dir = str(get_runtime_uploads_path("chunks"))
         if final_dir is None:
             try:
-                from app.utils.paths import get_uploads_path
+                from app.utils.paths import get_runtime_uploads_path
 
-                final_dir = str(get_uploads_path("files"))
+                final_dir = str(get_runtime_uploads_path("files"))
             except Exception as exc:  # noqa: BLE001 - 兜底但必须留痕
                 logger.warning('__init__ 兜底失败（已降级）: %s', exc, exc_info=True)
-                from app.utils.paths import get_uploads_path
+                from app.utils.paths import get_runtime_uploads_path
 
-                final_dir = str(get_uploads_path("files"))
+                final_dir = str(get_runtime_uploads_path("files"))
         self.temp_dir = Path(temp_dir)
         self.final_dir = Path(final_dir)
         self.default_chunk_size = default_chunk_size

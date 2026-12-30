@@ -25,6 +25,7 @@ from app.core.database import get_db
 from app.core.permission_utils import is_admin, is_superuser
 from app.core.response import ok_list
 from app.core.security import get_current_user
+from app.core.space_registry import new_space_session
 from app.models.user import User
 from app.services.data_validator_service import DataValidatorService
 from app.services.entity_import_validator import EntityImportValidator
@@ -345,8 +346,9 @@ async def _import_entities(
         # 仅校验模式：独立 DB 会话 + 屏蔽提交，执行完毕统一回滚。
         # 历史缺陷：导入服务内部 safe_commit 会真实落库，导致"仅校验"
         # 实际写入了数据（会话关闭无法撤销已提交事务）。
-        from app.core.database import SessionLocal
-        dry_db = SessionLocal()
+        # 校验模式必须打开请求所在数据空间的库；直接 SessionLocal 会在恢复空间
+        # 中连到默认库，校验结果与实际导入对象不一致。
+        dry_db = new_space_session()
         setattr(dry_db, "commit", lambda: None)  # 屏蔽会话内一切提交（含 safe_commit）
         try:
             dry_importer = ExcelImporterService(dry_db, current_user=current_user)

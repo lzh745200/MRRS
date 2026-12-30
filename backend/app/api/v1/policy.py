@@ -184,11 +184,11 @@ def _safe_isoformat(val) -> Optional[str]:
 def _resolve_safe_upload_path(candidate: str) -> str:
     """把客户端传入的附件 URL/路径解析为上传目录内的绝对路径。
 
-    - ``/uploads/xxx`` → ``settings.UPLOAD_DIR`` 之下的绝对路径；
+    - ``/uploads/xxx`` → 当前数据空间 uploads 根目录之下的绝对路径；
     - 其余值按普通路径处理（绝对 / 相对均可）。
 
     **包含性校验**：候选路径归一化（``realpath``，解析 ``..`` 与符号链接）后
-    必须位于 ``settings.UPLOAD_DIR``（``realpath``）之内，否则抛 400。
+    必须位于当前数据空间 uploads 根目录（``realpath``）之内，否则抛 400。
     写入（``_apply_attachments``）与读取（preview / download）共用同一实现：
     写入侧拦截 ``/uploads/../../etc/passwd`` 之类的目录穿越与任意绝对路径落库，
     读取侧拦截历史脏数据被 ``FileResponse`` 读出去（纵深防御）。
@@ -197,19 +197,20 @@ def _resolve_safe_upload_path(candidate: str) -> str:
     Raises:
         HTTPException: 400 —— 路径为空或落在上传目录之外。
     """
-    from app.core.config import settings
+    from app.utils.paths import get_runtime_uploads_path
 
     raw = (candidate or "").strip()
     if not raw:
         raise HTTPException(status_code=400, detail="附件路径不能为空")
 
+    base_upload = os.path.abspath(str(get_runtime_uploads_path()))
     if raw.startswith("/uploads/"):
         rel = raw[len("/uploads/"):].replace("/", os.sep)
-        local = os.path.join(os.path.abspath(settings.UPLOAD_DIR), rel)
+        local = os.path.join(base_upload, rel)
     else:
         local = os.path.abspath(raw)
 
-    base = os.path.normcase(os.path.realpath(os.path.abspath(settings.UPLOAD_DIR)))
+    base = os.path.normcase(os.path.realpath(base_upload))
     resolved = os.path.normcase(os.path.realpath(local))
     try:
         inside = os.path.commonpath([resolved, base]) == base
@@ -1913,10 +1914,10 @@ def _attachment_urls_of(policy: Policy) -> list:
     if not fp:
         return []
 
-    from app.core.config import settings
+    from app.utils.paths import get_runtime_uploads_path
 
     normalized = _os.path.normpath(_os.path.abspath(fp))
-    base = _os.path.normpath(_os.path.abspath(settings.UPLOAD_DIR))
+    base = _os.path.normpath(_os.path.abspath(str(get_runtime_uploads_path())))
     if normalized.startswith(base):
         rel = _os.path.relpath(normalized, base).replace(_os.sep, "/")
         return [f"/uploads/{rel}"]

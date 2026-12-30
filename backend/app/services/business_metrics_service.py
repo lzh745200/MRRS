@@ -17,6 +17,16 @@ from app.models.monitoring import APIMetric
 from app.models.user import User
 from app.models.data_report import DataReport, ReportStatus
 from app.core.database import SessionLocal
+from app.core.space_context import get_current_space_id
+
+
+def _metrics_session():
+    """返回当前数据空间可用的独立会话，默认空间保留原有测试替换点。"""
+    if get_current_space_id() == "default":
+        return SessionLocal()
+    from app.core.space_registry import new_space_session
+
+    return new_space_session()
 
 
 class BusinessMetricsService:
@@ -28,6 +38,7 @@ class BusinessMetricsService:
 
     def _get_cached(self, key: str) -> Optional[Any]:
         """获取缓存值"""
+        key = self._scoped_cache_key(key)
         entry = self._cache.pop(key, None)
         if entry is not None:
             value, timestamp = entry
@@ -38,7 +49,13 @@ class BusinessMetricsService:
 
     def _set_cached(self, key: str, value: Any):
         """设置缓存值"""
+        key = self._scoped_cache_key(key)
         self._cache[key] = (value, time.time())
+
+    @staticmethod
+    def _scoped_cache_key(key: str) -> str:
+        space_id = get_current_space_id()
+        return key if space_id == "default" else f"{space_id}:{key}"
 
     def get_fund_approval_metrics(self, db: Session) -> Dict:
         """
@@ -302,7 +319,7 @@ class BusinessMetricsService:
 
     def get_all_metrics(self) -> Dict:
         """获取所有业务指标"""
-        db = SessionLocal()
+        db = _metrics_session()
         try:
             return {
                 "fund_approval": self.get_fund_approval_metrics(db),

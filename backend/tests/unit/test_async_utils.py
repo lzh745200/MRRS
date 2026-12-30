@@ -59,6 +59,32 @@ class TestRunInThread:
         result = await run_in_thread(sync_kwargs, 5, b=20)
         assert result == 100
 
+    async def test_preserves_current_data_space(self):
+        """线程池必须继承请求上下文，否则恢复空间的 DB/路径会回落到默认空间。"""
+        from app.core.async_utils import run_in_thread
+        from app.core.space_context import current_space, get_current_space_id
+
+        def read_space():
+            return get_current_space_id()
+
+        with current_space("sp_0123456789abcdef"):
+            assert await run_in_thread(read_space) == "sp_0123456789abcdef"
+
+    async def test_context_changes_in_worker_do_not_leak_to_caller(self):
+        """只读隔离：工作线程里对 ContextVar 的修改不得反写到请求线程。"""
+        from app.core.async_utils import run_in_thread
+        from app.core.space_context import current_space, get_current_space_id
+
+        def switch_space():
+            from app.core.space_context import _set_space
+
+            _set_space("sp_0123456789abcdef")
+            return get_current_space_id()
+
+        with current_space("sp_fedcba9876543210"):
+            assert await run_in_thread(switch_space) == "sp_0123456789abcdef"
+            assert get_current_space_id() == "sp_fedcba9876543210"
+
 
 class TestRunInExecutor:
     """run_in_executor — alias for run_in_thread."""

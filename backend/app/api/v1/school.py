@@ -26,7 +26,9 @@ from ...core.config import settings
 from ...core.database import get_db
 from ...core.security import get_current_user
 from ...core.upload_security import validate_excel_upload
+from ...core.space_context import get_current_space_id
 from ...utils.upload_helper import read_upload_with_limit
+from ...utils.paths import get_runtime_uploads_path
 from ...models.school import (
     ProjectPhase,
     ScholarshipStatus,
@@ -164,7 +166,7 @@ def _validate_file_path(file_path: str) -> str:
     """验证并返回安全的文件路径"""
     if not os.path.isabs(file_path):
         file_path = os.path.abspath(file_path)
-    allowed_base = os.path.abspath(settings.UPLOAD_DIR)
+    allowed_base = _school_uploads_base()
     _norm_file = os.path.normpath(file_path)
     _norm_base = os.path.normpath(allowed_base).rstrip(os.sep)
     if not (_norm_file == _norm_base or _norm_file.startswith(_norm_base + os.sep)):
@@ -172,6 +174,13 @@ def _validate_file_path(file_path: str) -> str:
     if not os.path.exists(file_path):
         raise AppError.not_found("文件")
     return file_path
+
+
+def _school_uploads_base() -> str:
+    """当前空间的合法上传根；默认空间保留 settings.UPLOAD_DIR 兼容口径。"""
+    if get_current_space_id() != "default":
+        return os.path.abspath(str(get_runtime_uploads_path()))
+    return os.path.abspath(settings.UPLOAD_DIR)
 
 
 # ==================== Pydantic模型 ====================
@@ -1122,7 +1131,7 @@ async def upload_attachment(
         raise AppError.bad_request(f"不支持的文件类型: .{ext}")
 
     # 创建存储目录（使用绝对路径）
-    base_upload = os.path.abspath(settings.UPLOAD_DIR)
+    base_upload = _school_uploads_base()
     upload_dir = os.path.join(base_upload, "schools", str(school_id))
     os.makedirs(upload_dir, exist_ok=True)
 

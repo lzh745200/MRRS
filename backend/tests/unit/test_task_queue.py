@@ -460,3 +460,44 @@ class TestStopUnexpectedError:
         assert any("stop 兜底失败" in r.message for r in caplog.records)
         assert q._worker_tasks == []
         assert q._queue is None
+
+
+class TestTaskQueueContextPropagation:
+    """v1.19.19：队列任务必须继承提交时的数据空间上下文。"""
+
+    @pytest.mark.asyncio
+    async def test_sync_and_async_tasks_keep_submission_space(self):
+        from app.core.space_context import current_space, get_current_space_id
+        from app.services.task_queue import LocalTaskQueue, TaskStatus
+
+        space_id = "sp_0123456789abcdef"
+        q = LocalTaskQueue(max_workers=1)
+        # 模拟生产：队列在默认空间的启动阶段已开启，任务再从恢复空间提交。
+        await q.start()
+        try:
+            with current_space(space_id):
+                sync_id = await q.submit(lambda: get_current_space_id())
+
+                async def _async_space() -> str:
+                    await asyncio.sleep(0)
+                    return get_current_space_id()
+
+                async_id = await q.submit(_async_space)
+
+            for _ in range(200):
+                sync_task = q.get_task(sync_id)
+                async_task = q.get_task(async_id)
+                if (
+                    sync_task["status"] in (TaskStatus.COMPLETED, TaskStatus.FAILED)
+                    and async_task["status"] in (TaskStatus.COMPLETED, TaskStatus.FAILED)
+                ):
+                    break
+                await asyncio.sleep(0.01)
+
+            assert sync_task is not None and sync_task["status"] == TaskStatus.COMPLETED
+            assert async_task is not None and async_task["status"] == TaskStatus.COMPLETED
+            assert sync_task["result"] == space_id
+            assert async_task["result"] == space_id
+            assert get_current_space_id() == "default"
+        finally:
+            await q.stop()

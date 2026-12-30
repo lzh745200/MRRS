@@ -1553,6 +1553,7 @@ async def upload_section_attachment(
     _get_village_or_404(db, village_id, current_user)
     from app.models.supported_village import VillageAttachment
     import os as _os
+    from app.utils.paths import get_runtime_uploads_path
 
     # R2 第二层：分块读取 + 滚动计数（附件上限沿用全局 MAX_FILE_SIZE）
     content = await read_upload_with_limit(
@@ -1562,7 +1563,7 @@ async def upload_section_attachment(
     ext = _os.path.splitext(safe_name)[1].lower()
     if ext in _BLOCKED_ATTACHMENT_EXTENSIONS:
         raise HTTPException(status_code=400, detail=f"不允许上传该类型附件: {ext}")
-    upload_dir = _os.path.join(settings.UPLOAD_DIR, "sections")
+    upload_dir = str(get_runtime_uploads_path("sections"))
     _os.makedirs(upload_dir, exist_ok=True)
     # 文件名与区块名都必须净化：原实现直接拼接 file.filename，既可 ../ 穿越，
     # 也可写入 .html/.svg 形成静态目录下的存储型 XSS

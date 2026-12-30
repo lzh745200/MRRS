@@ -362,9 +362,11 @@ def _run_export_task(task_id: str) -> None:
 
     该函数在任务队列的工作线程中运行（同步函数，由 run_in_executor 调度）。
     """
-    from app.core.database import SessionLocal
+    from app.core.space_registry import new_space_session
 
-    db = SessionLocal()
+    # 任务由 LocalTaskQueue 在提交时的空间上下文中启动；new_space_session()
+    # 按当前 ContextVar 选择默认库或恢复空间库，不能写死 SessionLocal。
+    db = new_space_session()
     try:
         task = db.query(ExportTask).filter(ExportTask.task_id == task_id).first()
         if not task:

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.permission_utils import is_admin
 from app.core.security import get_current_active_user
+from app.core.space_registry import new_space_session
 from app.middleware.metrics_middleware import metrics_store
 from app.models.user import User
 from app.services.business_metrics_service import business_metrics_service
@@ -98,9 +99,8 @@ async def get_performance_dashboard(
     # 数据库统计
     db_stats = {}
     try:
-        from app.core.database import SessionLocal
         from sqlalchemy import text
-        db = SessionLocal()
+        db = new_space_session()
         try:
             # 表行数统计（tables 为硬编码白名单，不接收任何外部输入，无注入风险）
             tables = ["users", "funds", "projects", "supported_villages", "schools", "audit_logs"]

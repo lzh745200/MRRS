@@ -239,10 +239,14 @@ async def _authenticate_backup_delete_request(request: Request) -> str:
 def _is_public_web_dir(path: str) -> bool:
     """目标目录是否落在静态可下载目录内（防止备份包被匿名直下）。"""
     from app.core.config import settings
-    from app.utils.paths import get_uploads_path
+    from app.utils.paths import get_runtime_uploads_path, get_uploads_path
 
     real = os.path.realpath(path)
-    roots = {os.path.realpath(settings.UPLOAD_DIR), os.path.realpath(str(get_uploads_path()))}
+    roots = {
+        os.path.realpath(settings.UPLOAD_DIR),
+        os.path.realpath(str(get_uploads_path())),
+        os.path.realpath(str(get_runtime_uploads_path())),
+    }
     return any(real == root or real.startswith(root + os.sep) for root in roots)
 
 

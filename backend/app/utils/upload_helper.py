@@ -394,7 +394,16 @@ async def save_upload_file(
     _validate_upload_extension(ext, _allowed, type_status_code)
 
     # 2. 存储目录（归一化 + 绝对路径，防路径遍历）
-    base_upload = os.path.abspath(settings.UPLOAD_DIR)
+    # 恢复空间必须写入自己的 uploads；默认空间保留读取本模块 settings 的旧行为，
+    # 兼容既有单测对 uh.settings 的局部替换。
+    from app.core.space_context import get_current_space_id
+
+    if get_current_space_id() != "default":
+        from app.utils.paths import get_runtime_uploads_path
+
+        base_upload = os.path.abspath(str(get_runtime_uploads_path()))
+    else:
+        base_upload = os.path.abspath(settings.UPLOAD_DIR)
     safe_dir = _sanitize_sub_dir(sub_dir)
     upload_dir = os.path.join(base_upload, safe_dir) if safe_dir else base_upload
     os.makedirs(upload_dir, exist_ok=True)

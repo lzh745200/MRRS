@@ -535,10 +535,10 @@ class TestBudgetDataScope:
                 "file_name": "a.pdf",
                 "file_size": 3,
                 "file_type": "application/pdf",
+                "url": "/uploads/x/a.pdf",
             }
 
-        with _patch.object(upload_helper, "save_upload_file", _fake_save), \
-                _patch("app.api.v1.fund_budgets.settings.UPLOAD_DIR", "C:/uploads"):
+        with _patch.object(upload_helper, "save_upload_file", _fake_save):
             up = client.post(
                 "/api/v1/fund-budgets/1/attachments",
                 files={"file": ("a.pdf", b"%PDF", "application/pdf")},

@@ -423,7 +423,7 @@ class TestDataSyncServiceBranches:
         uploads.mkdir()
         (uploads / "sub").mkdir()
         (uploads / "a.txt").write_text("hello", encoding="utf-8")
-        monkeypatch.setattr("app.utils.paths.get_uploads_path", lambda: uploads)
+        monkeypatch.setattr("app.utils.paths.get_runtime_uploads_path", lambda: uploads)
         svc = DataSyncService()
         svc.sync_dir = tmp_path
         package_path = svc._save_export_package({"tables": {}}, "pkgA", include_files=True)

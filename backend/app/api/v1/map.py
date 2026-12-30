@@ -68,6 +68,16 @@ _map_cache_lock = threading.Lock()
 _DISTANCES_TTL = 600  # 10 分钟
 
 
+def _distances_cache_key(user_id: int) -> str:
+    """地图距离缓存键：非默认空间必须带空间前缀，避免相同用户 ID 串读。"""
+    from app.core.space_context import get_current_space_id
+
+    space_id = get_current_space_id()
+    if space_id == "default":
+        return f"map_distances:{user_id}"
+    return f"map_distances:{space_id}:{user_id}"
+
+
 def _build_map_cache():
     """构造地图 diskcache 缓存实例（仅由 _get_map_cache 首次调用时执行）。
 
@@ -745,7 +755,7 @@ async def get_distances(
     山区公路修正系数: 1.4, 平均时速: 45km/h
     """
     user_id = getattr(current_user, "id", 0)
-    cache_key = f"map_distances:{user_id}"
+    cache_key = _distances_cache_key(user_id)
     # 惰性获取缓存：首次访问 /distances 时才构造 diskcache，避免拖慢应用冷启动
     map_cache = _get_map_cache()
     if map_cache is not None:
