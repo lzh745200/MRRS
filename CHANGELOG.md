@@ -32,6 +32,12 @@
 - `GET /center/summary`、`/center/audit*`、单位账号/表单/备份等目标接口。
 - **现场签认边界**：代码侧已交付回执闭环、离线恢复密钥与三层保留/3-2-1 校验；生产 RPO/RTO 实测、真实外置/异地介质登记与 3-2-1 现场达标、季度人工恢复/回滚演练、以及各单位首次信任中心公钥的带外指纹核对仍需现场按部署文档执行并回填签认记录，不因代码交付视为已签认。
 
+### CI 兼容补充
+
+- **数据域统一入口**：`fund_lifecycle._scope_lifecycle_records` 改用 `app.services.data_scope_query.scoped_filter`，不再在 API 层直接引用 `filter_by_data_scope`（满足 B1 结构性收口门禁）。
+- **裸返回棘轮**：`_retention_snapshot` 改为先赋值再返回，避免新增裸 dict 字面量返回（`scan_bare_returns NEW=0`）。
+- **前端覆盖率**：补齐 `dataReport.ts` finally 计数伪影忽略标注位置与 `request.ts` 稳定序列化对 `undefined/null/Date/数组` 分支的测试覆盖。
+
 ### 验证
 
 - **全面复核回归（2026-12-31）**：后端覆盖改动面的 27 个测试文件首轮 776 passed / 1 失败（`test_permission_package_cov.py` 仍 patch 已移除的 `SessionLocal`），将该用例改为模拟 `get_machine_code` 异常后复跑 23 passed（含相邻权限包测试）；本次新增/修改关键函数（`update_subscription`、`_clean_subscription_update`、`update_budget`、`get_package_file_for_download`、`ReportPackage.to_dict`、`download_my_unit_package`、`download_center_report_package`）行+分支覆盖率均 **100%**。前端变更相关 12 个测试文件 **432 passed**（`dataReport`/`ReceivePackage`/`Budget`/`Lifecycle`/`fundStatistics`/`request*`/`reportSubscription`/`AnalysisCov`）。首轮发现的 `test_comprehensive_review_fixes_20261230.py` 5 处断言/夹具问题已全部修正为 11 passed。

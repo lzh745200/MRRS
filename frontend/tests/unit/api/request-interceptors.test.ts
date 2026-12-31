@@ -56,7 +56,13 @@ vi.mock('@/composables/useSafeData', () => ({
   safeArray: (arr: any) => (Array.isArray(arr) ? arr : []),
 }))
 
-import { freezeRequests, unfreezeRequests, _setCachedToken } from '@/api/request'
+import {
+  freezeRequests,
+  unfreezeRequests,
+  _setCachedToken,
+  cancelAllRequests,
+  getPendingRequestCount,
+} from '@/api/request'
 import { ElMessage } from 'element-plus'
 
 describe('api/request — interceptors', () => {
@@ -67,6 +73,26 @@ describe('api/request — interceptors', () => {
   })
 
   describe('request interceptor', () => {
+    it('GET 去重 key 支持 undefined/null/Date/数组等特殊参数', async () => {
+      cancelAllRequests()
+      const base = { method: 'GET', url: '/special-params-test', headers: {} as any }
+      await handlers.request({ ...base, params: { a: undefined } })
+      expect(getPendingRequestCount()).toBe(1)
+      await handlers.request({ ...base, params: { a: null } })
+      expect(getPendingRequestCount()).toBe(2)
+      await handlers.request({
+        ...base,
+        params: { a: new Date('2026-01-01T00:00:00.000Z') },
+      })
+      expect(getPendingRequestCount()).toBe(3)
+      await handlers.request({ ...base, params: { a: [1, null, undefined, { b: 2 }] } })
+      expect(getPendingRequestCount()).toBe(4)
+      // 相同嵌套参数命中同一 key，不新增挂起项
+      await handlers.request({ ...base, params: { a: [1, null, undefined, { b: 2 }] } })
+      expect(getPendingRequestCount()).toBe(4)
+      cancelAllRequests()
+    })
+
     it('在冻结状态时拒绝请求', async () => {
       freezeRequests()
       const config = { method: 'GET', url: '/test', headers: {} }

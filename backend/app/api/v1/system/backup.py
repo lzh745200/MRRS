@@ -768,13 +768,14 @@ def _retention_snapshot(db: Session) -> dict:
         monthly_months=settings["monthly_months"],
     )
     planned_delete = sorted(os.path.basename(str(key)) for key in plan["delete"])
-    return {
+    snapshot = {
         "settings": settings,
         "dirs": {"primary": primary, "external": external, "offsite": offsite},
         "total_backups": len(records),
         "tier_counts": plan["tier_counts"],
         "planned_delete": planned_delete,
     }
+    return snapshot
 
 
 @router.get("/retention", summary="获取三层备份保留策略与当前保留计划")

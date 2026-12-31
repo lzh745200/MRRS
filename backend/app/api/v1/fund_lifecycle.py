@@ -169,10 +169,8 @@ def _scope_lifecycle_records(query, model, current_user, db: Optional[Session] =
         return query
     if db is None:
         return query.filter(model.created_by.in_(_creator_identity_aliases(current_user, None)))
-    from ...core.data_permission import filter_by_data_scope
-
-    accessible_projects = filter_by_data_scope(
-        db.query(Project.id).filter(Project.is_active.is_(True)), Project, current_user, db=db
+    accessible_projects = scoped_filter(
+        db.query(Project.id).filter(Project.is_active.is_(True)), Project, current_user
     )
     project_clause = and_(model.project_id.isnot(None), model.project_id.in_(accessible_projects))
     return query.filter(or_(project_clause, _standalone_list_clause(model, current_user, db)))
