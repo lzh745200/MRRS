@@ -83,7 +83,6 @@ export interface FundSummaryData {
 export interface FundQueryParams {
   year?: number
   village_id?: number
-  department?: string
   year_start?: number
   year_end?: number
 }

@@ -1,3 +1,43 @@
+## [1.19.20] - 2026-12-31 — P1 上报回执闭环、离线恢复密钥、三层保留与全面复核修复
+
+> P1 收口与全面复核修复：上报包 `.mrpack` 与签名回执包 `.rcpt` 闭环、per-admin 离线恢复密钥、三层备份保留（7 日 / 4 周 / 12 月）与 3-2-1 校验。新增迁移 `report_package_001`、`report_receipt_001`、`admin_recovery_001`（单 head `admin_recovery_001`；87 个迁移），API 端点 919。包文件为权威载体，**不**将包内记录展开写入旧业务表；仍未实现能力在下方显式列明，现场签认边界见部署文档。
+
+### Added
+
+- **新边界表（迁移 `report_package_001`）**：`report_packages`（`package_id` 唯一、`(unit_id, period, seq)` 唯一约束；含 `unit_code`、`base_package_id`、`schema_version`、`package_type`、`file_path/file_size/sha256/signature/signer_key_id`、`record_count`、`manifest_json`、`status/error_summary`、`received_at/by`、`validated_at`、`committed_at/by`、`revoked_at/by`、`legacy_package_id` 等）与 `report_receipts`（`package_id` 唯一；`result/message`、`acknowledged_at/by`、`legacy_report_id` 等）；模型注册于 `app/models/__init__.py`，旧 `data_packages`/`data_reports` 保留不动。
+- **上报包服务 `report_package_service`**：`.mrpack` v2 zip 结构预校验（白名单成员、大小上限、禁止重复/穿越成员）、manifest canonical JSON 与 Ed25519 验签（复用 `unit_key_service`，按签名时间/吊销判定）、`unit_grants` 的 `edit` 授权校验、`checksums.sha256`/行数/JSONL 对象校验；同 `package_id` 幂等返回/异内容篡改拒绝（409）、同单位同周期 `seq` 冲突与 `base_package_id` 基线校验；`import/validate/commit/revoke/list/export/acknowledge` 全链路。导出把签名头 `signed_at` 统一为带时区 UTC 文本，确保导入端与 `manifest.created_at` 绑定的校验成立。
+- **中心端点（`center_admin`，`units:read/write` 守卫）**：`GET /api/v1/center/packages`、`GET /center/packages/{package_id}/download`（原包下载）、`POST /center/packages/import`、`POST /center/packages/{package_id}/validate`、`POST /center/packages/{package_id}/commit`、`POST /center/packages/{package_id}/revoke?confirm=true`；导入/校验失败记录拒绝审计（篡改记 `package_tamper`，其余 `report_package_rejected`），成功记对应动作审计。
+- **基层端点（`unit_admin` 可写）**：`GET /api/v1/unit/packages`、`POST /unit/packages/export`（返回 `download_url`）、`GET /unit/packages/{package_id}/download`（仅本单位原包下载）、`GET /unit/receipts`、`POST /unit/packages/import-receipt`（上传 `.rcpt` 回执包：验签、核对本单位上报包后幂等落库/确认；首次信任中心公钥须带 `trust_center_key=true`）；写 `report_package_export` / `report_receipt_ack` / `report_receipt_rejected` / `center_key_trusted` 审计。
+- **回执包 `.rcpt` 闭环（迁移 `report_receipt_001`）**：`report_receipts` 追加 `receipt_id/receipt_file_path/receipt_sha256/receipt_signer_key_id/receipt_signer_fingerprint/receipt_signed_at/center_code`；中心用本中心激活密钥签发（`receipt.json` + `checksums.sha256` + `signature.ed25519`，绑定 `package_id/package_sha256/unit_code/period/seq/result`）；中心端点 `GET/POST /api/v1/center/keys`、`POST /center/keys/rotate`、`POST /center/packages/{package_id}/receipt`、`GET /center/packages/{package_id}/receipt/download`。基层验签后更新本单位包状态（accepted→committed、archived→archived、revoked→revoked）并记录确认时间/人；回执结果变化时清空旧签发文件与确认状态，需中心重签与基层重确认。
+- **per-admin 离线恢复密钥（迁移 `admin_recovery_001`）**：新表 `admin_recovery_keys`（仅存 bcrypt 哈希与末 4 位提示）；`GET/POST/DELETE /api/v1/system/admin/recovery-key`（管理员登录态，生成/吊销需 `X-Confirm-Password` 二次确认，同一管理员同时仅一个生效密钥）；本机 loopback 端点 `POST /api/v1/machine-code/reset-admin-with-recovery-key` 一次性重置管理员口令（5 次/分钟限流；连续 5 次失败自动吊销；成功后清除锁定、吊销全部旧令牌；新密码长度 8-128 且先校验不消耗密钥）；写 `admin_recovery_key_generate/revoke/used` 审计。
+- **三层备份保留与 3-2-1 校验**：默认启用三层保留（7 日保留每日全部、4 周每周最新、12 月每月最新；不可解析时间的脏记录保留并计 `unknown`），`backup_tiered_retention=false` 可回退旧单层 `backup_retention_days`；调度器清理与备份后清理统一接入；新增 `GET/PUT /api/v1/system/backup/retention`（管理员可改阈值及 `backup_external_dir` / `backup_offsite_dir`）与 `GET /api/v1/system/backup/compliance/321`（只读检查 3 份副本 / 2 种介质 / 1 份异地或离线，返回 `compliant` 与 `gaps`）。
+- **状态机**：`received → validated → committed`；校验失败 `rejected`；`commit` 新 `seq` 将同单位同周期既有 `committed` 置 `superseded` 并写 `accepted` 回执；迟到旧 `seq` 仅 `archived`（写 `archived` 回执）；`revoke` 仅接受 `committed` 且需 `confirm=true`，置 `revoked` 并恢复同单位同周期最近 `superseded` 版本为 `committed`（写 `revoked` 回执），不物理删除包文件。
+- **测试与门禁**：新增 `test_report_package_service.py`、`test_report_package_api.py`、`test_report_package_001_migration.py`、`test_comprehensive_review_fixes_20261230.py`、`test_review_download_and_nulls_20261231.py`；`test_branch_closure_r22.py` 备份上传临时目录改为 pytest `tmp_path` 并清理仓库内残留；`action_coverage` 基线随新增 10 个守卫路由更新。同步 `deliverables/*` 方案/去向清单/README、部署文档与版本号到 1.19.20。
+
+### Fixed
+
+- **即时备份跨线程空间丢失**：`immediate_backup` 捕获触发时 `space_id` 并在线程内恢复上下文；非默认空间使用外部目标目录时落 `target_dir/<space_id>` 子目录，避免与默认空间混放。
+- **权限包机器码与审计反查**：机器码获取不再白开默认库 `SessionLocal`；审计中间件 `user_id` 反查只缓存正命中，不固化未创建/改名用户的空值。
+- **经费生命周期归属与越权**：合同/凭证 `created_by` 统一存 `username`（列表兼容无冲突历史 `full_name`）；挂在项目下的记录列表按项目数据域过滤，与详情口径一致；`quota-lock` 对无 `project_id` 的独立经费补记录级数据域守卫（防 IDOR），如实回执“仅核验未落锁定”，前端改为「额度核验」并按返回提示 `warning`。
+- **经费预算与统计**：预算创建缺省归属当前用户组织（避免 `organization_id=NULL` 孤儿预算），支持编辑 `year`/`category`；显式传 `null` 的非空字段忽略（防 IntegrityError 500）；四个经费统计端点统一支持 `year`/`village_id` 筛选；预算响应补 `used_amount`，前端表单「结余原因」改为真实的「预算说明（description）」。
+- **数据上报接口与前端闭环**：响应 Schema 补全 `report_code/package_id/submitted_at` 等字段并容忍历史 `title/report_type=NULL`；列表批量富化单位名与包信息；`/received` 支持来源单位与时间筛选；`/preview` 返回样例行（前端 `previewReport` 改调 `/preview`）；前端拒绝改为合法 `action`/`rejection_reason`、下载改真实文件流 `/download`、列表/接收筛选同步。
+- **报表订阅**：`format`/`output_format` 归一并双向同步（`excel`→`xlsx`，调度唯一读 `format`）；`ReportSubscriptionResponse` 补全字段避免 `response_model` 剥字段；更新时不可空列（`name`/`report_type`/`frequency`/`format`/`output_format`）显式 `null` 统一忽略，修复 `format:null` 写入后更新/详情接口 500。
+- **前端请求层**：请求去重 key 改用递归稳定序列化（修复嵌套对象被数组 replacer 过滤成 `{}` 导致误取消不同请求），method 统一小写、离线 mock 回退去重清理同构；401 排队重放标记 `_retry=true`（防二次刷新循环），新 access_token 取值同时兼容信封与裸格式。
+- **上报包下载闭环与路径脱敏**：`ReportPackage.to_dict()` 不再返回服务器绝对路径 `file_path`（改返回 `file_name`）；新增中心/基层两个原包下载端点，带单位归属与导出目录边界校验（防目录穿越/越权），修复此前导出只落服务端磁盘、调用方无法取得 `.mrpack` 的断点。
+
+### Not implemented
+
+- 包加密（`manifest.encrypted=true` / AES-256-GCM 口令加密）与 `.grpack` 填报授权包。
+- 记录级业务校验（必填/枚举/引用/跨周期对账）与旧业务表展开入库：`commit` 只推进包状态/回执，包文件为权威载体；旧 `data_packages`/`data_reports` 回填 `legacy_*` 待维护窗口。
+- `GET /center/summary`、`/center/audit*`、单位账号/表单/备份等目标接口。
+- **现场签认边界**：代码侧已交付回执闭环、离线恢复密钥与三层保留/3-2-1 校验；生产 RPO/RTO 实测、真实外置/异地介质登记与 3-2-1 现场达标、季度人工恢复/回滚演练、以及各单位首次信任中心公钥的带外指纹核对仍需现场按部署文档执行并回填签认记录，不因代码交付视为已签认。
+
+### 验证
+
+- **全面复核回归（2026-12-31）**：后端覆盖改动面的 27 个测试文件首轮 776 passed / 1 失败（`test_permission_package_cov.py` 仍 patch 已移除的 `SessionLocal`），将该用例改为模拟 `get_machine_code` 异常后复跑 23 passed（含相邻权限包测试）；本次新增/修改关键函数（`update_subscription`、`_clean_subscription_update`、`update_budget`、`get_package_file_for_download`、`ReportPackage.to_dict`、`download_my_unit_package`、`download_center_report_package`）行+分支覆盖率均 **100%**。前端变更相关 12 个测试文件 **432 passed**（`dataReport`/`ReceivePackage`/`Budget`/`Lifecycle`/`fundStatistics`/`request*`/`reportSubscription`/`AnalysisCov`）。首轮发现的 `test_comprehensive_review_fixes_20261230.py` 5 处断言/夹具问题已全部修正为 11 passed。
+- **P1 收口新增回归（2026-12-31）**：`test_report_receipt_closure_r11920.py` 22 例（回执签发/下载/验签导入/信任登记/篡改与异常分支）、`test_admin_recovery_key_r11920.py` 8 例（生成/吊销/一次性使用/失败锁定/本机端点）、`test_backup_retention_321_r11920.py` 15 例（三层计划/清理/3-2-1 校验/配置接口/调度分支）、`test_report_receipt_001_migration.py` 3 例、`test_admin_recovery_001_migration.py` 2 例全部通过；新增/修改关键函数行+分支覆盖率均 100%。
+- **门禁与静态检查**：`flake8 app/ --max-line-length=120 --max-complexity=16` 0；`vue-tsc --noEmit` 0；变更前端文件 ESLint `--max-warnings=0` 0；`run_gates.py` **45/45 PASS**；`scan_bare_returns` 未超基线；类型债 mypy 66/66。**最终全量覆盖率与全量套件以 CI PR Checks 为准**。
+
 ## [1.19.19] - 2026-12-30 — 数据空间线程上下文与导入导出作用域修复
 
 > 补丁版本：修复从备份恢复的数据空间中，后台线程/异步任务丢失当前数据空间上下文，导出日志写入默认库触发外键失败，以及上传、导出、缓存、审计会话在非默认空间串用默认库/默认目录的问题。无新增迁移，单 head 仍为 `unit_key_001`（84 个迁移），API 契约不变。

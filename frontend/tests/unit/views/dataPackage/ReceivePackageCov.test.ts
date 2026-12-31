@@ -17,18 +17,29 @@ import { createPinia, setActivePinia } from 'pinia'
 import ImportPreviewDialog from '@/components/import/ImportPreviewDialog.vue'
 
 // vi.mock 工厂提升求值，引用对象须先放入 vi.hoisted 初始化
-const { ElMessage, confirmMock, mockPost, mockApiRequest, mockGet, logError, authState } =
-  vi.hoisted(() => {
-    return {
-      ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
-      confirmMock: vi.fn(),
-      mockPost: vi.fn(),
-      mockApiRequest: vi.fn(),
-      mockGet: vi.fn(),
-      logError: vi.fn(),
-      authState: { isAdmin: true },
-    }
-  })
+const {
+  ElMessage,
+  confirmMock,
+  mockPost,
+  mockApiRequest,
+  mockGet,
+  mockAxiosGet,
+  mockDownloadBlobAsFile,
+  logError,
+  authState,
+} = vi.hoisted(() => {
+  return {
+    ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+    confirmMock: vi.fn(),
+    mockPost: vi.fn(),
+    mockApiRequest: vi.fn(),
+    mockGet: vi.fn(),
+    mockAxiosGet: vi.fn(),
+    mockDownloadBlobAsFile: vi.fn(),
+    logError: vi.fn(),
+    authState: { isAdmin: true },
+  }
+})
 
 vi.mock('element-plus', () => ({
   ElMessage,
@@ -45,7 +56,12 @@ vi.mock('@/api/request', () => ({
   put: vi.fn(),
   del: vi.fn(),
   apiRequest: (...args: any[]) => mockApiRequest(...args),
+  default: { get: (...args: any[]) => mockAxiosGet(...args) },
   getCsrfToken: vi.fn(() => Promise.resolve('test-csrf')),
+}))
+
+vi.mock('@/api/helpers/blobDownload', () => ({
+  downloadBlobAsFile: (...args: any[]) => mockDownloadBlobAsFile(...args),
 }))
 
 vi.mock('@/utils/logger', () => ({
@@ -77,7 +93,7 @@ const rowA = {
   package_code: 'PKG-A',
   data_types: '["villages","projects"]', // JSON 字符串解析侧
   record_count: 5,
-  status: 'pending', // 接收/拒绝按钮 v-if 左支
+  status: 'submitted', // 接收/拒绝按钮 v-if 真支（待接收）
   submitted_at: '2024-01-01T02:00:00',
   created_at: '2024-01-01T01:00:00',
 }
@@ -88,7 +104,7 @@ const rowB = {
   report_code: 'RC-B', // package_code 缺省 → report_code 侧
   data_types: ['funds'], // 数组直返侧
   record_count: null, // ?? '-' 右侧
-  status: 'submitted', // v-if 左假右真
+  status: 'approved', // v-if 假（已接收，无接收/拒绝按钮）
   submitted_at: null, // || created_at 右侧
   created_at: '2024-02-01T02:00:00',
 }
@@ -97,7 +113,7 @@ const rowC = {
   source_org_id: 3, // 名称/标题全缺 → `单位#3`
   // package_code/report_code 全缺 → '-'
   data_types: 'not-json', // JSON 解析失败 → []
-  status: 'received', // v-if 双假 → 无接收/拒绝按钮
+  status: 'draft', // v-if 假 → 无接收/拒绝按钮
   // submitted_at/created_at 全缺 → formatDate(undefined) → '-'
 }
 const rowD = {
@@ -124,7 +140,7 @@ function defaultApiRouter(config: any): Promise<any> {
   if (url === '/organizations/subordinates') {
     return Promise.resolve({ data: [{ id: 1, name: '下级单位A' }] })
   }
-  if (/^\/data-reports\/\d+$/.test(url)) return Promise.resolve(previewArray)
+  if (/^\/data-reports\/\d+\/preview$/.test(url)) return Promise.resolve({ preview: previewArray })
   return Promise.resolve({})
 }
 
@@ -220,6 +236,10 @@ beforeEach(() => {
   mockApiRequest.mockImplementation(defaultApiRouter)
   mockPost.mockImplementation(defaultPostRouter)
   mockGet.mockImplementation(defaultGetRouter)
+  mockAxiosGet.mockResolvedValue({ data: new Blob(['x']), headers: {} })
+  mockDownloadBlobAsFile.mockImplementation(async (fn: () => Promise<unknown>) => {
+    await fn()
+  })
   confirmMock.mockResolvedValue('confirm')
 })
 
@@ -252,9 +272,9 @@ describe('初始加载与筛选', () => {
     expect(wrapper.text()).toContain('村庄数据')
     expect(wrapper.text()).toContain('项目数据')
     expect(wrapper.text()).toContain('资金数据')
-    // 状态列：待接收/已提交/已接收/未知回退原样
+    // 状态列：待接收/草稿/已接收/未知回退原样
     expect(wrapper.text()).toContain('待接收')
-    expect(wrapper.text()).toContain('已提交')
+    expect(wrapper.text()).toContain('草稿')
     expect(wrapper.text()).toContain('已接收')
     expect(wrapper.text()).toContain('weird')
     // 分页 total>0 渲染
@@ -269,7 +289,7 @@ describe('初始加载与筛选', () => {
 
     const selects = wrapper.findAllComponents({ name: 'ElSelect' })
     selects[0].vm.$emit('update:modelValue', 1) // filters.sourceOrgId
-    selects[1].vm.$emit('update:modelValue', 'pending') // filters.status
+    selects[1].vm.$emit('update:modelValue', 'submitted') // filters.status
     const range: [Date, Date] = [new Date('2024-01-01T00:00:00'), new Date('2024-01-31T00:00:00')]
     wrapper.findComponent({ name: 'ElDatePicker' }).vm.$emit('update:modelValue', range)
     await nextTick()
@@ -278,13 +298,15 @@ describe('初始加载与筛选', () => {
     const receivedCall = mockApiRequest.mock.calls.find(
       (c: any) => c[0]?.url === '/data-reports/received'
     )
+    const expectedEnd = new Date(range[1])
+    expectedEnd.setHours(23, 59, 59, 999)
     expect(receivedCall[0].params).toEqual({
       page: 1,
       page_size: 20,
       source_org_id: 1,
-      status: 'pending',
+      status: 'submitted',
       start_date: range[0].toISOString(),
-      end_date: range[1].toISOString(),
+      end_date: expectedEnd.toISOString(),
     })
 
     const vm = wrapper.vm as any
@@ -310,6 +332,37 @@ describe('初始加载与筛选', () => {
     await vm.loadReports()
     expect(ElMessage.error).toHaveBeenCalledWith('加载数据失败')
     expect(vm.loading).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('loadReports：store 内部吞错写 error.value 时页面也必须提示，不能静默空表', async () => {
+    const wrapper = mountComp()
+    await flushPromises()
+    const store = useDataReportStore()
+    vi.spyOn(store, 'fetchReceivedReports').mockImplementation(() => {
+      store.error = '筛选接口不可用'
+      return Promise.resolve()
+    })
+    const vm = wrapper.vm as any
+    // dateRange 非空但元素缺省？普通非空数组已由前一个测试覆盖；这里补 dateRange 空数组分支
+    vm.filters.dateRange = []
+    await vm.loadReports()
+    expect(ElMessage.error).toHaveBeenCalledWith('筛选接口不可用')
+    expect(vm.loading).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('parseDataTypes：对 null / 标量 / 非数组 JSON / 混合数组恒返回字符串数组', async () => {
+    const wrapper = mountComp()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.parseDataTypes(['a', 1, null])).toEqual(['a'])
+    expect(vm.parseDataTypes(null)).toEqual([])
+    expect(vm.parseDataTypes(123)).toEqual([])
+    expect(vm.parseDataTypes('')).toEqual([])
+    expect(vm.parseDataTypes('null')).toEqual([])
+    expect(vm.parseDataTypes('{"a":1}')).toEqual([])
+    expect(vm.parseDataTypes('["villages", 2]')).toEqual(['villages'])
     wrapper.unmount()
   })
 
@@ -365,8 +418,8 @@ describe('列表行交互：接收/拒绝/下载', () => {
     const wrapper = mountComp()
     await flushPromises()
     const vm = wrapper.vm as any
-    // title 侧（rowB）
-    await clickBtn(wrapper, '接收', 1)
+    // title 侧（rowB 已改为 approved 无按钮，直接调用处理函数验证 title 分支）
+    await vm.handleReceive({ id: 102, source_org_id: 2, title: '标题乙', status: 'submitted' })
     expect(confirmMock).toHaveBeenCalledWith(
       expect.stringContaining('标题乙'),
       '确认接收',
@@ -436,7 +489,7 @@ describe('列表行交互：接收/拒绝/下载', () => {
       expect.objectContaining({
         method: 'POST',
         url: '/data-reports/101/review',
-        data: { decision: 'reject', comment: '数据不全' },
+        data: { action: 'reject', comment: '数据不全', rejection_reason: '数据不全' },
       })
     )
     expect(ElMessage.success).toHaveBeenCalledWith('已拒绝该数据包')
@@ -476,19 +529,14 @@ describe('列表行交互：接收/拒绝/下载', () => {
     wrapper.unmount()
   })
 
-  it('点击「下载」：成功提示；失败提示下载失败', async () => {
+  it('点击「下载」：走真实文件流下载成功提示；失败提示下载失败', async () => {
     const wrapper = mountComp()
     await flushPromises()
     const vm = wrapper.vm as any
     await clickBtn(wrapper, '下载', 0) // rowA
-    expect(mockApiRequest).toHaveBeenCalledWith(
-      expect.objectContaining({ method: 'GET', url: '/data-reports/101/package' })
-    )
+    expect(mockAxiosGet).toHaveBeenCalledWith('/data-reports/101/download', { responseType: 'blob' })
     expect(ElMessage.success).toHaveBeenCalledWith('下载已开始')
-    mockApiRequest.mockImplementation((config: any) => {
-      if (config?.url?.endsWith('/package')) return Promise.reject(new Error('net'))
-      return defaultApiRouter(config)
-    })
+    mockAxiosGet.mockRejectedValueOnce(new Error('net'))
     await vm.handleDownload(rowB as any)
     expect(ElMessage.error).toHaveBeenCalledWith('下载失败')
     wrapper.unmount()
@@ -502,7 +550,7 @@ describe('预览对话框', () => {
     const vm = wrapper.vm as any
     await clickBtn(wrapper, '预览', 0) // rowA
     expect(mockApiRequest).toHaveBeenCalledWith(
-      expect.objectContaining({ method: 'GET', url: '/data-reports/101' })
+      expect.objectContaining({ method: 'GET', url: '/data-reports/101/preview' })
     )
     expect(vm.showPreviewDialog).toBe(true)
     expect(vm.previewData).toEqual(previewArray)
@@ -526,8 +574,8 @@ describe('预览对话框', () => {
 
   it('预览：{data:[...]} 嵌套形态 + 稀疏 currentReport 全部右侧兜底', async () => {
     mockApiRequest.mockImplementation((config: any) => {
-      if (/^\/data-reports\/\d+$/.test(config?.url || '')) {
-        return Promise.resolve({ data: previewArray })
+      if (/^\/data-reports\/\d+\/preview$/.test(config?.url || '')) {
+        return Promise.resolve({ data: { preview: previewArray } })
       }
       return defaultApiRouter(config)
     })
@@ -547,7 +595,7 @@ describe('预览对话框', () => {
     await flushPromises()
     const vm = wrapper.vm as any
     mockApiRequest.mockImplementation((config: any) => {
-      if (/^\/data-reports\/\d+$/.test(config?.url || '')) return Promise.resolve(null)
+      if (/^\/data-reports\/\d+\/preview$/.test(config?.url || '')) return Promise.resolve(null)
       return defaultApiRouter(config)
     })
     await vm.handlePreview(rowA as any)
@@ -558,7 +606,7 @@ describe('预览对话框', () => {
     expect(empties.some((e: any) => e.attributes('description') === '暂无预览数据')).toBe(true)
 
     mockApiRequest.mockImplementation((config: any) => {
-      if (/^\/data-reports\/\d+$/.test(config?.url || '')) return Promise.reject(new Error('down'))
+      if (/^\/data-reports\/\d+\/preview$/.test(config?.url || '')) return Promise.reject(new Error('down'))
       return defaultApiRouter(config)
     })
     await vm.handlePreview(rowB as any)

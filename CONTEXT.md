@@ -13,9 +13,9 @@
 |------|------|----------|
 | 帮扶村 (SupportedVillage) | 受援行政村，含人口/收入/11 类年度帮扶数据子表 | `backend/app/models/supported_village.py` |
 | 项目 (Project) | 帮扶项目，挂组织与村 | `models/project.py` |
-| 经费 (Fund) | 资金记录，有状态机 pending→planned→...→audited | `models/fund.py`, `api/v1/funds.py:_transition_status` |
+| 经费 (Fund) | 资金记录；状态枚举 `pending/planned/approved/rejected/allocated/in_use/completed/audited`，主链 `pending/planned→approved→allocated→in_use→completed→audited`（另可驳回 `rejected`） | `models/fund.py`, `api/v1/funds.py:_transition_status` |
 | 审批流 (ApprovalWorkflow) | 通用审批任务，节点可按角色或指定人 | `services/approval_workflow_service.py` |
-| 组织 (Organization) | 树形结构，数据隔离的根，level_1~level_5 | `models/organization.py` |
+| 组织 (Organization) | 树形结构，数据隔离的根，固定 3 级（level_1~level_3，见 `OrganizationLevel`） | `models/organization.py` |
 | 机器码 (MachineCode) | 设备指纹，激活授权依据 | `services/machine_code_service.py` |
 | 通行码 (PassCode) | HMAC 绑定机器码的激活凭证 | 同上 |
 | 数据包 (DataPackage) | 跨机同步载体：全量/增量 ZIP，可加密(.rrs) | `services/data_package_service.py`, `data_sync_service.py` |
@@ -30,8 +30,10 @@
 5. **审计留痕**：写操作调用 `write_work_log()`；审批/授权/密码类操作必须留痕。
 6. **敏感数据**：身份证号等 PII 加密存储；日志与错误响应不得泄露内部细节。
 7. **导航与页面权限单一源**（v1.13.0 起，v1.15.15 补充）：菜单/导航唯一权威是后端 `api/v1/menus.py`
-   （`MENU_SECTIONS` + `MENU_DEFINITIONS`，v2 `version/sections/flat_keys`；当前 6 板块 / 104 key /
-   84 带 path 入口 / 16 legacy）；前端禁止手写菜单段。**页面访问权限跟随路由 `meta.menuKey`**：
+   （`MENU_SECTIONS` + `MENU_DEFINITIONS`，v2 `version/sections/flat_keys`；当前 `MENU_SECTIONS`
+   6 个分组板块 + 独立工作台入口——文案把工作台并入时称“7 板块”；`MENU_DEFINITIONS` 顶层 56 项，
+   含 console 子页签在 `_build_flat_keys` 中合计 **104 个 key**，legacy 旧 key 仅作权限/兼容不另占导航）；
+   前端禁止手写菜单段。**页面访问权限跟随路由 `meta.menuKey`**：
   需挂靠帮扶村权限的页面（含一户一档）`meta.menuKey = villages`；`households` 自 v1.15.15 起为
   纯权限兼容 key（legacy，无导航出口，旧深链仍可直达）。新增页面/入口先改 `menus.py`，再跑
   菜单对齐门禁 A~E。

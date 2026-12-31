@@ -370,6 +370,24 @@ async def get_summary_statistics(
 # ==================== 报表订阅接口 ====================
 
 
+def _normalize_subscription_format(value: Optional[str]) -> str:
+    """归一导出格式字面量（excel -> xlsx；空值回退 xlsx）。"""
+    text = (value or "xlsx").strip().lower()
+    if text == "excel":
+        return "xlsx"
+    return text
+
+
+def _create_subscription_format(subscription: ReportSubscriptionCreate) -> str:
+    """按调用方显式传入的字段确定导出格式（format 优先，其次 output_format，缺省 xlsx）。"""
+    fields_set = subscription.model_fields_set
+    if "format" in fields_set:
+        return _normalize_subscription_format(subscription.format)
+    if "output_format" in fields_set:
+        return _normalize_subscription_format(subscription.output_format)
+    return "xlsx"
+
+
 @router.post("/subscriptions", response_model=ReportSubscriptionResponse)
 async def create_subscription(
     subscription: ReportSubscriptionCreate, current_user=Depends(get_current_user), db: Session = Depends(get_db)
@@ -384,12 +402,13 @@ async def create_subscription(
         创建的订阅信息
     """
     try:
-        # 创建订阅记录
+        # 创建订阅记录（format 为调度唯一读取列；output_format 保持同值镜像）
+        export_format = _create_subscription_format(subscription)
         db_subscription = ReportSubscription(
             user_id=current_user.id,
             name=subscription.name,
             report_type=subscription.report_type,
-            format=subscription.format,
+            format=export_format,
             year=subscription.year,
             village_ids=json.dumps(subscription.village_ids) if subscription.village_ids else None,
             include_sections=json.dumps(subscription.include_sections) if subscription.include_sections else None,
@@ -398,7 +417,7 @@ async def create_subscription(
             send_time=subscription.send_time,
             email=subscription.email,
             output_dir=_safe_output_dir(subscription.output_dir),
-            output_format=subscription.output_format,
+            output_format=export_format,
             is_active=True,
         )
 
@@ -487,6 +506,21 @@ async def get_subscription(subscription_id: int, current_user=Depends(get_curren
         raise HTTPException(status_code=500, detail="获取订阅失败，请稍后重试或联系管理员")
 
 
+def _clean_subscription_update(update_data: ReportSubscriptionUpdate) -> dict:
+    """提取订阅更新字典：剔除不可空列上的显式 null。
+
+    ``name``/``report_type``/``frequency`` 为 None 会突破 ``response_model`` 的非空 ``str``
+    声明；``format`` 为 None 同样会让详情接口序列化失败；``format``/``output_format``
+    若需保留原值直接忽略即可。``year``/``village_ids`` 等字段的 None 仍表示“清空”。
+    """
+    ignored = ("name", "report_type", "frequency", "format", "output_format")
+    return {
+        k: v
+        for k, v in update_data.model_dump(exclude_unset=True).items()
+        if k not in ignored or v is not None
+    }
+
+
 @router.put("/subscriptions/{subscription_id}", response_model=ReportSubscriptionResponse)
 async def update_subscription(
     subscription_id: int,
@@ -514,17 +548,29 @@ async def update_subscription(
         if not subscription:
             raise HTTPException(status_code=404, detail="订阅不存在")
 
-        # 更新字段
-        update_dict = update_data.model_dump(exclude_unset=True)
+        # 更新字段（显式 null 的非空列已在 _clean_subscription_update 中剔除）
+        update_dict = _clean_subscription_update(update_data)
 
         # 输出目录限制（2026-11-07 审计 P1：禁止任意路径/UNC 写入）
         if "output_dir" in update_dict:
             update_dict["output_dir"] = _safe_output_dir(update_dict["output_dir"])
 
-        # 处理JSON字段
-        if "village_ids" in update_dict:  # noqa: E501 —— ReportSubscriptionUpdate schema 未暴露该字段，model_dump 永不包含，分支不可达（模型列保留供未来扩展）
+        # 导出格式：调度读取 sub.format，故 format / output_format 任一更新都必须同步两列，
+        # 否则调用方传 output_format='pdf' 后响应变了、生成的文件仍是旧 format。
+        # （显式 null 的 format/output_format/name/report_type/frequency 已在上方清洗掉。）
+        if "format" in update_dict:
+            fmt = _normalize_subscription_format(update_dict["format"])
+            update_dict["format"] = fmt
+            update_dict["output_format"] = fmt
+        elif "output_format" in update_dict:
+            fmt = _normalize_subscription_format(update_dict["output_format"])
+            update_dict["output_format"] = fmt
+            update_dict["format"] = fmt
+
+        # 处理JSON字段（ReportSubscriptionUpdate 已显式暴露 village_ids / include_sections）
+        if "village_ids" in update_dict:
             update_dict["village_ids"] = json.dumps(update_dict["village_ids"]) if update_dict["village_ids"] else None
-        if "include_sections" in update_dict:  # pragma: no cover —— 同上，schema 未暴露该字段
+        if "include_sections" in update_dict:
             update_dict["include_sections"] = (
                 json.dumps(update_dict["include_sections"]) if update_dict["include_sections"] else None
             )

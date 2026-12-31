@@ -80,7 +80,9 @@ def _lookup_user_id(username):
     except Exception as exc:  # noqa: BLE001 - 归因失败不得影响请求
         logger.debug("访问日志 user_id 反查失败 username=%s: %s", username, exc)
         return None
-    if len(_USER_ID_CACHE) < _USER_ID_CACHE_MAX:
+    # 只缓存正命中：用户尚未创建/改名导致的临时 miss 若缓存 None，会永久固化
+    # 该 username 的 user_id=NULL（缓存满 512 后甚至不再写入新条目）。
+    if uid is not None and len(_USER_ID_CACHE) < _USER_ID_CACHE_MAX:
         _USER_ID_CACHE[cache_key] = uid
     return uid
 

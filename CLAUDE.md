@@ -13,7 +13,7 @@
 
 ```
 ├── backend/app/              # 后端（FastAPI）
-│   ├── api/v1/               # API 接口层（55 个路由模块文件 + 5 个子包；896 个端点）
+│   ├── api/v1/               # API 接口层（55 个路由模块文件 + 5 个子包；919 个端点）
 │   │   ├── auth/             # 认证模块
 │   │   ├── data/             # 数据分析
 │   │   ├── import_export/    # 异步导入导出
@@ -77,7 +77,7 @@ cd frontend && npm install && npm run dev
 ### 测试
 
 ```bash
-cd backend && .venv/Scripts/python.exe -m pytest tests/ -q --cov=app   # 后端 17,623 用例（本地 12 段全量 0 skipped；CI 4 分片矩阵）+ 覆盖率门禁 100%
+cd backend && .venv/Scripts/python.exe -m pytest tests/ -q --cov=app   # 后端 17,770 用例（本地 12 段全量 0 skipped；CI 4 分片矩阵）+ 覆盖率门禁 100%
 # ⚠️ 单进程跑全量会在约 88% 处进程级崩溃（SQLAlchemy engine.dispose 的 Windows
 #    access violation，崩溃前无 FAILED）。本地等价 CI 请用分段执行器：
 cd .. && backend/.venv/Scripts/python.exe scripts/run_backend_tests_segmented.py
@@ -205,6 +205,10 @@ make build-kylin-arm64                            # 麒麟 ARM64 安装包（Doc
   门禁：`scripts/check_menu_alignment.py` 规则 A~F（路径可解析 / `meta.menuKey` 合法 / 无孤儿 key / 路径不重复 / 板块唯一 / 菜单 label 与 `meta.title` 一致）、
   `scripts/check_console_tab_mapping.py`（后端 console tab key ↔ 前端 `TAB_COMPONENTS` 双向一致，
   防"有菜单无组件"功能静默消失）、`src/utils/navLinks.ts` + `nav-links.test.ts`（导航 path 必须可解析）。
+- **跨层契约与去重参数补充约定** (2026-12-30 复核):
+  - `CamelToSnakeMiddleware` **只转换 JSON 请求体键，不转换 query 参数**：GET/DELETE 的 `params` 键名必须与后端 `Query` 名/alias 完全一致。
+  - `get/post/put/del/patch` 返回的是经响应拦截器**原地展开后的信封对象**（保留 `code/message/data`，同时把内层对象字段/数组 `items` 提升到顶层），不是纯内层 payload；Blob 下载用 `request.get(..., {responseType:'blob'})` 配合 `downloadBlobAsFile` 解析响应头文件名。
+  - 请求去重键使用递归稳定序列化；禁止用 `JSON.stringify(params, Object.keys(params).sort())`（嵌套对象会被过滤成 `{}` 造成误取消）。401 刷新排队重放请求必须补 `_retry = true`，防止一次性轮换 refresh token 被二次重放。
 - **三层对齐门禁** (2026-10-24, R35): `scripts/check_stack_alignment.py` 比对
   **前端接口层 ↔ 后端路由/Pydantic ↔ 数据库 schema** 三层，防"单测绿、真机废"的契约漂移
   （v1.17.2 的 `/api/v1/system/self-check` 恒 404、`OrganizationCreate` 漏 `code` 字段即此类 ——
@@ -222,10 +226,11 @@ make build-kylin-arm64                            # 麒麟 ARM64 安装包（Doc
     `backend/tests/unit/test_stack_alignment_gate_r35.py`（含负向用例：注入坏路径必须被抓到并非 0 退出）。
   - **新增/修改端点或前端 api 函数后必须跑这个门禁**，否则 CI 的 `Stack alignment check` 会拦。
 
-- **端点计数口径** (2026-11-15): `check_doc_numbers.py` 统计的是 **`/api` 前缀**端点（**853**）；
-  另有 4 条非 `/api` 路由（`/health`、`/favicon.ico`、`/version.json`、SPA catch-all），
-  全部 FastAPI 路由合计 **857**（由 `check_route_auth.py` 统计）。两个数字不是矛盾，是口径不同 ——
-  讨论端点数量时请写明口径，避免像 v1.18.18 那样"校正 849 → 845"被误读为删了接口。
+- **端点计数口径** (2026-12-30 校订，v1.19.20 上报包 +8 端点后更新): `check_doc_numbers.py` 统计 `app.routes` 中 **`/api` 前缀且带 `methods`**
+  的路由对象（当前 **904**）；`check_route_auth.py` 统计所有 `isinstance(route, APIRoute)` 的路由对象（含
+  4 条非 `/api` HTTP 路由：`/health`、`/favicon.ico`、`/version.json`、SPA catch-all，合计 **908**）。
+  `app.routes` 列表另含 4 个静态目录 `Mount`（`/uploads`、`/assets`、`/images`、`/static`），总条目 **912**。
+  三者是包含关系（904 + 4 = 908，908 + 4 = 912），不是 853/857 或 896/900/904 那组旧版数字；讨论时写明前缀/类型口径即可。
 - **v1.18.43 新增接口**：`GET /users/form-options`（角色/数据范围/权限项/组织树聚合 + ETag）、
   `POST /async-export/tasks/{task_id}/retry`（失败/过期导出复制参数重试）；既有接口契约未破坏。
 - **v1.18.43 新增配置**：`AUTHORIZE_MODE=off|shadow|enforce`、`AUDIT_CHAIN_ENABLED=false|true`、

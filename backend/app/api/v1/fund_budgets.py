@@ -43,6 +43,8 @@ class BudgetCreate(BaseModel):
 
 
 class BudgetUpdate(BaseModel):
+    year: Optional[int] = Field(None, ge=2000, le=2099)
+    category: Optional[str] = Field(None, min_length=1, max_length=100)
     budget_amount: Optional[float] = Field(None, ge=0)
     executed_amount: Optional[float] = Field(None, ge=0)
     used_amount: Optional[float] = Field(None, ge=0, description="前端兼容字段，等价 executed_amount")
@@ -56,6 +58,7 @@ class BudgetResponse(BaseModel):
     category: str
     budget_amount: float
     executed_amount: float
+    used_amount: Optional[float] = None
     remaining_amount: float = 0
     execution_rate: float = 0
     village_id: Optional[int] = None
@@ -164,6 +167,7 @@ def _get_scoped_record_or_404(
 def _budget_to_response(budget) -> dict:
     """预算响应体：备注只出用户文本，附件单独出列表。"""
     data = budget.to_dict()
+    data["used_amount"] = float(budget.executed_amount or 0)
     data["remaining_amount"] = budget.remaining_amount
     data["execution_rate"] = budget.execution_rate
     decoded = _decode_remarks(getattr(budget, "remarks", None))
@@ -216,9 +220,13 @@ async def create_budget(
     # 系统排查 2026-10-14 H3：organization_id 来自请求体，原先不校验可达性，
     # 部门级管理角色可把预算挂到**任意组织**名下。与 org_module_policy /
     # control_package 的写端点同口径，用 assert_org_reachable 收敛。
-    if data.organization_id is not None:
-        assert_org_reachable(db, current_user, data.organization_id, action="创建预算")
     payload = data.model_dump()
+    # 缺省归属必须落到创建者本组织：organization_id=NULL 的预算在部门级 admin 的
+    # OWN_DEPT 过滤下不可见（只有创建人本人走 created_by 兜底能看到），形成孤儿预算。
+    if payload.get("organization_id") is None:
+        payload["organization_id"] = getattr(current_user, "organization_id", None)
+    if payload.get("organization_id") is not None:
+        assert_org_reachable(db, current_user, payload["organization_id"], action="创建预算")
     # used_amount（前端字段）映射到 executed_amount
     # pop 带默认值：等价兼容「键缺失」与「键存在但为 None」两种形态
     used = payload.pop("used_amount", None)
@@ -248,6 +256,11 @@ async def update_budget(
     budget = _get_budget_or_404(db, budget_id, current_user)
 
     update_data = data.model_dump(exclude_unset=True)
+    # year/category 为 nullable=False 列（budget_amount/executed_amount 语义上也不应为 None）：
+    # 调用方显式传 null 时忽略该字段，避免写 None 触发 IntegrityError 变成 500。
+    for non_null_key in ("year", "category", "budget_amount", "executed_amount"):
+        if update_data.get(non_null_key) is None:
+            update_data.pop(non_null_key, None)
     # used_amount（前端字段）映射到 executed_amount
     if "used_amount" in update_data:
         used = update_data.pop("used_amount")

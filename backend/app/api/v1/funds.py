@@ -1187,11 +1187,32 @@ def audit_fund(fund_id: int, current_user: User = Depends(get_current_user), db:
 # ============================================================================
 
 
+def _apply_fund_stats_filters(
+    stmt,
+    *,
+    year_start: Optional[int] = None,
+    year_end: Optional[int] = None,
+    year: Optional[int] = None,
+    village_id: Optional[int] = None,
+):
+    """四个经费统计端点共用的筛选条件（单一口径，避免参数收了不用）。"""
+    if year_start:
+        stmt = stmt.where(Fund.year >= year_start)
+    if year_end:
+        stmt = stmt.where(Fund.year <= year_end)
+    if year is not None:
+        stmt = stmt.where(Fund.year == year)
+    if village_id is not None:
+        stmt = stmt.where(Fund.village_id == village_id)
+    return stmt
+
+
 @router.get("/supported-village/statistics/by-type")
 def fund_stats_by_type(
-    year_start: int = Query(None),
-    year_end: int = Query(None),
-    department: str = Query(None),
+    year_start: Optional[int] = Query(None),
+    year_end: Optional[int] = Query(None),
+    year: Optional[int] = Query(None),
+    village_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -1200,10 +1221,7 @@ def fund_stats_by_type(
         func.count(Fund.id).label("count"),
         func.coalesce(func.sum(Fund.amount), 0).label("amount")
     ).group_by(Fund.fund_type)
-    if year_start:
-        stmt = stmt.where(Fund.year >= year_start)
-    if year_end:
-        stmt = stmt.where(Fund.year <= year_end)
+    stmt = _apply_fund_stats_filters(stmt, year_start=year_start, year_end=year_end, year=year, village_id=village_id)
     stmt = stmt.where(Fund.is_active == True)  # noqa: E712
     stmt = apply_scope_filter(stmt, current_user, Fund, db=db)
     rows = db.execute(stmt).all()
@@ -1223,8 +1241,10 @@ def fund_stats_by_type(
 
 @router.get("/supported-village/statistics/yearly-comparison")
 def fund_stats_yearly_comparison(
-    year_start: int = Query(None),
-    year_end: int = Query(None),
+    year_start: Optional[int] = Query(None),
+    year_end: Optional[int] = Query(None),
+    year: Optional[int] = Query(None),
+    village_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -1234,10 +1254,7 @@ def fund_stats_yearly_comparison(
         func.coalesce(func.sum(Fund.amount), 0).label("amount"),
         func.coalesce(func.sum(Fund.allocated_amount), 0).label("allocated"),
     ).group_by(Fund.year).order_by(Fund.year)
-    if year_start:
-        stmt = stmt.where(Fund.year >= year_start)
-    if year_end:
-        stmt = stmt.where(Fund.year <= year_end)
+    stmt = _apply_fund_stats_filters(stmt, year_start=year_start, year_end=year_end, year=year, village_id=village_id)
     stmt = stmt.where(Fund.is_active == True)  # noqa: E712
     stmt = apply_scope_filter(stmt, current_user, Fund, db=db)
     rows = db.execute(stmt).all()
@@ -1249,8 +1266,10 @@ def fund_stats_yearly_comparison(
 
 @router.get("/supported-village/statistics/utilization-rate")
 def fund_stats_utilization(
-    year_start: int = Query(None),
-    year_end: int = Query(None),
+    year_start: Optional[int] = Query(None),
+    year_end: Optional[int] = Query(None),
+    year: Optional[int] = Query(None),
+    village_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -1258,10 +1277,7 @@ def fund_stats_utilization(
         func.coalesce(func.sum(Fund.allocated_amount), 0).label("planned"),
         func.coalesce(func.sum(Fund.used_amount), 0).label("actual"),
     ).where(Fund.is_active == True)  # noqa: E712
-    if year_start:
-        stmt = stmt.where(Fund.year >= year_start)
-    if year_end:
-        stmt = stmt.where(Fund.year <= year_end)
+    stmt = _apply_fund_stats_filters(stmt, year_start=year_start, year_end=year_end, year=year, village_id=village_id)
     stmt = apply_scope_filter(stmt, current_user, Fund, db=db)
     row = db.execute(stmt).one()
     planned = float(row.planned)
@@ -1278,8 +1294,10 @@ def fund_stats_utilization(
 
 @router.get("/supported-village/statistics/summary")
 def fund_stats_summary(
-    year_start: int = Query(None),
-    year_end: int = Query(None),
+    year_start: Optional[int] = Query(None),
+    year_end: Optional[int] = Query(None),
+    year: Optional[int] = Query(None),
+    village_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -1289,10 +1307,7 @@ def fund_stats_summary(
         func.coalesce(func.sum(Fund.allocated_amount), 0).label("total_allocated"),
         func.coalesce(func.sum(Fund.used_amount), 0).label("total_used"),
     ).where(Fund.is_active == True)  # noqa: E712
-    if year_start:
-        stmt = stmt.where(Fund.year >= year_start)
-    if year_end:
-        stmt = stmt.where(Fund.year <= year_end)
+    stmt = _apply_fund_stats_filters(stmt, year_start=year_start, year_end=year_end, year=year, village_id=village_id)
     stmt = apply_scope_filter(stmt, current_user, Fund, db=db)
     row = db.execute(stmt).one()
     return success_response(data={

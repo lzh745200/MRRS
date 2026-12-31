@@ -2,6 +2,10 @@
 
 > 适用于 Cursor、Copilot、Claude Code 等 AI 编码助手。
 > 保存为项目根目录的 `.cursorrules` 或 `.github/copilot-instructions.md`。
+>
+> **维护说明（2026-12-30 校订）**：本文件早期示例残留了 `v1.5.0` / `admin123` / 裸列表 /
+> `database/init.sql` 等过时口径，现已按当前主干真源订正。架构细节以 `CLAUDE.md`、`AGENTS.md`
+> 与代码真源（`backend/app/core/constants.py`、`models/`、`app/api/v1/menus.py`）为准。
 
 ---
 
@@ -12,11 +16,11 @@
 | **项目名称** | 帮扶管理信息系统 (Assistance Management Information System) |
 | **部署形态** | 纯单机 Electron 桌面应用 |
 | **技术栈** | FastAPI + Vue3 + Electron + SQLite |
-| **当前版本** | v1.5.0 |
+| **当前版本** | 以根 `package.json` 的 `version` 为唯一权威（校订时为 v1.19.19） |
 | **访问地址** | 前端 `http://localhost:5173` / 后端 `http://localhost:8000` |
-| **默认账号** | `admin` / `admin123` |
+| **默认账号** | `admin` / 出厂口令（常量 `FACTORY_ADMIN_PASSWORD`，见 `app/core/constants.py`；**首次登录强制改密**，历史 `admin123` 已废弃） |
 | **核心约束** | 完全离线、数据本地存储、国产信创兼容（麒麟V10 ARM64） |
-| **当前规模** | 后端 40+ 路由模块 / 前端 85 条路由 / 19 个 Pinia Store |
+| **项目规模** | 量化规模由 `scripts/check_doc_numbers.py` 统一校验，详见 `CLAUDE.md`（勿在本文件另写死易漂移的路由/用例数） |
 
 ---
 
@@ -41,7 +45,7 @@
 |------|------|------|
 | 框架 | Vue 3.4+ Composition API | `<script setup lang="ts">` |
 | 状态管理 | Pinia | 持久化到 `AuthStorage` (sessionStorage + localStorage 回退) |
-| 路由 | Vue Router 4 | 懒加载 `() => import(...)`，85 条路由 |
+| 路由 | Vue Router 4 | 全部懒加载 `() => import(...)`，权限跟随 `meta.menuKey` |
 | UI 库 | Element Plus | 按需自动导入 (`unplugin-vue-components`) |
 | 桌面壳 | Electron | `nodeIntegration: false`, `contextIsolation: true` |
 | 构建 | Vite + Terser | Gzip + Brotli 压缩 |
@@ -56,54 +60,54 @@ project/
 ├── backend/
 │   ├── app/
 │   │   ├── main.py              # FastAPI 入口，中间件注册，SPA fallback
-│   │   ├── api/v1/              # API 路由（40+ 模块）
-│   │   │   ├── __init__.py      # 路由自动加载（_BUSINESS_MODULES 列表）
-│   │   │   ├── auth/            # 认证（login, users, rbac, user_management）
-│   │   │   ├── supported_village.py  # 帮扶村（含导入导出、年度数据）
-│   │   │   ├── funds.py         # 经费管理（CRUD + 统计 + 审批 + 导出）
+│   │   ├── api/v1/              # API 路由（业务模块清单见 __init__.py 的 _BUSINESS_MODULES）
+│   │   │   ├── __init__.py      # 路由注册（_BUSINESS_MODULES + 子包显式 import）
+│   │   │   ├── auth/            # 认证与用户/RBAC（login, users, rbac 等）
+│   │   │   ├── supported_village.py  # 帮扶村（含年度数据）
+│   │   │   ├── funds.py         # 经费管理（CRUD + 统计 + 审批）
 │   │   │   ├── projects.py      # 帮扶项目
 │   │   │   ├── school.py        # 帮扶学校
 │   │   │   ├── approval.py      # 审批工作流
-│   │   │   ├── data/            # 数据子模块（dashboard, statistics, data_packages）
-│   │   │   └── system/          # 系统管理（backup, health, admin）
-│   │   ├── models/              # SQLAlchemy 模型（54 个）
+│   │   │   ├── menus.py         # 全站菜单单一源（MENU_SECTIONS / MENU_DEFINITIONS）
+│   │   │   ├── data/            # 数据子模块（dashboard, statistics, data_packages, data_reports）
+│   │   │   └── system/          # 系统管理（backup, health, admin, spaces）
+│   │   ├── models/              # SQLAlchemy 模型（与 alembic/versions 对齐）
 │   │   ├── schemas/             # Pydantic 校验
-│   │   ├── services/            # 业务逻辑（50+ 服务）
+│   │   ├── services/            # 业务逻辑层
 │   │   ├── core/                # 基础设施
 │   │   │   ├── config.py        # Settings（PROJECT_VERSION, API_PREFIX 等）
-│   │   │   ├── database.py      # engine + SessionLocal
-│   │   │   ├── security.py      # JWT + bcrypt + 密码生成
+│   │   │   ├── database.py      # engine + SessionLocal + 空间感知 get_db
+│   │   │   ├── security.py      # JWT + bcrypt + get_current_user
+│   │   │   ├── token_manager.py # JWT 签发/校验/吊销/轮换（ADR-0001 认证唯一出口）
 │   │   │   ├── exceptions.py    # 全局异常处理
 │   │   │   ├── static_files.py  # 前端静态资源发现
-│   │   │   └── data_permission.py  # 数据权限过滤
-│   │   ├── middleware/           # 中间件（audit, csrf, camel_to_snake, metrics, request_id）
-│   │   └── utils/               # 工具（authStorage 参考, paths, security_enhanced）
-│   ├── tests/                   # 测试（840 passed / 0 failed）
-│   ├── alembic/                 # 数据库迁移
-│   ├── data/                    # SQLite 数据库文件
+│   │   │   ├── permission_utils.py # is_admin 唯一判定入口
+│   │   │   ├── space_context.py # 数据空间 ContextVar（多空间隔离）
+│   │   │   └── data_permission.py  # 唯一数据范围模块（filter_by_data_scope 等）
+│   │   ├── middleware/          # 中间件（csrf, camel_to_snake, space_context, request_id 等）
+│   │   └── utils/               # 工具（paths, upload_helper, time_utils, audit_logger）
+│   ├── tests/                   # 后端测试（单元 / 集成 / 安全；用例数以 pytest 实测为准）
+│   ├── alembic/versions/        # 数据库 Schema 迁移（权威来源之一，配合 models）
+│   ├── data/                    # 默认空间 SQLite 数据库文件（多空间库在 SPACES_DIR 下）
 │   └── start.py                 # 启动入口
 ├── frontend/
 │   ├── src/
-│   │   ├── views/               # 27 个视图目录（按业务模块）
-│   │   ├── components/          # 通用组件（common/business/charts/layout/map）
-│   │   ├── stores/              # 19 个 Pinia Store
-│   │   ├── router/              # index.ts (85 routes) + guards.ts + permissions.ts
-│   │   ├── api/                 # request.ts (axios 封装) + queries/
-│   │   ├── composables/         # 组合式函数（useErrorHandler, useAccessibility, useApiCache）
-│   │   ├── utils/               # authStorage.ts, offline.ts, LocalDatabase.ts
+│   │   ├── views/               # 业务页面视图
+│   │   ├── components/          # 通用组件（common/business/charts/import 等）
+│   │   ├── stores/              # Pinia Store
+│   │   ├── router/              # index.ts（懒加载 + meta.menuKey）+ guards.ts + permissions.ts
+│   │   ├── api/                 # request.ts（axios 封装 + get/post/put/del/apiRequest）
+│   │   ├── composables/         # 组合式函数（useUiPrefs, useRouterSafe, useDangerConfirm 等）
+│   │   ├── utils/               # authStorage.ts, dataSpace.ts, sanitize.ts 等
 │   │   ├── types/               # TypeScript 类型定义
-│   │   ├── styles/              # tokens.scss, responsive.scss
-│   │   ├── data/                # guizhouRegion.ts（贵州省 9 市州 88 县区）
-│   │   └── layouts/             # DefaultLayoutSafe.vue（主布局）
-│   ├── electron/                # Electron 主进程
-│   ├── tests/unit/              # 前端测试（403 passed）
-│   ├── tests/e2e/               # Playwright E2E
-│   └── vitest.config.ts         # 覆盖率阈值 40-50%
+│   │   ├── styles/              # tokens.scss 等设计 Token 与模板样式
+│   │   └── layouts/             # DefaultLayoutSafe.vue（主布局，菜单数据来自后端 menu store）
+├── electron/                    # Electron 桌面壳（主进程 main.js、preload、worker-pool）
 ├── resources/frontend/          # 前端构建产物（后端 SPA 服务）
-├── docs/                        # 完整文档（01-快速开始 ~ 08-项目管理）
-├── scripts/                     # 运维脚本
+├── docs/                        # 开发/用户/部署文档与 ADR
+├── scripts/                     # 运维与质量门禁脚本（统一入口 run_gates.py）
 ├── build-scripts/               # 构建打包
-└── database/init.sql            # 参考 Schema（非权威来源）
+└── package.json                 # 根版本号唯一权威来源
 ```
 
 ---
@@ -123,7 +127,8 @@ project/
 
 ### 4.3 经费 (Fund) — 全生命周期
 
-- 状态机：`pending → approved → allocated → in_use → completed → audited`
+- 状态枚举（`FundStatus`）：`pending` / `planned` / `approved` / `rejected` / `allocated` / `in_use` / `completed` / `audited`
+- 主流转：`pending|planned → approved → allocated → in_use → completed → audited`；`pending|planned` 也可驳回为 `rejected`；通用 `PUT /funds/{id}` 禁止直接改 `status`
 - 关联链：`Fund → FundBudget / FundStatusHistory / FundAllocationOrder`
 - 统计端点：`GET /funds/statistics/overview`
 
@@ -148,7 +153,7 @@ project/
 |------|------|----------|
 | **操作留痕** | 所有 CUD 操作必须记录到 `WorkLog`，含操作人、时间、实体类型、实体ID、变更内容 | `AuditMiddleware` + `write_work_log()` |
 | **登录审计** | 每次登录成功/失败记录 IP、时间、用户名 | `AuditMiddleware` 自动拦截 `/auth/login` |
-| **权限变更审计** | 角色分配、权限修改必须记录操作人和变更前后内容 | `UserPermissionService` |
+| **权限变更审计** | 角色分配、权限修改必须记录操作人和变更前后内容 | `/rbac/*` 端点 + `AuditLogger`（旧 `UserPermissionService` 已删除） |
 | **数据导出审计** | 所有数据导出操作记录导出人、导出范围、时间、文件名 | `DataSyncService.export_incremental()` |
 | **敏感数据访问** | 查看加密字段（脱敏前）需记录访问日志 | `EncryptionService.decrypt()` 自动记录 |
 | **审计日志保护** | 审计日志本身不可被删除或修改（仅追加） | `AuditLog` 表无 UPDATE/DELETE 端点 |
@@ -192,13 +197,12 @@ project/
 
 ## 6. API 响应格式（重要）
 
-系统存在两种 API 响应格式，开发时需注意：
+统一约定为 envelope 响应（`ok_list()` / `success_response()`）；前端 `get/post/...` 返回原地展开后的 body（保留 `code/message/data` 并把内层键提升到顶层），`data` 键与顶层内层字段按具体端点契约读取：
 
 | 格式 | 示例 | 使用端点 |
 |------|------|----------|
-| **裸格式** | `{total, page, page_size, items}` | `/supported-villages`, `/funds`, `/work-logs` 等列表 |
-| **信封格式** | `{code:200, data:{...}, message:"成功"}` | `/auth/login`, `/users`, `/rbac` 等 |
-| **创建/更新** | `{data:{id:N}, message:"创建成功"}` 或 `{message:"更新成功"}` | POST/PUT 端点 |
+| **列表** | `ok_list()` 信封 `{code:200, data:{items,total,page,page_size}, message:"成功"}` | 所有列表端点（历史裸 dict 已全部转换） |
+| **对象/创建/更新** | `success_response()` 信封 `{code:200, data:{...}, message:"..."}` | 业务写端点；部分 `response_model` 端点由中间件补 `code/success` |
 
 前端 Store 通过 `_unwrapList()` / `_unwrapSingle()` 兼容两种格式。
 
@@ -258,7 +262,7 @@ cd frontend && npx vue-tsc --noEmit
 | **修改经费状态** | `api/v1/funds.py` + `services/fund_service.py` | 状态变更必须写 `FundStatusHistory` |
 | **修改帮扶村年度数据** | `api/v1/supported_village.py` → `POST /{id}/yearly/{year}/{section}` | 10 个 section：population/income/force-investment/industry/... |
 | **添加贵州省地域选择** | `data/guizhouRegion.ts` + `components/common/GuizhouRegionSelector.vue` | 9 市州 88 县区，级联下拉 |
-| **修改侧边栏菜单** | `layouts/DefaultLayoutSafe.vue` + `router/index.ts` | `el-menu-item index` 必须匹配路由 `path` |
+| **修改侧边栏菜单** | `backend/app/api/v1/menus.py`（`MENU_SECTIONS` / `MENU_DEFINITIONS`）+ `router/index.ts` | 菜单唯一源在后端，前端菜单数据来自 `stores/menu.ts`；新页配 `meta.menuKey` 并跑菜单对齐门禁 |
 | **数据库性能优化** | `core/database_indexes.py` + `services/database_health_service.py` | WAL checkpoint 每小时自动执行 |
 | **前端样式调整** | `styles/tokens.scss` | 金色 `#d4af37` (`--color-badge-gold`)，军绿 `#1a3c2a` |
 | **安全加密** | `services/password_encryption_service.py` + `utils/security_enhanced.py` | `EncryptionService.encrypt()` / `decrypt()` |
@@ -284,7 +288,7 @@ View 点击保存 → Store.fetchXxx() → api/request.ts (axios) → 网络
 **后端 pytest**：
 5. 列表接口均为 `ok_list()` 信封：断言 `resp.json()["data"]["total"]`。
 6. `dependency_overrides` 是 app 级全局：**同一测试不能同时使用两个覆盖 `get_current_user` 的 fixture**（后生效者覆盖前者），需在测试内按阶段显式切换 + try/finally 恢复。
-7. 数据域语义：role `user`→OWN（仅本人记录），`admin/manager/approval_leader`→OWN_DEPT，`super_admin`→ALL。
+7. 数据域语义：role `user`→OWN（本人创建记录），`admin`→OWN_DEPT（本组织及子树），`super_admin`/`is_superuser`→ALL；`is_admin` 仅认 `super_admin`/`admin`/`is_superuser`（旧 `manager`/`approval_leader` 非系统管理员）。
 8. 测试中 import 模型前先核对 `app/models/` 真实类名。
 9. 提交到全局线程池的函数必须在 ≤2s 内结束（禁止 `sleep(100)` 式泄漏线程）。
 10. 禁止测试文件模块级修改 `os.environ`，用 `monkeypatch.setattr` fixture。

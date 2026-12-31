@@ -128,12 +128,15 @@ class TestImport:
         assert (tmp_path / "pkg.zip").read_bytes() == b"CIPHERTEXT"
 
     async def test_machine_code_failure_degrades(self, svc, tmp_path):
-        """覆盖 230-231 —— 机器码获取失败 → 空串降级，导入继续"""
+        """机器码服务获取失败 → 降级为空串，导入继续（不依赖已移除的 SessionLocal 会话）"""
         svc.import_package.return_value = {"success": True, "preview": {}}
         file = SimpleNamespace(filename="pkg.zip", read=AsyncMock(side_effect=[b"PK", b""]))
         with (
             patch("app.utils.paths.get_runtime_uploads_path", return_value=tmp_path),
-            patch.object(pp, "SessionLocal", side_effect=Exception("db down")),
+            patch(
+                "app.services.machine_code_service.MachineCodeService.get_machine_code",
+                side_effect=RuntimeError("machine code unavailable"),
+            ),
         ):
             resp = await pp.import_permission_package(_req(), file, _admin(), MagicMock())
         assert resp.status_code == 200

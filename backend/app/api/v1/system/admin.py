@@ -18,11 +18,14 @@ from app.core.async_utils import run_in_thread
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.disabled_features import FEATURE_ADMIN_RESTORE, raise_feature_disabled
+from app.api.v1.deps import require_confirm_password
 from app.core.permission_utils import require_admin, require_superuser
 from app.core.response import ok_list, success_response
 from app.core.security import get_current_user
 from app.core.transaction import safe_commit
 from app.models.user import User
+from app.services import admin_recovery_service
+from app.utils.audit_logger import AuditAction, log_audit
 from app.utils.paths import get_backup_directory, get_database_path
 
 logger = logging.getLogger(__name__)
@@ -575,3 +578,75 @@ async def reset_user_two_factor(
         return success_response(message=f"已重置用户 {user.username} 的双因素认证")
 
     return success_response(message=f"用户 {user.username} 未启用双因素认证，无需重置")
+
+
+# ── P1：per-admin 离线恢复密钥（生成 / 查看状态 / 吊销） ──────────────────────
+
+
+@router.get("/recovery-key")
+async def get_admin_recovery_key(
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """查看当前管理员是否已有生效的离线恢复密钥（只返回末 4 位提示）。"""
+    require_admin(current_user, error_message="仅管理员可查看离线恢复密钥状态")
+    active = admin_recovery_service.get_active_key(db, current_user.id)
+    return success_response(
+        {
+            "active": bool(active),
+            "key": active.to_dict() if active else None,
+        },
+        message="成功",
+    )
+
+
+@router.post("/recovery-key")
+async def create_admin_recovery_key(
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+    _confirm=Depends(require_confirm_password),
+):
+    """生成 per-admin 离线恢复密钥（明文只返回本次；需当前密码二次确认）。"""
+    require_admin(current_user, error_message="仅管理员可生成离线恢复密钥")
+    plaintext, row = admin_recovery_service.generate_key(db, current_user)
+    log_audit(
+        AuditAction.ADMIN_RECOVERY_KEY_GENERATE,
+        user_id=getattr(current_user, "id", None),
+        username=getattr(current_user, "username", None),
+        resource_type="admin_recovery_key",
+        resource_id=str(row.id),
+        details={"key_hint": row.key_hint},
+    )
+    return success_response(
+        {
+            "recovery_key": plaintext,
+            "key_hint": row.key_hint,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+            "message": "恢复密钥仅显示一次，请离线妥善保管；使用一次后即失效",
+        },
+        message="离线恢复密钥已生成",
+    )
+
+
+@router.delete("/recovery-key")
+async def delete_admin_recovery_key(
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+    _confirm=Depends(require_confirm_password),
+):
+    """吊销当前管理员生效的离线恢复密钥。"""
+    require_admin(current_user, error_message="仅管理员可吊销离线恢复密钥")
+    try:
+        row = admin_recovery_service.revoke_active_key(db, current_user.id)
+    except admin_recovery_service.RecoveryKeyError as exc:
+        status_code = 404 if exc.code == admin_recovery_service.CODE_NOT_FOUND else 400
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+    log_audit(
+        AuditAction.ADMIN_RECOVERY_KEY_REVOKE,
+        user_id=getattr(current_user, "id", None),
+        username=getattr(current_user, "username", None),
+        resource_type="admin_recovery_key",
+        resource_id=str(row.id),
+        details={"key_hint": row.key_hint},
+    )
+    return success_response(row.to_dict(), message="离线恢复密钥已吊销")

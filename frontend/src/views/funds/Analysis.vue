@@ -153,7 +153,6 @@
       ref="yearlyChartRef"
       :year-start="filterForm.yearStart"
       :year-end="filterForm.yearEnd"
-      :department="filterForm.department"
       style="margin-top: 20px"
     />
 
@@ -252,7 +251,6 @@ const dimension = ref<string>('period')
 const filterForm = reactive({
   yearStart: currentYear - 5,
   yearEnd: currentYear,
-  department: '',
   periodType: 'yearly',
 })
 
@@ -485,7 +483,6 @@ const loadYearlyTrend = async () => {
     const res = await getYearlyFundComparison({
       year_start: filterForm.yearStart,
       year_end: filterForm.yearEnd,
-      department: filterForm.department || undefined,
     })
     if (res?.success) {
       yearlyTrend.value = res.data || []

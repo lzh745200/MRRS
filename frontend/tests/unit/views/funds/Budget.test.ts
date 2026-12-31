@@ -53,7 +53,7 @@ const budgetRow = {
   category: '项目经费',
   budget_amount: 100,
   used_amount: 95,
-  remaining_reason: '部分结余',
+  description: '部分结余',
   remarks: '备注A',
   budget: 100,
   used: 95,
@@ -78,7 +78,7 @@ const rawRows = [
     category: '项目经费',
     budget_amount: '100',
     used_amount: '95',
-    remaining_reason: '部分结余',
+    description: '部分结余',
     remarks: '备注A',
   },
   { id: 2, year: 2024, category: '教育帮扶', budget_amount: 50, used_amount: 10 },
@@ -181,13 +181,13 @@ describe('挂载与加载', () => {
       category: '项目经费',
       budget_amount: 100,
       used_amount: 95,
-      remaining_reason: '部分结余',
+      description: '部分结余',
       remarks: '备注A',
       budget: 100,
       used: 95,
       remark: '备注A',
     })
-    expect(vm.budgetData[1].remaining_reason).toBeUndefined()
+    expect(vm.budgetData[1].description).toBeUndefined()
     expect(vm.budgetData[1].remark).toBe('')
   })
 
@@ -228,7 +228,7 @@ describe('挂载与加载', () => {
     expect(row.category).toBe('')
     expect(row.budget_amount).toBe(0)
     expect(row.used_amount).toBe(0)
-    expect(row.remaining_reason).toBeUndefined()
+    expect(row.description).toBeUndefined()
     expect(row.remarks).toBeUndefined()
     expect(row.remark).toBe('')
   })
@@ -340,16 +340,16 @@ describe('新增/编辑对话框', () => {
     expect(vm.editingItem).toEqual(budgetRow)
     expect(vm.form.category).toBe('项目经费')
     expect(vm.form.budget_amount).toBe(100)
-    expect(vm.form.remaining_reason).toBe('部分结余')
+    expect(vm.form.description).toBe('部分结余')
     expect(vm.dialogVisible).toBe(true)
   })
 
-  it('openDialog(row) 无 remaining_reason/remarks → || 兜底', async () => {
+  it('openDialog(row) 无 description/remarks → || 兜底', async () => {
     const wrapper = mountComp()
     await flushPromises()
     const vm = wrapper.vm as any
     vm.openDialog({ ...budgetRow2, year: 2024, budget_amount: 50, used_amount: 10 })
-    expect(vm.form.remaining_reason).toBe('')
+    expect(vm.form.description).toBe('')
     expect(vm.form.remarks).toBe('')
   })
 
@@ -502,7 +502,7 @@ describe('模板事件', () => {
     }
     await flushPromises()
     expect(vm.form.category).toBe('V')
-    expect(vm.form.remaining_reason).toBe('V')
+    expect(vm.form.description).toBe('V')
     expect(vm.form.remarks).toBe('V')
     expect(vm.form.year).toBe(5)
     expect(vm.form.budget_amount).toBe(5)

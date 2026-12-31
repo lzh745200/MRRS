@@ -33,6 +33,8 @@ from app.services.backup_service import (
     get_backup_service,
 )
 from app.services.system_config_service import get_config, get_int_config, set_config
+from app.utils.audit_logger import AuditAction, log_audit
+from app.utils.paths import get_backup_path
 from app.utils.time_utils import parse_local_wallclock
 
 from app.api.v1.system.backup_schemas import (  # noqa: F401 — 拆分后保持原模块导出契约
@@ -152,6 +154,20 @@ class BackupScheduleUpdate(BaseModel):
     enabled: bool = Field(..., description="是否启用自动备份")
     schedule: Optional[str] = Field(None, description="Cron 表达式或时间间隔")
     keep_count: Optional[int] = Field(10, description="保留备份数量")
+
+
+class BackupRetentionUpdate(BaseModel):
+    """三层保留策略（7 日 / 4 周 / 12 月）与 3-2-1 介质目录更新。"""
+
+    tiered_retention: Optional[bool] = Field(None, description="是否启用三层保留（默认启用）")
+    daily_days: Optional[int] = Field(None, ge=1, le=365, description="日层保留天数")
+    weekly_weeks: Optional[int] = Field(None, ge=1, le=104, description="周层保留周数")
+    monthly_months: Optional[int] = Field(None, ge=1, le=120, description="月层保留月数")
+    legacy_retention_days: Optional[int] = Field(
+        None, ge=1, le=3650, description="关闭三层时的单层保留天数"
+    )
+    external_dir: Optional[str] = Field(None, max_length=1024, description="外置介质备份目录")
+    offsite_dir: Optional[str] = Field(None, max_length=1024, description="异地/离线备份目录")
 
 
 def _internal_backup_key_valid(request: Request) -> bool:
@@ -389,11 +405,29 @@ async def create_backup(
         # 无论谁来都由后端按 backup_retention_days 收敛旧备份 —— 历史上这条策略
         # 只存在于 Electron 主进程里（硬编码 7 天），且后端自己的清理被间隔判定
         # 饿死，形成两套并行且互相打架的事实源。清理失败不影响备份结果本身。
+        from app.services.backup_service import get_backup_retention_settings
+
+        retention = get_backup_retention_settings(getter=get_config)
         try:
-            retention_days = get_int_config("backup_retention_days", 7, getter=get_config)
-            deleted = await run_in_thread(svc.cleanup_by_retention_days, retention_days)
-            if deleted:
-                logger.info("备份后按保留 %d 天清理了 %d 个旧备份", retention_days, deleted)
+            if retention["tiered_enabled"]:
+                tier_result = await run_in_thread(
+                    svc.cleanup_by_tiered_retention,
+                    daily_days=retention["daily_days"],
+                    weekly_weeks=retention["weekly_weeks"],
+                    monthly_months=retention["monthly_months"],
+                )
+                if tier_result["deleted"]:
+                    logger.info(
+                        "备份后按三层保留（%d 日/%d 周/%d 月）清理了 %d 个旧备份",
+                        retention["daily_days"], retention["weekly_weeks"],
+                        retention["monthly_months"], tier_result["deleted"],
+                    )
+            else:
+                deleted = await run_in_thread(
+                    svc.cleanup_by_retention_days, retention["legacy_days"]
+                )
+                if deleted:
+                    logger.info("备份后按保留 %d 天清理了 %d 个旧备份", retention["legacy_days"], deleted)
         except Exception:
             logger.warning("备份后保留策略清理失败（不影响本次备份）", exc_info=True)
 
@@ -714,6 +748,108 @@ async def update_backup_schedule(
         },
         message="备份计划已更新，后端调度将按新策略执行。",
     )
+
+
+def _retention_snapshot(db: Session) -> dict:
+    """备份三层保留配置 + 当前计划（只读：不删除任何文件）。"""
+    from app.services.backup_service import get_backup_retention_settings, plan_tiered_retention
+
+    settings = get_backup_retention_settings(getter=get_config)
+    primary = (get_config("backup_target_dir", "") or "").strip() or str(get_backup_path())
+    external = (get_config("backup_external_dir", "") or "").strip()
+    offsite = (get_config("backup_offsite_dir", "") or "").strip()
+    svc = BackupService(db)
+    records = svc._query_backup_records()
+    entries = [(rec.value or str(rec.id), rec.created_at) for rec in records]
+    plan = plan_tiered_retention(
+        entries,
+        daily_days=settings["daily_days"],
+        weekly_weeks=settings["weekly_weeks"],
+        monthly_months=settings["monthly_months"],
+    )
+    planned_delete = sorted(os.path.basename(str(key)) for key in plan["delete"])
+    return {
+        "settings": settings,
+        "dirs": {"primary": primary, "external": external, "offsite": offsite},
+        "total_backups": len(records),
+        "tier_counts": plan["tier_counts"],
+        "planned_delete": planned_delete,
+    }
+
+
+@router.get("/retention", summary="获取三层备份保留策略与当前保留计划")
+async def get_backup_retention(
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """读取 7 日 / 4 周 / 12 月三层保留配置、介质目录与只读保留计划。"""
+    return success_response(_retention_snapshot(db), message="成功")
+
+
+@router.put("/retention", summary="更新三层备份保留策略与 3-2-1 介质目录")
+async def update_backup_retention(
+    body: BackupRetentionUpdate,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """更新三层保留策略与 3-2-1 介质目录（仅管理员；写审计）。"""
+    require_admin(current_user, error_message="仅管理员可修改备份保留策略")
+    changed: list[str] = []
+    if body.tiered_retention is not None:
+        set_config(
+            "backup_tiered_retention",
+            "true" if body.tiered_retention else "false",
+            "是否启用三层备份保留（7 日/4 周/12 月）",
+        )
+        changed.append("tiered_retention")
+    for field, key, label in (
+        ("daily_days", "backup_tier_daily_days", "日层保留天数"),
+        ("weekly_weeks", "backup_tier_weekly_weeks", "周层保留周数"),
+        ("monthly_months", "backup_tier_monthly_months", "月层保留月数"),
+        ("legacy_retention_days", "backup_retention_days", "旧单层保留天数"),
+    ):
+        value = getattr(body, field)
+        if value is not None:
+            set_config(key, str(int(value)), label)
+            changed.append(field)
+    for field, key, label in (
+        ("external_dir", "backup_external_dir", "外置介质备份目录"),
+        ("offsite_dir", "backup_offsite_dir", "异地/离线备份目录"),
+    ):
+        value = getattr(body, field)
+        if value is None:
+            continue
+        target = value.strip()
+        if target and not os.path.isabs(target):
+            raise HTTPException(status_code=400, detail=f"{label}必须为绝对路径或留空")
+        if target and _is_public_web_dir(target):
+            raise HTTPException(status_code=400, detail=f"{label}不得位于静态下载目录内")
+        set_config(key, target, label)
+        changed.append(field)
+    log_audit(
+        AuditAction.BACKUP_RETENTION_CONFIG,
+        user_id=getattr(current_user, "id", None),
+        username=getattr(current_user, "username", None),
+        resource_type="backup_retention",
+        resource_id="policy",
+        details={"changed": changed},
+    )
+    return success_response(_retention_snapshot(db), message="备份保留策略已更新")
+
+
+@router.get("/compliance/321", summary="校验备份是否符合 3-2-1 规范")
+async def check_backup_321_compliance(
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """只读校验：3 份副本（本机/外置/异地）、2 种介质、1 份异地或离线。"""
+    from app.services.backup_service import build_backup_321_report
+
+    primary = (get_config("backup_target_dir", "") or "").strip() or str(get_backup_path())
+    external = (get_config("backup_external_dir", "") or "").strip()
+    offsite = (get_config("backup_offsite_dir", "") or "").strip()
+    report = build_backup_321_report(primary, external, offsite)
+    return success_response(report, message="成功")
 
 
 @router.delete("/{filename}", summary="删除指定备份")

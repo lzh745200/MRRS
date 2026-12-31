@@ -188,8 +188,8 @@
             </el-form-item>
           </el-col>
         </el-row>
-        <el-form-item label="结余原因">
-          <el-input v-model="form.remaining_reason" type="textarea" :rows="2" />
+        <el-form-item label="预算说明">
+          <el-input v-model="form.description" type="textarea" :rows="2" />
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="form.remarks" type="textarea" :rows="2" />
@@ -230,7 +230,7 @@ interface BudgetRow {
   category: string
   budget_amount: number
   used_amount: number
-  remaining_reason?: string
+  description?: string
   remarks?: string
   budget: number
   used: number
@@ -279,7 +279,7 @@ const form = ref({
   category: '',
   budget_amount: 0,
   used_amount: 0,
-  remaining_reason: '',
+  description: '',
   remarks: '',
 })
 
@@ -295,11 +295,11 @@ async function loadBudgets() {
         category: String(item.category || ''),
         budget_amount: Number(item.budget_amount) || 0,
         used_amount: Number(item.used_amount) || 0,
-        remaining_reason: item.remaining_reason ? String(item.remaining_reason) : undefined,
+        description: item.description ? String(item.description) : undefined,
         remarks: item.remarks ? String(item.remarks) : undefined,
         budget: Number(item.budget_amount) || 0,
         used: Number(item.used_amount) || 0,
-        remark: String(item.remarks || item.remaining_reason || ''),
+        remark: String(item.remarks || item.description || ''),
       } as BudgetRow
     })
   } catch (error) {
@@ -318,7 +318,7 @@ function openDialog(row?: BudgetRow) {
       category: row.category,
       budget_amount: row.budget_amount,
       used_amount: row.used_amount,
-      remaining_reason: row.remaining_reason || '',
+      description: row.description || '',
       remarks: row.remarks || '',
     }
   } else {
@@ -327,7 +327,7 @@ function openDialog(row?: BudgetRow) {
       category: '',
       budget_amount: 0,
       used_amount: 0,
-      remaining_reason: '',
+      description: '',
       remarks: '',
     }
   }

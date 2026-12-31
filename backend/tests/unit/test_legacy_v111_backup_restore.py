@@ -127,12 +127,12 @@ class TestReal11911BackupRestore:
 
         # 已迁移到当前 head
         head = [r[0] for r in _scalar(Path(service.database_path), "SELECT version_num FROM alembic_version")]
-        assert head == ["unit_key_001"]
+        assert head == ["admin_recovery_001"]
 
         # 新表/新列已由迁移补齐
         rows = _scalar(Path(service.database_path), "SELECT name FROM sqlite_master WHERE type='table'")
         tables = {r[0] for r in rows}
-        for t in ("units", "unit_grants", "audit_logs_v2"):
+        for t in ("units", "unit_grants", "audit_logs_v2", "report_packages", "report_receipts"):
             assert t in tables
 
         # 播种数据零丢失
@@ -158,7 +158,7 @@ class TestReal11911BackupRestore:
         assert result["success"] is True
         assert _scalar(Path(service.database_path), "PRAGMA integrity_check") == [("ok",)]
         head = _scalar(Path(service.database_path), "SELECT version_num FROM alembic_version")
-        assert head == [("unit_key_001",)]
+        assert head == [("admin_recovery_001",)]
 
 
 class TestLegacy11911UploadEndpoint:
@@ -209,7 +209,7 @@ class TestLegacy11911UploadEndpoint:
         assert resp.status_code == 200, resp.text
         assert resp.json()["data"]["database_restored"] is True
         # 已迁移到 head 且旧数据仍在
-        assert _scalar(live_db, "SELECT version_num FROM alembic_version") == [("unit_key_001",)]
+        assert _scalar(live_db, "SELECT version_num FROM alembic_version") == [("admin_recovery_001",)]
         assert ("1.19.11旧村标记",) in _scalar(live_db, "SELECT village_name FROM supported_villages")
         assert _scalar(live_db, "PRAGMA integrity_check") == [("ok",)]
         # 临时上传包已清理

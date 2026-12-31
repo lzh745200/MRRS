@@ -42,6 +42,218 @@ logger = logging.getLogger(__name__)
 # W12-T045: 手动备份 / upload-restore 最低剩余空间阈值（500MB）
 BACKUP_MIN_FREE_MB = 500
 
+# 三层保留默认值（7 日 / 4 周 / 12 月）与配置键（单一事实源）
+BACKUP_TIERED_RETENTION_KEY = "backup_tiered_retention"
+BACKUP_TIER_DAILY_KEY = "backup_tier_daily_days"
+BACKUP_TIER_WEEKLY_KEY = "backup_tier_weekly_weeks"
+BACKUP_TIER_MONTHLY_KEY = "backup_tier_monthly_months"
+DEFAULT_TIER_DAILY_DAYS = 7
+DEFAULT_TIER_WEEKLY_WEEKS = 4
+DEFAULT_TIER_MONTHLY_MONTHS = 12
+
+# 3-2-1 验证阈值：3 份副本、2 种介质、1 份异地/离线
+REQUIRED_COPIES = 3
+REQUIRED_MEDIA = 2
+
+
+def _config_positive_int(getter, key: str, default: int) -> int:
+    """读取正整数配置；缺失/脏值/<=0 一律回退默认值。"""
+    try:
+        value = int(getter(key, str(default)) or default)
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
+
+
+def get_backup_retention_settings(getter=None) -> dict:
+    """读取三层保留策略配置（默认启用 7 日 / 4 周 / 12 月）。"""
+    if getter is None:
+        from app.services.system_config_service import get_config as getter
+    tiered_enabled = getter(BACKUP_TIERED_RETENTION_KEY, "true") != "false"
+    return {
+        "tiered_enabled": tiered_enabled,
+        "daily_days": _config_positive_int(getter, BACKUP_TIER_DAILY_KEY, DEFAULT_TIER_DAILY_DAYS),
+        "weekly_weeks": _config_positive_int(getter, BACKUP_TIER_WEEKLY_KEY, DEFAULT_TIER_WEEKLY_WEEKS),
+        "monthly_months": _config_positive_int(
+            getter, BACKUP_TIER_MONTHLY_KEY, DEFAULT_TIER_MONTHLY_MONTHS
+        ),
+        "legacy_days": _config_positive_int(getter, "backup_retention_days", 7),
+    }
+
+
+def _coerce_utc(value: Any) -> Optional[datetime]:
+    """把记录时间统一为 aware UTC；无法解析返回 None。"""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    return cast(datetime, as_utc(value))
+
+
+def _month_buckets(now: datetime, months: int) -> set[tuple[int, int]]:
+    """当前月及往前共 ``months`` 个月的 (year, month) 集合。"""
+    buckets: set[tuple[int, int]] = set()
+    year, month = now.year, now.month
+    for _ in range(max(0, months)):
+        buckets.add((year, month))
+        month -= 1
+        if month == 0:
+            year, month = year - 1, 12
+    return buckets
+
+
+def _week_buckets(now: datetime, weeks: int) -> set[tuple[int, int]]:
+    """当前周及往前共 ``weeks`` 周的 ISO (iso_year, iso_week) 集合。"""
+    buckets: set[tuple[int, int]] = set()
+    for offset in range(max(0, weeks)):
+        iso = (now - timedelta(weeks=offset)).isocalendar()
+        buckets.add((iso[0], iso[1]))
+    return buckets
+
+
+def _latest_per_bucket(entries, bucket_of) -> dict:
+    """按桶取每组最新一条（同刻按求值顺序后者覆盖）。"""
+    latest: dict = {}
+    for key, dt in entries:
+        bucket = bucket_of(dt)
+        current = latest.get(bucket)
+        if current is None or dt > current[1]:
+            latest[bucket] = (key, dt)
+    return latest
+
+
+def plan_tiered_retention(
+    entries,
+    *,
+    now: Optional[datetime] = None,
+    daily_days: int = DEFAULT_TIER_DAILY_DAYS,
+    weekly_weeks: int = DEFAULT_TIER_WEEKLY_WEEKS,
+    monthly_months: int = DEFAULT_TIER_MONTHLY_MONTHS,
+) -> dict:
+    """纯函数：按 7 日 / 4 周 / 12 月三层计划保留与删除。
+
+    - 日层：``now - daily_days`` 内的全部备份（含时钟偏移的未来时间）；
+    - 周层：最近 ``weekly_weeks`` 个 ISO 周各保留最新一份；
+    - 月层：最近 ``monthly_months`` 个自然月各保留最新一份；
+    - 时间不可解析的脏记录一律保留（宁可不删，交人工核对），计入 ``unknown``。
+    返回 ``{"keep": {key: set(tiers)}, "delete": [keys], "tier_counts": {...}}``。
+    """
+    now_dt = cast(datetime, as_utc(now or utcnow()))
+    valid: list[tuple[Any, datetime]] = []
+    keep: dict[Any, set[str]] = {}
+    for key, raw in entries:
+        dt = _coerce_utc(raw)
+        if dt is None:
+            keep.setdefault(key, set()).add("unknown")
+        else:
+            valid.append((key, dt))
+    cutoffs = now_dt - timedelta(days=max(0, daily_days))
+    for key, dt in valid:
+        if dt >= cutoffs:
+            keep.setdefault(key, set()).add("daily")
+    week_buckets = _week_buckets(now_dt, weekly_weeks)
+    weekly_latest = _latest_per_bucket(valid, lambda d: (d.isocalendar()[0], d.isocalendar()[1]))
+    for bucket, (key, _dt) in weekly_latest.items():
+        if bucket in week_buckets:
+            keep.setdefault(key, set()).add("weekly")
+    month_buckets = _month_buckets(now_dt, monthly_months)
+    for bucket, (key, _dt) in _latest_per_bucket(valid, lambda d: (d.year, d.month)).items():
+        if bucket in month_buckets:
+            keep.setdefault(key, set()).add("monthly")
+    delete = [key for key, _dt in valid if key not in keep]
+    tier_counts = {"daily": 0, "weekly": 0, "monthly": 0, "unknown": 0}
+    for tiers in keep.values():
+        for tier in tiers:
+            tier_counts[tier] += 1
+    return {"keep": keep, "delete": delete, "tier_counts": tier_counts}
+
+
+def _volume_key(path: str) -> str:
+    """返回路径所在介质标识（Windows 盘符 / POSIX 设备号），用于统计「2 种介质」。"""
+    drive, _rest = os.path.splitdrive(os.path.abspath(path))
+    if drive:
+        return drive.lower()
+    try:
+        return f"dev:{os.stat(path).st_dev}"
+    except OSError:
+        return "root"
+
+
+def _inspect_backup_location(role: str, raw_dir: Optional[str]) -> dict:
+    """检查单个备份位置是否存在且含有 .zip 备份文件。"""
+    raw = (raw_dir or "").strip()
+    entry: dict[str, Any] = {
+        "role": role,
+        "path": raw or None,
+        "configured": bool(raw),
+        "exists": False,
+        "backup_count": 0,
+        "latest_backup": None,
+        "has_backup": False,
+        "volume": None,
+    }
+    if not raw:
+        return entry
+    base = Path(raw)
+    entry["exists"] = base.is_dir()
+    if not entry["exists"]:
+        return entry
+    try:
+        backups = [p for p in base.iterdir() if p.is_file() and p.name.lower().endswith(".zip")]
+    except OSError:
+        logger.warning("检查备份位置失败: %s", raw, exc_info=True)
+        backups = []
+    entry["backup_count"] = len(backups)
+    if backups:
+        latest = max(backups, key=lambda p: p.name)
+        entry["latest_backup"] = latest.name
+        entry["has_backup"] = True
+        entry["volume"] = _volume_key(str(base))
+    return entry
+
+
+def build_backup_321_report(
+    primary_dir: Optional[str], external_dir: Optional[str], offsite_dir: Optional[str]
+) -> dict:
+    """按 3-2-1 规范校验备份分布：3 份副本 / 2 种介质 / 1 份异地或离线。"""
+    locations = [
+        _inspect_backup_location("primary", primary_dir),
+        _inspect_backup_location("external", external_dir),
+        _inspect_backup_location("offsite", offsite_dir),
+    ]
+    copies_with_backup = sum(1 for item in locations if item["has_backup"])
+    volumes = sorted({item["volume"] for item in locations if item["volume"]})
+    offsite = locations[2]
+    gaps: list[str] = []
+    if copies_with_backup < REQUIRED_COPIES:
+        gaps.append(
+            f"需要 {REQUIRED_COPIES} 份独立副本（当前 {copies_with_backup} 份：本机/外置/异地各需有备份文件）"
+        )
+    if len(volumes) < REQUIRED_MEDIA:
+        gaps.append(f"需要至少 {REQUIRED_MEDIA} 种不同介质（当前 {len(volumes)} 种）")
+    if not offsite["has_backup"]:
+        gaps.append("需要至少 1 份异地/离线副本（未配置目录或目录中无备份文件）")
+    return {
+        "rule": "3-2-1",
+        "compliant": not gaps,
+        "copies": {
+            "count": copies_with_backup,
+            "required": REQUIRED_COPIES,
+            "locations": locations,
+        },
+        "media": {"count": len(volumes), "required": REQUIRED_MEDIA, "volumes": volumes},
+        "offsite": {
+            "configured": offsite["configured"],
+            "has_backup": offsite["has_backup"],
+        },
+        "gaps": gaps,
+    }
+
 
 class BackupRestoreError(Exception):
     """备份恢复失败异常"""
@@ -1915,6 +2127,47 @@ class BackupService:
         if deleted_count > 0:
             safe_commit(self.db)
         return deleted_count
+
+    # D1：三层保留清理同样是批量删除，沿用死锁退避重试
+    @retry_on_deadlock(max_retries=3, delay=1.0)
+    def cleanup_by_tiered_retention(
+        self,
+        *,
+        daily_days: int = DEFAULT_TIER_DAILY_DAYS,
+        weekly_weeks: int = DEFAULT_TIER_WEEKLY_WEEKS,
+        monthly_months: int = DEFAULT_TIER_MONTHLY_MONTHS,
+        now: Optional[datetime] = None,
+    ) -> dict:
+        """按 7 日 / 4 周 / 12 月三层保留清理备份，返回删除与分层统计。"""
+        records = self._query_backup_records()
+        entries = [(rec, rec.created_at) for rec in records]
+        plan = plan_tiered_retention(
+            entries,
+            now=now,
+            daily_days=daily_days,
+            weekly_weeks=weekly_weeks,
+            monthly_months=monthly_months,
+        )
+        deleted_count = 0
+        for rec in plan["delete"]:
+            if rec.value and os.path.exists(rec.value):
+                try:
+                    os.unlink(rec.value)
+                except (FileNotFoundError, IsADirectoryError, PermissionError) as exc:
+                    logger.warning(
+                        "三层保留清理删除备份失败（已保留记录）: %s (%s)", rec.value, exc
+                    )
+                    continue
+            self.db.delete(rec)
+            deleted_count += 1
+        if deleted_count > 0:
+            safe_commit(self.db)
+        return {
+            "deleted": deleted_count,
+            "kept": len(records) - deleted_count,
+            "total": len(records),
+            "tier_counts": plan["tier_counts"],
+        }
 
     def get_backup_size(self) -> int:
         """

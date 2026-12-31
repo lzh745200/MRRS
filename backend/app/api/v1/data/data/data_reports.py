@@ -6,7 +6,7 @@ import io
 import json
 import os as _os
 from datetime import datetime
-from typing import Optional, cast
+from typing import Any, Optional, cast
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -56,6 +56,44 @@ def _count_org_reports(db: Session, org_id: int, *, direction: str, status: Opti
     return query.count()
 
 
+def _enrich_report_items(db: Session, reports: list) -> list:
+    """批量补齐关联包/组织展示字段（2 次批量 IN 查询，无逐行 N+1）。"""
+    if not reports:
+        return []
+    from app.models.data_package import DataPackage
+    from app.models.organization import Organization
+
+    from app.api.v1.data.data.data_packages import _normalize_data_types
+
+    items = [DataReportResponse.model_validate(r).model_dump() for r in reports]
+    pkg_ids = {int(r.package_id) for r in reports if getattr(r, "package_id", None) is not None}
+    org_ids = {
+        int(oid)
+        for r in reports
+        for oid in (getattr(r, "source_org_id", None), getattr(r, "target_org_id", None))
+        if oid is not None
+    }
+    packages = (
+        {p.id: p for p in db.query(DataPackage).filter(DataPackage.id.in_(pkg_ids)).all()}
+        if pkg_ids
+        else {}
+    )
+    org_names = (
+        {o.id: o.name for o in db.query(Organization).filter(Organization.id.in_(org_ids)).all()}
+        if org_ids
+        else {}
+    )
+    for item, report in zip(items, reports):
+        pkg = packages.get(report.package_id)
+        item["source_org_name"] = org_names.get(report.source_org_id)
+        item["target_org_name"] = org_names.get(report.target_org_id)
+        if pkg is not None:
+            item["package_code"] = pkg.package_code
+            item["data_types"] = _normalize_data_types(pkg.data_types)
+            item["record_count"] = pkg.record_count
+    return items
+
+
 @router.get("", response_model=DataReportListResponse)
 async def list_data_reports(
     page: int = Query(1, ge=1),
@@ -86,7 +124,7 @@ async def list_data_reports(
         total=_count_org_reports(db, org_id, direction=direction, status=status),
         page=page,
         page_size=page_size,
-        items=[DataReportResponse.model_validate(r) for r in reports],
+        items=_enrich_report_items(db, reports),
     )
 
 
@@ -157,11 +195,15 @@ async def list_received_reports(
     page_size: int = Query(20, ge=1, le=100),
     current_user=Depends(get_current_user),
     service: DataReportService = Depends(get_report_service),
+    source_org_id: Optional[int] = Query(None),
+    start_date: Optional[datetime] = Query(None),
+    end_date: Optional[datetime] = Query(None),
 ):
     """
     获取接收的数据上报列表
 
-    返回下级单位上报给当前用户所在组织的数据
+    返回下级单位上报给当前用户所在组织的数据；支持来源单位与上报时间范围筛选
+    （与前端“接收下级数据包 → 上报列表”筛选栏一致）。
     """
     from app.models.data_report import DataReport
 
@@ -174,6 +216,12 @@ async def list_received_reports(
 
     if status:
         query = query.filter(DataReport.status == status)
+    if source_org_id is not None:
+        query = query.filter(DataReport.source_org_id == source_org_id)
+    if start_date is not None:
+        query = query.filter(DataReport.submitted_at >= start_date)
+    if end_date is not None:
+        query = query.filter(DataReport.submitted_at <= end_date)
 
     total = query.count()
     reports = query.order_by(DataReport.submitted_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
@@ -181,7 +229,7 @@ async def list_received_reports(
     from app.core.response import ok_list
 
     return ok_list(
-        items=[DataReportResponse.model_validate(r) for r in reports],
+        items=_enrich_report_items(service.db, reports),
         total=total,
         page=page,
         page_size=page_size,
@@ -266,7 +314,12 @@ async def review_report(
     service: DataReportService = Depends(get_report_service),
     permission_service: OrganizationPermissionService = Depends(get_permission_service),
 ):
-    """审批上报"""
+    """审批上报状态（不含数据包导入）。
+
+    注意边界：本端点只做状态审批/驳回；批准并**导入关联数据包**走
+    ``POST /{report_id}/approve``（前端“接收”按钮调用后者），避免误把
+    “改了台账状态”当成“业务数据已入库”。
+    """
     report = service.get_report(report_id)
     if not report:
         raise NotFoundException("上报不存在")
@@ -448,7 +501,7 @@ async def preview_data_report(
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权查看该上报")
 
     # 获取关联的数据包信息
-    preview_data = {
+    preview_data: dict[str, Any] = {
         "report_id": report.id,
         "report_code": report.report_code,
         "title": report.title,
@@ -458,13 +511,17 @@ async def preview_data_report(
         "description": report.description,
         "submitted_at": report.submitted_at.isoformat() if report.submitted_at else None,
         "created_at": report.created_at.isoformat() if report.created_at else None,
+        "preview": [],
     }
 
-    # 如果有数据包，获取包内的数据摘要
+    # 如果有数据包，获取包内的数据摘要与样例预览行
     package = service.db.query(DataPackage).filter(DataPackage.id == report.package_id).first()
     if package:
         from app.api.v1.data.data.data_packages import _normalize_data_types
+        from app.services.data_package_service import DataPackageService
 
+        preview_items = await DataPackageService(service.db).preview_package_data(cast(int, package.id))
+        preview_data["preview"] = [item.model_dump() for item in preview_items]
         preview_data["package"] = {
             "package_id": package.id,
             "package_code": package.package_code,

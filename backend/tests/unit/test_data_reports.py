@@ -39,6 +39,17 @@ def _make_report(**kwargs):
     r.reviewed_at = kwargs.get("reviewed_at", None)
     r.reviewed_by = kwargs.get("reviewed_by", None)
     r.comment = kwargs.get("comment", None)
+    # DataReportResponse 已对齐全部模型列：Mock 未显式赋值的属性会自动生成子 Mock，
+    # 因此必须显式给出可序列化的默认标量值，并补齐关联展示字段。
+    r.rejection_reason = kwargs.get("rejection_reason", None)
+    r.deadline = kwargs.get("deadline", None)
+    r.submitted_by = kwargs.get("submitted_by", None)
+    r.created_by = kwargs.get("created_by", None)
+    r.source_org_name = kwargs.get("source_org_name", None)
+    r.target_org_name = kwargs.get("target_org_name", None)
+    r.package_code = kwargs.get("package_code", None)
+    r.data_types = kwargs.get("data_types", None)
+    r.record_count = kwargs.get("record_count", None)
     r._sa_instance_state = kwargs.get("_sa_instance_state", Mock())
     return r
 
@@ -609,21 +620,10 @@ class TestApproveDataReport:
 
     def test_success_without_package(self, client_with_mocked_auth):
         _setup_user_override(client_with_mocked_auth, org_id=1)
-        mock_report_row = Mock()
-        mock_report_row.status = "submitted"
-        mock_report_row.target_org_id = 1
-        mock_report_row.source_org_id = 2
-        mock_report_row.id = 1
-        mock_report_row.package_id = None
-        mock_report_row.title = "Approved"
-        mock_report_row.report_type = "monthly"
-        mock_report_row.created_at = None
-        mock_report_row.updated_at = None
-        mock_report_row.submitted_at = None
-        mock_report_row.reviewed_at = None
-        mock_report_row.reviewed_by = None
-        mock_report_row.comment = None
-        mock_report_row._sa_instance_state = Mock()
+        mock_report_row = _make_report(
+            id=1, status="submitted", target_org_id=1, source_org_id=2,
+            package_id=None, title="Approved",
+        )
 
         mock_svc = Mock()
         mock_svc.db = Mock()
@@ -640,21 +640,10 @@ class TestApproveDataReport:
 
     def test_success_with_package_import(self, client_with_mocked_auth):
         _setup_user_override(client_with_mocked_auth, org_id=1)
-        mock_report_row = Mock()
-        mock_report_row.id = 1
-        mock_report_row.status = "submitted"
-        mock_report_row.target_org_id = 1
-        mock_report_row.source_org_id = 2
-        mock_report_row.package_id = 10
-        mock_report_row.title = "Approved With Package"
-        mock_report_row.report_type = "monthly"
-        mock_report_row.created_at = None
-        mock_report_row.updated_at = None
-        mock_report_row.submitted_at = None
-        mock_report_row.reviewed_at = None
-        mock_report_row.reviewed_by = None
-        mock_report_row.comment = None
-        mock_report_row._sa_instance_state = Mock()
+        mock_report_row = _make_report(
+            id=1, status="submitted", target_org_id=1, source_org_id=2,
+            package_id=10, title="Approved With Package",
+        )
 
         mock_package = Mock()
         mock_package.id = 10

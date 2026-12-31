@@ -218,7 +218,9 @@ export const fundApi = {
     category: string
     budget_amount: number
     used_amount: number
-    remaining_reason?: string
+    description?: string
+    village_id?: number | null
+    organization_id?: number | null
     remarks?: string
   }) {
     return post(BUDGETS_BASE, data)
@@ -230,8 +232,8 @@ export const fundApi = {
       category: string
       budget_amount: number
       used_amount: number
-      remaining_reason?: string
-      remarks?: string
+      description: string
+      remarks: string
     }>
   ) {
     return put(`${BUDGETS_BASE}/${budgetId}`, data)

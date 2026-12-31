@@ -14,6 +14,7 @@ from typing import Any, Optional, cast
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.constants import ADMIN_ROLES, DEFAULT_PAGE_SIZE, FACTORY_ADMIN_PASSWORD, MAX_PAGE_SIZE
@@ -23,6 +24,7 @@ from app.core.disabled_features import FEATURE_MACHINE_CODE_ORGANIZATION, raise_
 from app.core.response import ok_list, success_response
 from app.core.security import check_rate_limit, generate_password, get_client_ip, get_current_user, get_password_hash
 from app.models.user import User
+from app.services import admin_recovery_service
 from app.services.machine_code_service import MachineCodeService
 from app.services.recovery_code_service import (
     PURPOSE_ADMIN_RECOVERY,
@@ -32,6 +34,7 @@ from app.services.recovery_code_service import (
 from app.services.machine_code_permission_service import MachineCodePermissionService
 from app.services.rbac_service import Permission, rbac_service
 from app.services.work_log_service import write_work_log
+from app.utils.audit_logger import AuditAction, log_audit
 from app.core.transaction import safe_commit
 from app.utils.pagination import clamp_offset_limit
 
@@ -176,6 +179,14 @@ def _client_is_loopback(request: Request) -> bool:
     client = getattr(request, "client", None)
     host = getattr(client, "host", None) if client else None
     return host in _LOOPBACK_HOSTS
+
+
+class AdminRecoveryResetRequest(BaseModel):
+    """使用 per-admin 离线恢复密钥重置管理员密码请求体（仅本机）。"""
+
+    username: str = Field(..., min_length=1, max_length=64)
+    recovery_key: str = Field(..., min_length=1, max_length=128)
+    new_password: str = Field(..., min_length=1, max_length=128)
 
 
 @router.post("/recovery-code")
@@ -1018,3 +1029,61 @@ async def get_user_effective_permissions(
     except Exception:  # pragma: no cover - 未知异常兜底：仅记录日志、不改变响应语义，正常路径不可达
         logger.error("获取用户实际权限失败", exc_info=True)
         raise HTTPException(status_code=500, detail="获取用户实际权限失败")
+
+
+@router.post("/reset-admin-with-recovery-key")
+async def reset_admin_with_recovery_key(
+    request: Request,
+    data: AdminRecoveryResetRequest,
+    db: Session = Depends(get_db),
+):
+    """本机使用 per-admin 离线恢复密钥一次性重置管理员口令（忘记口令兜底）。
+
+    安全边界：仅 loopback；限流 5 次/分钟；只服务管理员级账号；密钥不落日志；
+    使用成功后密钥置 used、旧令牌全部失效、锁定状态清除；不返回口令明文。
+    """
+    client_ip = get_client_ip(request)
+    if not await check_rate_limit(
+        key=f"recover_key:{client_ip}", request=request, limit=5, window=60
+    ):
+        raise HTTPException(status_code=429, detail="操作过于频繁，请稍后再试")
+    if not _client_is_loopback(request):
+        raise HTTPException(status_code=403, detail="离线恢复密钥仅允许在本机使用")
+    try:
+        user = admin_recovery_service.use_key(
+            db,
+            username=data.username,
+            recovery_key=data.recovery_key,
+            new_password=data.new_password,
+        )
+    except admin_recovery_service.RecoveryKeyError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except SQLAlchemyError as e:  # pragma: no cover - 防御性回滚：仅未预期 DB 异常路径触发
+        db.rollback()
+        logger.error("离线恢复密钥重置密码失败: %s", e, exc_info=True)
+        raise HTTPException(status_code=500, detail="重置密码失败，请稍后重试或联系管理员")
+    try:
+        write_work_log(
+            db,
+            "user",
+            "reset_password_by_recovery_key",
+            user.id,
+            f"通过离线恢复密钥重置管理员密码: {data.username}",
+        )
+    except (OSError, ValueError, SQLAlchemyError):  # pragma: no cover - 纯防御兜底：工作日志失败不阻断主流程
+        logger.debug("记录离线恢复密钥审计日志失败", exc_info=True)
+    log_audit(
+        AuditAction.ADMIN_RECOVERY_KEY_USED,
+        user_id=user.id,
+        username=user.username,
+        resource_type="user",
+        resource_id=str(user.id),
+        details={"source": "offline_recovery_key"},
+    )
+    logger.warning("管理员 %s 已通过离线恢复密钥重置密码（本机操作）", user.username)
+    return {
+        "code": 200,
+        "success": True,
+        "data": {"username": user.username, "password_reset": True},
+        "message": "管理员密码已重置，请使用新密码登录",
+    }

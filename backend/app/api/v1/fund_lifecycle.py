@@ -12,7 +12,7 @@ from typing import Any, List, Optional, cast
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func as sa_func
+from sqlalchemy import and_, func as sa_func, or_
 from sqlalchemy.orm import Session
 
 from ...core.database import get_db
@@ -36,7 +36,7 @@ from ...models.fund_lifecycle import (
     VoucherStatus,
 )
 from ...models.project import Project
-from ...core.permission_utils import is_superuser
+from ...core.permission_utils import is_admin, is_superuser
 from ...core.data_permission import apply_data_scope, check_record_access
 from ...services.data_scope_query import scoped_filter  # B1 下沉：服务层统一数据域入口
 from ...services.work_log_service import write_work_log
@@ -110,15 +110,72 @@ def _ensure_contract_access(contract, current_user, db: Session) -> None:
         _assert_standalone_record_access(contract, current_user, "合同", db=db)
 
 
-def _scope_lifecycle_records(query, model, current_user):
-    """合同/凭证列表按创建人用户名收敛（这些表无 organization_id）。
+def _get_actor_username(current_user) -> str:
+    """不可变的登录用户名（用于 created_by 归属标识，区别于展示用 full_name）。"""
+    name = getattr(current_user, "username", "")
+    return str(name) if name else ""
 
-    ``apply_data_scope`` 的 OWN 分支用 int ``user.id`` 比较，而这两张表的
-    ``created_by`` 存的是用户名，导致非超管列表恒空。此处按真实存储口径过滤。
+
+def _creator_identity_aliases(current_user, db: Optional[Session] = None) -> List[str]:
+    """归属匹配别名：新数据一律存 ``username``；兼容历史把 ``full_name`` 写入 created_by 的行。
+
+    仅当该 ``full_name`` 不与任何其他账号的 username/full_name 冲突时才纳入，避免
+    同姓名用户互相看到独立合同/凭证。无 db 时只认精确 username（fail-closed）。
+    """
+    username = _get_actor_username(current_user)
+    aliases = [username] if username else []
+    full_name = getattr(current_user, "full_name", None)
+    legacy = str(full_name).strip() if full_name else ""
+    if db is not None and legacy and legacy != username:
+        from ...models.user import User
+
+        clash = (
+            db.query(User.id)
+            .filter(or_(User.username == legacy, User.full_name == legacy), User.username != username)
+            .first()
+        )
+        if clash is None:
+            aliases.append(legacy)
+    return aliases
+
+
+def _standalone_list_clause(model, current_user, db: Session):
+    """独立记录（project_id 为空）列表条件，与 _assert_standalone_record_access 同口径。"""
+    aliases = _creator_identity_aliases(current_user, db)
+    owner_clauses = [model.created_by.in_(aliases)]
+    if is_admin(current_user):
+        from app.core.data_permission import _get_org_subtree
+
+        from ...models.user import User
+
+        org_id = getattr(current_user, "organization_id", None)
+        if org_id:
+            ids, _ = _get_org_subtree(db, org_id)
+            if ids:
+                owner_clauses.append(
+                    model.created_by.in_(db.query(User.username).filter(User.organization_id.in_(ids)))
+                )
+    return and_(model.project_id.is_(None), or_(*owner_clauses))
+
+
+def _scope_lifecycle_records(query, model, current_user, db: Optional[Session] = None):
+    """合同/凭证列表数据域：项目挂载记录按项目数据域，独立记录按创建人/管理员子树。
+
+    这些表自身没有 organization_id 列；但挂在项目下的记录，详情端点走
+    ``_get_project_or_403``（项目组织数据域），列表若统一只按本人 ``created_by``
+    过滤，就会把同组织同事创建、详情却能访问的记录从列表里抹掉。
     """
     if is_superuser(current_user):
         return query
-    return query.filter(model.created_by == _get_username(current_user))
+    if db is None:
+        return query.filter(model.created_by.in_(_creator_identity_aliases(current_user, None)))
+    from ...core.data_permission import filter_by_data_scope
+
+    accessible_projects = filter_by_data_scope(
+        db.query(Project.id).filter(Project.is_active.is_(True)), Project, current_user, db=db
+    )
+    project_clause = and_(model.project_id.isnot(None), model.project_id.in_(accessible_projects))
+    return query.filter(or_(project_clause, _standalone_list_clause(model, current_user, db)))
 
 
 def _assert_standalone_record_access(
@@ -139,8 +196,7 @@ def _assert_standalone_record_access(
     * 归属缺失/无法判定 → fail-closed 403。
     """
     owner = getattr(record, "created_by", None)
-    me = getattr(current_user, "username", None)
-    if owner and me and str(owner) == str(me):
+    if owner and str(owner) in _creator_identity_aliases(current_user, db):
         return
 
     from app.core.permission_utils import is_admin, is_superuser
@@ -671,14 +727,12 @@ async def budget_aggregation(
 
 @router.post("/quota-lock/{fund_id}")
 async def quota_lock(fund_id: int, current_user=Depends(get_current_user), db: Session = Depends(get_db)):
-    """额度锁定"""
+    """拨付额度基线核验（核验额度不超基线；当前无独立额度锁字段，不落新锁状态）。"""
     _require_manager(current_user)
 
-    fund = db.query(Fund).filter(Fund.id == fund_id).first()
-    if not fund:
-        raise HTTPException(status_code=404, detail="经费记录不存在")
-    if getattr(fund, "project_id", None):
-        _get_project_or_403(cast(int, fund.project_id), current_user, db)
+    # 记录级数据域守卫：原实现只查 project_id，project_id=NULL 的独立经费不做
+    # check_record_access，任意管理角色可凭 fund_id 核验/读取他组织独立经费金额（IDOR）。
+    fund = _get_accessible_fund_or_403(fund_id, current_user, db)
 
     if not fund.budget_locked:
         raise HTTPException(status_code=400, detail="请先锁定预算基线（阶段2）")
@@ -695,9 +749,6 @@ async def quota_lock(fund_id: int, current_user=Depends(get_current_user), db: S
                 status_code=400,
                 detail=f"拨付额度 {allocated:.2f} 超过基线 {baseline_val:.2f}，不允许",
             )
-
-    if getattr(fund, "project_id", None):
-        _get_project_or_403(cast(int, fund.project_id), current_user, db)
 
     # R28-M12：原实现只做核验 + 写日志，**不落任何字段**却回 "额度已锁定" ——
     # 调用方以为锁定生效，实际数据库无任何变化（复核 R27-M12 后确认 Fund 模型
@@ -830,7 +881,7 @@ async def list_transfer_vouchers(
 ):
     """划转凭证列表"""
     query = db.query(FundTransferVoucher)
-    query = _scope_lifecycle_records(query, FundTransferVoucher, current_user)
+    query = _scope_lifecycle_records(query, FundTransferVoucher, current_user, db=db)
     if project_id:
         query = query.filter(FundTransferVoucher.project_id == project_id)
     if fund_id:
@@ -890,7 +941,7 @@ async def create_transfer_voucher(
 
     voucher = FundTransferVoucher(
         **data.model_dump(),
-        created_by=_get_username(current_user),
+        created_by=_get_actor_username(current_user),
     )
     db.add(voucher)
     safe_commit(db)
@@ -1169,7 +1220,7 @@ async def list_contracts(
 ):
     """合同列表"""
     query = db.query(FundContract)
-    query = _scope_lifecycle_records(query, FundContract, current_user)
+    query = _scope_lifecycle_records(query, FundContract, current_user, db=db)
     if project_id:
         query = query.filter(FundContract.project_id == project_id)
     if status:
@@ -1204,7 +1255,7 @@ async def create_contract(
 
     contract = FundContract(
         **data.model_dump(),
-        created_by=_get_username(current_user),
+        created_by=_get_actor_username(current_user),
     )
     db.add(contract)
     safe_commit(db)
@@ -1710,7 +1761,7 @@ async def create_settlement(
         total_spent=_numeric(total_spent),
         total_remaining=_numeric(total_remaining),
         settlement_date=date.today(),
-        created_by=_get_username(current_user),
+        created_by=_get_actor_username(current_user),
         remarks=(data.remarks if data else None),
     )
     db.add(settlement)
@@ -1999,7 +2050,7 @@ async def create_allocation_order(
 
     order = FundAllocationOrder(
         **data.model_dump(),
-        created_by=_get_username(current_user),
+        created_by=_get_actor_username(current_user),
     )
     db.add(order)
     safe_commit(db)

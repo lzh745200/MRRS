@@ -90,10 +90,10 @@ describe('api/fundStatistics', () => {
 
   describe('getFundSummary', () => {
     it('调用 GET /funds/supported-village/statistics/summary', () => {
-      getFundSummary({ department: 'finance' })
+      getFundSummary({ year: 2024, village_id: 2 })
       expect(mockGet).toHaveBeenCalledWith(
         '/funds/supported-village/statistics/summary',
-        { params: { department: 'finance' } },
+        { params: { year: 2024, village_id: 2 } },
       )
     })
   })

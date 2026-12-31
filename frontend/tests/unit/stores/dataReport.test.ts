@@ -1,11 +1,20 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 
-const mockApiRequest = vi.fn()
+const { mockApiRequest, mockAxiosGet, mockDownloadBlobAsFile } = vi.hoisted(() => ({
+  mockApiRequest: vi.fn(),
+  mockAxiosGet: vi.fn(),
+  mockDownloadBlobAsFile: vi.fn(),
+}))
 
 vi.mock('@/api/request', () => ({
   apiRequest: (...args: any[]) => mockApiRequest(...args),
+  default: { get: (...args: any[]) => mockAxiosGet(...args) },
   getCsrfToken: vi.fn(() => Promise.resolve('test-csrf')),
+}))
+
+vi.mock('@/api/helpers/blobDownload', () => ({
+  downloadBlobAsFile: (...args: any[]) => mockDownloadBlobAsFile(...args),
 }))
 
 vi.mock('@/utils/unwrapList', () => ({
@@ -23,6 +32,9 @@ describe('useDataReportStore', () => {
   let store: ReturnType<typeof useDataReportStore>
   beforeEach(() => {
     vi.clearAllMocks()
+    mockDownloadBlobAsFile.mockImplementation(async (fn: () => Promise<unknown>) => {
+      await fn()
+    })
     setActivePinia(createPinia())
     store = useDataReportStore()
   })
@@ -76,15 +88,24 @@ describe('useDataReportStore', () => {
     expect(store.error).toBe('network')
   })
 
-  it('previewReport 调用 GET /data-reports/{id}', async () => {
-    mockApiRequest.mockResolvedValueOnce({ data: { id: 5, content: 'x' } })
-    await store.previewReport(5)
+  it('previewReport 调用 GET /data-reports/{id}/preview 并返回样例数组（兼容顶层/嵌套形态）', async () => {
+    mockApiRequest.mockResolvedValueOnce({ data: { preview: [{ data_type: 'villages' }] } })
+    const r1 = await store.previewReport(5)
+    expect(r1).toEqual([{ data_type: 'villages' }])
     expect(mockApiRequest).toHaveBeenCalledWith(
       expect.objectContaining({
         method: 'GET',
-        url: '/data-reports/5',
+        url: '/data-reports/5/preview',
       })
     )
+
+    mockApiRequest.mockResolvedValueOnce({ preview: [{ data_type: 'funds' }] })
+    expect(await store.previewReport(5)).toEqual([{ data_type: 'funds' }])
+
+    mockApiRequest.mockResolvedValueOnce(null)
+    expect(await store.previewReport(5)).toEqual([])
+    mockApiRequest.mockResolvedValueOnce({ data: null })
+    expect(await store.previewReport(5)).toEqual([])
   })
 
   it('receiveReport 调用 POST /data-reports/{id}/approve', async () => {
@@ -98,26 +119,25 @@ describe('useDataReportStore', () => {
     )
   })
 
-  it('rejectReport 调用 POST /data-reports/{id}/review with decision=reject', async () => {
+  it('rejectReport 调用 POST /data-reports/{id}/review with action/rejection_reason', async () => {
     mockApiRequest.mockResolvedValueOnce({})
     await store.rejectReport(3, '数据不完整')
     expect(mockApiRequest).toHaveBeenCalledWith(
       expect.objectContaining({
         method: 'POST',
         url: '/data-reports/3/review',
-        data: { decision: 'reject', comment: '数据不完整' },
+        data: { action: 'reject', comment: '数据不完整', rejection_reason: '数据不完整' },
       })
     )
   })
 
-  it('downloadReport 调用 GET /data-reports/{id}/package', async () => {
-    mockApiRequest.mockResolvedValueOnce({ data: { url: 'http://x' } })
+  it('downloadReport 调用真实文件端点 /data-reports/{id}/download 并触发 Blob 下载', async () => {
+    mockAxiosGet.mockResolvedValueOnce({ data: new Blob(['x']), headers: {} })
     await store.downloadReport(7)
-    expect(mockApiRequest).toHaveBeenCalledWith(
-      expect.objectContaining({
-        method: 'GET',
-        url: '/data-reports/7/package',
-      })
+    expect(mockAxiosGet).toHaveBeenCalledWith('/data-reports/7/download', { responseType: 'blob' })
+    expect(mockDownloadBlobAsFile).toHaveBeenCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ fallbackFileName: 'report_7.zip' })
     )
   })
 
@@ -157,7 +177,7 @@ describe('useDataReportStore', () => {
     })
 
     it('downloadReport 失败：写 error 并向上抛出', async () => {
-      mockApiRequest.mockRejectedValueOnce(new Error('download boom'))
+      mockAxiosGet.mockRejectedValueOnce(new Error('download boom'))
       await expect(store.downloadReport(7)).rejects.toThrow('download boom')
       expect(store.error).toBe('download boom')
     })
@@ -188,7 +208,7 @@ describe('useDataReportStore', () => {
     })
 
     it('userMessage 为空串时跳过（falsy）取 response.data.message', async () => {
-      mockApiRequest.mockRejectedValueOnce({
+      mockAxiosGet.mockRejectedValueOnce({
         userMessage: '',
         response: { data: { message: '业务错误' } },
       })
@@ -199,7 +219,7 @@ describe('useDataReportStore', () => {
     })
 
     it('downloadReport 无任何错误属性时回退中文兜底文案', async () => {
-      mockApiRequest.mockRejectedValueOnce({})
+      mockAxiosGet.mockRejectedValueOnce({})
       await expect(store.downloadReport(7)).rejects.toEqual({})
       expect(store.error).toBe('下载上报数据包失败')
     })

@@ -5643,4 +5643,62 @@ VERSION_HISTORY_DATA = [
             ),
         ],
     },
+    {
+        "version": "1.19.20",
+        "date": "2026-12-31",
+        "description": "P1 上报回执闭环、离线恢复密钥、三层保留与全面复核修复",
+        "features": [
+            (
+                "新边界表（迁移 report_package_001）：report_packages（package_id 唯一、(unit_id, period, seq) 唯一约束；含 unit_c"
+                "ode、base_package_id、schema_version、package_type、file_path/file_size/sha256/signature/signer_ke"
+                "y_id、record_count、manifest_json、…"
+            ),
+            (
+                "上报包服务 report_package_service：.mrpack v2 zip 结构预校验（白名单成员、大小上限、禁止重复/穿越成员）、manifest canonical JSO"
+                "N 与 Ed25519 验签（复用 unit_key_service，按签名时间/吊销判定）、unit_grants 的 edit 授权校验、checksums.sha256/行数/JSO"
+                "NL 对象校验；"
+            ),
+            (
+                "中心端点（center_admin，units:read/write 守卫）：GET /api/v1/center/packages、GET /center/packages/{packa"
+                "ge_id}/download（原包下载）、POST /center/packages/import、POST /center/packages/{package_id}/validate"
+                "、POST /center/packages/{package_…"
+            ),
+            (
+                "基层端点（unit_admin 可写）：GET /api/v1/unit/packages、POST /unit/packages/export（返回 download_url）、GET "
+                "/unit/packages/{package_id}/download（仅本单位原包下载）、GET /unit/receipts、POST /unit/packages/import-r"
+                "eceipt（上传 .rcpt 回执包：验签、核对本单位上报包后…"
+            ),
+            (
+                "回执包 .rcpt 闭环（迁移 report_receipt_001）：report_receipts 追加 receipt_id/receipt_file_path/receipt_sh"
+                "a256/receipt_signer_key_id/receipt_signer_fingerprint/receipt_signed_at/center_code；"
+            ),
+            (
+                "per-admin 离线恢复密钥（迁移 admin_recovery_001）：新表 admin_recovery_keys（仅存 bcrypt 哈希与末 4 位提示）；GET/POST/"
+                "DELETE /api/v1/system/admin/recovery-key（管理员登录态，生成/吊销需 X-Confirm-Password 二次确认，同一管理员同时仅一个生效密钥）"
+                "；"
+            ),
+            (
+                "三层备份保留与 3-2-1 校验：默认启用三层保留（7 日保留每日全部、4 周每周最新、12 月每月最新；不可解析时间的脏记录保留并计 unknown），backup_tiered_ret"
+                "ention=false 可回退旧单层 backup_retention_days；调度器清理与备份后清理统一接入；"
+            ),
+            (
+                "状态机：received → validated → committed；校验失败 rejected；commit 新 seq 将同单位同周期既有 committed 置 supersed"
+                "ed 并写 accepted 回执；迟到旧 seq 仅 archived（写 archived 回执）；"
+            ),
+            (
+                "测试与门禁：新增 test_report_package_service.py、test_report_package_api.py、test_report_package_001_mig"
+                "ration.py、test_comprehensive_review_fixes_20261230.py、test_review_download_and_nulls_20261231."
+                "py；"
+            ),
+            (
+                "即时备份跨线程空间丢失：immediate_backup 捕获触发时 space_id 并在线程内恢复上下文；非默认空间使用外部目标目录时落 target_dir/<space_id> 子"
+                "目录，避免与默认空间混放。"
+            ),
+            "权限包机器码与审计反查：机器码获取不再白开默认库 SessionLocal；审计中间件 user_id 反查只缓存正命中，不固化未创建/改名用户的空值。",
+            (
+                "经费生命周期归属与越权：合同/凭证 created_by 统一存 username（列表兼容无冲突历史 full_name）；挂在项目下的记录列表按项目数据域过滤，与详情口径一致；quot"
+                "a-lock 对无 project_id 的独立经费补记录级数据域守卫（防 IDOR），如实回执“仅核验未落锁定”，前端改为「额度核验」并按返回提示 warning。"
+            ),
+        ],
+    },
 ]

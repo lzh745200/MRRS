@@ -35,9 +35,13 @@ export interface ReportSubscriptionCreatePayload {
   report_type: string
   format?: string
   year?: number | null
+  village_ids?: number[] | null
+  include_sections?: string[] | null
   frequency: 'daily' | 'weekly' | 'monthly' | 'quarterly'
   send_day?: number | null
   send_time?: string
+  email?: string | null
+  output_dir?: string | null
   output_format?: string
 }
 

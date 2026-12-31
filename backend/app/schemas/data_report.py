@@ -4,7 +4,7 @@ import enum
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class ReviewActionEnum(str, enum.Enum):
@@ -27,18 +27,47 @@ class DataReportCreate(BaseModel):
 
 
 class DataReportResponse(BaseModel):
-    """数据上报响应"""
+    """数据上报响应
+
+    2026-12-30 对齐模型列与前端 `DataReport`：此前只声明 8 个字段，经 response_model
+    序列化后连 `report_code` / `package_id` / `submitted_at` 都被剥掉，前端列表只能
+    显示占位符且无法定位关联数据包。关联展示字段允许为 None（详情/旧调用未 JOIN 时）。
+    """
 
     id: int
+    report_code: str = ""
+    package_id: Optional[int] = None
     title: str = ""
     report_type: str = ""
     status: str = "draft"
     source_org_id: Optional[int] = None
     target_org_id: Optional[int] = None
+    description: Optional[str] = None
+    comment: Optional[str] = None
+    rejection_reason: Optional[str] = None
+    deadline: Optional[datetime] = None
+    submitted_at: Optional[datetime] = None
+    submitted_by: Optional[int] = None
+    reviewed_at: Optional[datetime] = None
+    reviewed_by: Optional[int] = None
+    created_by: Optional[int] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
+    source_org_name: Optional[str] = None
+    target_org_name: Optional[str] = None
+    package_code: Optional[str] = None
+    data_types: Optional[List[str]] = None
+    record_count: Optional[int] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("title", "report_type", mode="before")
+    @classmethod
+    def _none_to_empty(cls, v):
+        """模型 title / report_type 列允许 NULL：历史空值行归一为空串，避免 response_model 校验失败。"""
+        if v is None:
+            return ""
+        return v
 
 
 class DataReportListResponse(BaseModel):
@@ -51,10 +80,11 @@ class DataReportListResponse(BaseModel):
 
 
 class DataReportReview(BaseModel):
-    """数据上报审核
+    """数据上报状态审核（POST /{report_id}/review）
 
     服务层读取 action/rejection_reason；兼容旧客户端只传 status 的写法
     （status="approve"/"reject" 自动映射为 action）。
+    边界说明：本模型用于状态审核；批准并导入数据包请用 /{report_id}/approve。
     """
 
     action: Optional[ReviewActionEnum] = None

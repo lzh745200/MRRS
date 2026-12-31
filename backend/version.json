@@ -1,8 +1,8 @@
 {
-  "version": "1.19.19",
-  "build": "20261230",
-  "release_date": "2026-12-30",
-  "description": "数据空间线程上下文与导入导出作用域修复",
+  "version": "1.19.20",
+  "build": "20261231",
+  "release_date": "2026-12-31",
+  "description": "P1 上报回执闭环、离线恢复密钥、三层保留与全面复核修复",
   "features": [
     "新主体单位边界：新增 units/unit_legacy_map/unit_grants 与迁移 unit_001，/center/units 与 /unit/me 接口及中心/基层单位独立页；users 新增可空 principal_type/unit_id 字段。",
     "兼容边界 403 门禁：新主体访问未迁移 legacy 路由一律 403 并写审计，is_admin 与旧角色不构成旁路；旧账号行为不变。",

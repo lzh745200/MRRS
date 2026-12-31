@@ -186,10 +186,28 @@ async function _ensureCsrfToken(): Promise<string | null> {
   return _csrfToken
 }
 
-/** 生成稳定排序的请求标识 key */
+/**
+ * 递归稳定序列化查询参数。
+ *
+ * 不能用 `JSON.stringify(params, Object.keys(params).sort())`：数组形式的 replacer 是
+ * **全层级属性白名单**，会把嵌套对象过滤成 `{}`，导致 `{filter:{a:1}}` 与 `{filter:{b:2}}`
+ * 算出同一个去重 key 而互相取消请求。
+ */
+function _stableSerialize(value: unknown): string {
+  if (value === undefined) return 'undefined'
+  if (value === null || typeof value !== 'object') return JSON.stringify(value)
+  if (value instanceof Date) return JSON.stringify(value.toISOString())
+  if (Array.isArray(value)) return `[${value.map(_stableSerialize).join(',')}]`
+  const record = value as Record<string, unknown>
+  return `{${Object.keys(record)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${_stableSerialize(record[k])}`)
+    .join(',')}}`
+}
+
+/** 生成稳定排序的请求标识 key（method 统一小写，与 axios 规范化后一致） */
 function _makeRequestKey(method: string | undefined, url: string | undefined, params: any): string {
-  const serialized = JSON.stringify(params || {}, Object.keys(params || {}).sort())
-  return `${method}:${url}:${serialized}`
+  return `${(method || 'get').toLowerCase()}:${url || ''}:${_stableSerialize(params ?? {})}`
 }
 
 request.interceptors.request.use(async (config) => {
@@ -472,6 +490,9 @@ request.interceptors.response.use(
             _subscribeTokenRefresh(
               (newToken: string) => {
                 originalRequest.headers.Authorization = `Bearer ${newToken}`
+                // 排队请求也必须标记已重试过：否则重放再遇 401 会再次触发 refresh，
+                // 对一次性轮换的 refresh token 造成二次重放/多轮刷新循环。
+                ;(originalRequest as InternalRequestConfig)._retry = true
                 resolve(request.request(originalRequest))
               },
               (err: any) => {
@@ -501,8 +522,8 @@ request.interceptors.response.use(
           )
 
           const refreshData = refreshRes.data
-          const newAccessToken = refreshData?.data?.access_token
-          // 后端信封 {code, data:{access_token, refresh_token}}；兼容裸返回
+          // 后端信封 {code, data:{access_token, refresh_token}}；兼容裸返回（两个字段同口径回退）
+          const newAccessToken = refreshData?.data?.access_token || refreshData?.access_token
           const newRefreshToken = refreshData?.data?.refresh_token || refreshData?.refresh_token
 
           if (!newAccessToken) {
@@ -592,8 +613,12 @@ request.interceptors.response.use(
         const { method, url } = error.config
         const mockData = getMockResponse(method || 'GET', url || '')
         if (mockData) {
-          // 清理 pending 请求追踪（模拟成功拦截器的清理逻辑）
-          const requestKey = `${method}:${url}`
+          // 清理 pending 请求追踪（必须与注册时的完整 key 同构，含 method 归一和 params）
+          const requestKey = _makeRequestKey(
+            error.config.method,
+            error.config.url,
+            error.config.params
+          )
           pendingRequests.delete(requestKey)
           console.info('[API] Offline fallback:', method, url)
           return Promise.resolve(mockData)

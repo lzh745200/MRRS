@@ -89,6 +89,27 @@ class AuditAction(str, Enum):
     PACKAGE_EXPORT = "package_export"
     PACKAGE_RECEIPT = "package_receipt"
 
+    # 上报包（P1 新边界）与回执动作；篡改固定记 package_tamper
+    REPORT_PACKAGE_IMPORT = "report_package_import"
+    REPORT_PACKAGE_VALIDATE = "report_package_validate"
+    REPORT_PACKAGE_COMMIT = "report_package_commit"
+    REPORT_PACKAGE_REVOKE = "report_package_revoke"
+    REPORT_PACKAGE_REJECTED = "report_package_rejected"
+    REPORT_PACKAGE_EXPORT = "report_package_export"
+    REPORT_RECEIPT_ACK = "report_receipt_ack"
+    REPORT_RECEIPT_EXPORT = "report_receipt_export"
+    REPORT_RECEIPT_REJECTED = "report_receipt_rejected"
+    CENTER_KEY_TRUSTED = "center_key_trusted"
+    PACKAGE_TAMPER = "package_tamper"
+
+    # per-admin 离线恢复密钥（生成/吊销/一次性使用）
+    ADMIN_RECOVERY_KEY_GENERATE = "admin_recovery_key_generate"
+    ADMIN_RECOVERY_KEY_REVOKE = "admin_recovery_key_revoke"
+    ADMIN_RECOVERY_KEY_USED = "admin_recovery_key_used"
+
+    # 备份三层保留策略配置变更（7 日 / 4 周 / 12 月）
+    BACKUP_RETENTION_CONFIG = "backup_retention_config"
+
     # 账号开通包（P1-b）
     ACCOUNT_PACKAGE_EXPORT = "account_package_export"
     ACCOUNT_PACKAGE_LOCAL_OPEN = "account_package_local_open"

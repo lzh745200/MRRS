@@ -78,25 +78,41 @@ def _send_backup_reminder(db, title: str, content: str) -> None:
 
 
 def _cleanup_expired_backups(db) -> int:
-    """按 ``backup_retention_days`` 清理过期备份，返回实际使用的保留天数。
+    """执行备份保留策略并返回提示用保留天数（单一事实源，与备份节奏解耦）。
 
-    **单一事实源 + 与备份节奏解耦**：保留策略只由后端配置决定，且不受
-    「距上次备份是否满 N 天」影响。
-
+    默认走三层保留（7 日 / 4 周 / 12 月，``backup_tiered_retention`` 默认 true）；
+    显式设为 ``false`` 时回退旧的单层 ``backup_retention_days`` 按天清理。
     历史缺陷：本清理原先排在 ``auto_backup_job`` 的**间隔 early return 之后** ——
     而 Electron 每次自动备份都会刷新 ``last_backup_time``，使间隔判定长期命中
-    "距上次不足 N 天，跳过"，于是后端清理永久不可达；磁盘上实际只剩 Electron 侧
-    硬编码 7 天的那套清理，形成两套事实源。
+    "距上次不足 N 天，跳过"，于是后端清理永久不可达。
     """
-    retention_days = get_int_config("backup_retention_days", 7, getter=get_config)
+    from app.services.backup_service import get_backup_retention_settings
+
+    settings = get_backup_retention_settings(getter=get_config)
     try:
-        deleted_count = BackupService(db).cleanup_by_retention_days(retention_days)
+        svc = BackupService(db)
+        if settings["tiered_enabled"]:
+            result = svc.cleanup_by_tiered_retention(
+                daily_days=settings["daily_days"],
+                weekly_weeks=settings["weekly_weeks"],
+                monthly_months=settings["monthly_months"],
+            )
+            if result["deleted"] > 0:
+                logger.info(
+                    "按三层保留（%d 日/%d 周/%d 月）清理了 %d 个旧备份",
+                    settings["daily_days"], settings["weekly_weeks"],
+                    settings["monthly_months"], result["deleted"],
+                )
+            return settings["daily_days"]
+        retention_days = settings["legacy_days"]
+        deleted_count = svc.cleanup_by_retention_days(retention_days)
         if deleted_count > 0:
             logger.info("按保留 %d 天清理了 %d 个旧备份", retention_days, deleted_count)
+        return retention_days
     except Exception:
         # 清理失败不应影响备份主流程（下个周期会再试）
         logger.warning("备份保留策略清理失败", exc_info=True)
-    return retention_days
+        return settings["daily_days"] if settings["tiered_enabled"] else settings["legacy_days"]
 
 
 def _backup_interval_days() -> int:

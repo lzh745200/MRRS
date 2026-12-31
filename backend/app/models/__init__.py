@@ -98,6 +98,11 @@ _MODULE_MAP = {
     "UnitGrant": ".unit",
     # P1：单位上报包签名密钥（公钥 + 生命周期；私钥只在本机密钥文件）
     "UnitPackageKey": ".unit_package_key",
+    # P1：上报包/幂等回执新边界（旧 data_packages/data_reports 保留 legacy 映射）
+    "ReportPackage": ".report_package",
+    "ReportReceipt": ".report_package",
+    # P1：per-admin 离线恢复密钥（本机生成、离线保管、一次性使用；仅存哈希）
+    "AdminRecoveryKey": ".admin_recovery_key",
 }
 
 import sys as _sys

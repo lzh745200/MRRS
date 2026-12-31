@@ -157,7 +157,7 @@
                     type="primary"
                     @click="handleQuotaLock(row.fund_id)"
                   >
-                    额度锁定
+                    额度核验
                   </el-button>
                 </template>
               </el-table-column>
@@ -509,11 +509,19 @@ async function loadAllocationPlan() {
 
 async function handleQuotaLock(fundId: number) {
   try {
-    const res = await fundLifecycleApi.quotaLock(fundId)
-    ElMessage.success(res.message || '额度已锁定')
+    const res: any = await fundLifecycleApi.quotaLock(fundId)
+    // 后端当前只做基线核验（lock_implemented=false / locked=false），不得用绿色成功误导为已锁定
+    const payload = res?.data && typeof res.data === 'object' ? res.data : res
+    if (payload?.lock_implemented === false || payload?.locked === false) {
+      ElMessage.warning(
+        res?.message || '拨付额度核验通过（当前未启用独立额度锁定，未写入锁定状态）'
+      )
+    } else {
+      ElMessage.success(res?.message || '额度已锁定')
+    }
     await loadAllocationPlan()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '锁定失败')
+    ElMessage.error(e?.response?.data?.detail || '核验失败')
   }
 }
 

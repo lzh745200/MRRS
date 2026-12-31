@@ -31,8 +31,8 @@
 30,dashboard_activities,0,原样保留（待确认）,—,长期,—,,,
 31,data_conflicts,0,原样保留（待确认）,—,长期,—,,,
 32,data_export_logs,0,原样保留（旧接口兼容读写）,audit_logs_v2（已建，同会话双写镜像；P1 切流后停写旧表）,旧表：当前双写镜像并兼容读写，定时清理默认冻结（AUDIT_LEGACY_CLEANUP_FROZEN=true）；P1 停写后按 legacy 只读保留 ≥1 个发布周期；新表 ≥3 年,旧表 PATCH/DELETE 兼容保留口径；解冻清理须 P0 书面决策,,,AuditLogger 写旧表的同时镜像追加 audit_logs_v2；新表只追加哈希链、无 PATCH/DELETE；P1 切流后旧表停写并只读保留
-33,data_packages,0,迁移到新表 + 旧表 legacy 只读,report_packages（P1 待建；legacy_package_id 映射）,至少 1 个发布周期,—,,,逐行回填并核对映射无孤儿
-34,data_reports,0,迁移到新表 + 旧表 legacy 只读,report_receipts（P1 待建；legacy_report_id 映射）,至少 1 个发布周期,—,,,逐行回填并核对映射无孤儿
+33,data_packages,0,迁移到新表 + 旧表 legacy 只读,report_packages（已建，迁移 report_package_001；legacy_package_id 映射）,至少 1 个发布周期,—,,,逐行回填并核对映射无孤儿（存量回填待维护窗口执行）
+34,data_reports,0,迁移到新表 + 旧表 legacy 只读,report_receipts（已建，迁移 report_package_001；legacy_report_id 映射）,至少 1 个发布周期,—,,,逐行回填并核对映射无孤儿（存量回填待维护窗口执行）
 35,data_sync_logs,0,原样保留（旧接口继续用；待确认）,—（新边界不读取）,长期,—,,,P5 旧机制降级后再评估 legacy 只读
 36,donation_items,0,原样保留（待确认）,—,长期,含 organization_id（需映射 unit_id）,,,
 37,education_support,0,原样保留（待确认）,—,长期,—,,,
@@ -125,7 +125,8 @@
 124,units,-,已建（中心/基层单位）,—,长期,unit_code 唯一不可变；legacy_organization_id,,,已建：迁移 unit_001；unit_code 唯一不可变；legacy_organization_id
 125,unit_legacy_map,-,已建（旧组织→新单位映射）,—,至少 1 个发布周期,无孤儿映射,,,已建：迁移 unit_001；无孤儿映射
 126,unit_grants,-,已建（单位×表单三态）,—,长期,fill/readonly/disabled，无继承,,,已建：迁移 unit_001；fill/readonly/disabled，无继承
-127,report_packages,-,P1 待建（上报包/版本/幂等）,data_packages 迁移,长期,package_id 唯一；sha256/signature,,,P1 待建；未实现，不得写成现成能力
-128,report_receipts,-,P1 待建（幂等回执）,data_reports 迁移,长期,package_id 唯一,,,P1 待建；未实现，不得写成现成能力
+127,report_packages,-,已建（上报包/版本/幂等；迁移 report_package_001）,data_packages 迁移（存量回填待维护窗口）,长期,package_id 唯一；sha256/signature,,,已建：迁移 report_package_001；包文件为权威载体不展开旧业务表；未实现包加密（AES-256-GCM）、记录级业务校验与旧业务表入库
+128,report_receipts,-,已建（幂等回执 + .rcpt 回执元数据；迁移 report_package_001/report_receipt_001）,data_reports 迁移（存量回填待维护窗口）,长期,package_id 唯一；receipt_id/签名指纹,,,已建：迁移 report_package_001 + report_receipt_001；按 package_id 唯一保存接收结果与中心签名回执元数据；基层导入 .rcpt 验签后幂等更新 acknowledged_at/by
 129,audit_logs_v2,-,已建（只追加哈希链/无 PATCH/DELETE）,—,≥3 年,只追加哈希链；UPDATE/DELETE 触发器；无 PATCH/DELETE 接口,,,已建：迁移 audit_v2_001；AuditLogger 同会话双写镜像；P1 承接停写旧表后的归档策略
 130,unit_package_keys,-,已建（密钥生命周期；迁移 unit_key_001）,—,长期,unit_id/key_id/public_key/fingerprint/status/not_before/expires_at/revoked_at,,,P1 已建：Ed25519 公钥 + 生命周期（active/retired/revoked）；私钥只在本机 runtime_secrets.json，不入库不入备份；验签按「签名时间 + 当时有效密钥指纹」，吊销不追溯历史包；纳入备份/恢复对账
+131,admin_recovery_keys,-,已建（per-admin 离线恢复密钥；迁移 admin_recovery_001）,—,长期,user_id 索引；仅存 key_hash/key_hint 不存明文；status active/used/revoked,,,v1.19.20 已建：一次性使用，连续 5 次失败自动吊销，生成新密钥吊销旧密钥；不存明文、不写日志

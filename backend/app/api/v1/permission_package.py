@@ -15,7 +15,7 @@ from fastapi import APIRouter, Form, Depends, File, Header, HTTPException, Reque
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.orm import Session
 
-from app.core.database import get_db, SessionLocal
+from app.core.database import get_db
 from app.services.package_import_guard import (
     assert_not_duplicate,
     record_import,
@@ -76,15 +76,15 @@ async def _stream_package_to_disk(file: UploadFile, file_path: str) -> None:
 
 
 def _resolve_local_machine_code() -> str:
-    """取本机机器码用于权限包绑定校验；任何失败降级为空串（不阻断预览）。"""
+    """取本机机器码用于权限包绑定校验；任何失败降级为空串（不阻断预览）。
+
+    get_machine_code() 是纯硬件指纹静态方法，不读写任何业务表；原实现白开一个
+    默认库 Session，非默认空间下多余且默认库暂不可用时会把机器码错误降级为 ""。
+    """
     try:
         from app.services.machine_code_service import MachineCodeService
 
-        session = SessionLocal()
-        try:
-            return MachineCodeService(session).get_machine_code() or ""
-        finally:
-            session.close()
+        return MachineCodeService().get_machine_code() or ""
     except Exception as exc:  # noqa: BLE001 - 兜底但必须留痕
         logger.warning('_resolve_local_machine_code 兜底失败（已降级）: %s', exc, exc_info=True)
         return ""

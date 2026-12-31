@@ -34,6 +34,7 @@ def _make_user(role="manager"):
     u.is_superuser = False
     u.username = "budget_admin"
     u.full_name = "预算管理员"
+    u.organization_id = None  # 显式空归属：避免 MagicMock 自动属性被当作有效组织 ID 触发可达性校验
     return u
 
 

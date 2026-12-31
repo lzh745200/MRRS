@@ -1,14 +1,21 @@
 # 帮扶管理信息系统
 
-> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.19
+> 乡村振兴 — 完全离线的单机版桌面应用 | 多机协同数据同步 | v1.19.20
 
-![Version](https://img.shields.io/badge/version-1.19.19-blue)
+![Version](https://img.shields.io/badge/version-1.19.20-blue)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20ARM64-orange)
-![Tests](https://img.shields.io/badge/tests-25%2C530-brightgreen)
+![Tests](https://img.shields.io/badge/tests-25%2C677-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
 
-## 本版亮点（v1.19.19）
+## 本版亮点（v1.19.20）
+
+- 📦 **P1 上报包边界落地**：新增 `report_packages` / `report_receipts` 两张表（迁移 `report_package_001`，承接 `unit_key_001`，单 head；迁移总数 **85**）与 `report_package_service`，支持未加密 `.mrpack` v2 包的结构/签名/摘要/行数校验、`package_id` 幂等与篡改拒绝、同单位同周期 `seq` 冲突与 `base_package_id` 基线校验、版本链 `superseded`/迟到 `archived`/撤回恢复及幂等回执。
+- 🏛 **中心与基层端点**：中心新增 `GET /center/packages`、`POST /center/packages/import`、`POST /center/packages/{id}/validate|commit|revoke?confirm=true`（`units:read/write` 守卫 + 拒绝/篡改/成功审计）；基层新增 `GET /unit/packages`、`POST /unit/packages/export`、`POST /unit/packages/import-receipt`（仅 `unit_admin` 写操作）。导出把签名时间规范为带时区 UTC，与 `manifest.created_at` 绑定一致。
+- 🧪 **回归与边界**：新增服务/API/迁移自证测试 60 + 19 + 5 例；连同中心/单位/密钥/迁移既有测试 9 个文件联合运行 **209 例通过**，`report_package_service.py`、`models/report_package.py`、`center.py`、`unit.py` 定向覆盖率 100%。**未实现（不得写成现成能力）**：包加密（AES-256-GCM）、`.grpack`、`.rcpt` 文件解析/验签与回执导出、记录级业务校验与旧业务表展开入库、`GET /center/summary` 等；`commit` 只推进包状态与回执，包文件为权威载体。本轮未运行全量后端 12 段套件。
+- 📚 **文档与版本**：同步方案 v2/v3、数据完整性专章、表级去向清单（新建 8 张均已建、P1 待建 0 张，逐表签字仍待人工）、`deliverables/README.md` 与部署文档；API 端点 **919**、后端用例收集 **17,770**。
+
+## 历史亮点（v1.19.19）
 
 - 🧭 **恢复空间导出恢复**：修复在备份恢复的数据空间中使用影子管理员（如 `local_admin_1`）导出时报 `FOREIGN KEY constraint failed`。后台线程改用复制后的数据空间上下文，导出日志与数据读取写回当前空间数据库，不再误用默认库。
 - 🛡 **跨空间会话与缓存收口**：搜索、指标、错误报告、授权守卫、看板、导入 dry-run、审计日志/中间件、业务指标、提醒等请求路径改用当前空间会话；审计中间件按记录所属空间写库，缓存键在非默认空间加空间前缀，避免恢复空间串读默认数据。
@@ -510,7 +517,7 @@
 
 | 指标 | 结果 |
 |------|------|
-| 后端测试 | **17,623 用例**（本地 12 段全量，0 skipped；CI 4 分片矩阵为最终口径；含行+分支覆盖率 100% 门禁） |
+| 后端测试 | **17,770 用例**（v1.19.20 收集数；最近一次 12 段全量为 v1.19.19 的 17,623 用例通过、0 skipped；v1.19.20 新增/相关定向回归全部通过，全量以 CI 4 分片矩阵与覆盖率 100% 门禁为最终口径） |
 | 前端测试 | **7,882 passed**（365 个 `.test.ts`），0 失败 |
 | 后端覆盖率 | **100%**（可覆盖集口径，门禁 `backend/.coveragerc` fail_under=100） |
 | 分支覆盖 | **100%**（`.coveragerc` `branch=True` 严格门禁 + 棘轮基线 100.0） |
@@ -531,7 +538,7 @@
 | 深审台账 | OCR 2026-09-17 全量审查的 358 条 critical/high 已逐条复核（LIVE 337 条），本轮处置与遗留见 `deliverables/ocr-findings-ledger-2026-09-30.md` |
 | 真实 HTTP 探测 | 11 个探针脚本（`backend/tests/probe/`，覆盖认证/帮扶村/学校/经费/项目/政策/组织/报表/备份/审批/数据包），**与运行时刻/时区无关**（v1.12.11 起 `probe_r10` 的 `next_send_at` 断言按本地语义解析带偏移的 ISO） |
 
-> **本次全量验证**: 2026-12-30（v1.19.19 发布前复检）— 后端 **17,623** 用例（本地 12 段等价，0 skipped）、
+> **最近一次全量验证（历史）**: 2026-12-30（v1.19.19 发布前复检）— 后端 **17,623** 用例（本地 12 段等价，0 skipped）、
 > 前端 **365 个 `.test.ts` / 7,882 用例**、
 > Electron 外壳 **25 用例**；质量门禁脚本全绿（`run_gates.py --slow`：52 PASS / 1 SKIP / 0 FAIL；唯一 SKIP 为本地未构建冻结包的 `frozen_smoke`）。
 > 覆盖率门禁：后端行+分支 **100%**、前端 12 组 glob 阈值 **100%**（CI 实测，精确分母以 CI 报告为准）。
@@ -705,11 +712,11 @@ npm run verify:installer             # 必跑：校验安装包真的带 7z 载�
 ## 项目结构
 
 ```
-├── backend/app/              # 后端（FastAPI，446 个 py / 12 万+ 行）
-│   ├── api/v1/               # API 接口层（55 个路由模块文件 + 5 子包；896 个端点）
+├── backend/app/              # 后端（FastAPI，448 个 py / 12 万+ 行）
+│   ├── api/v1/               # API 接口层（55 个路由模块文件 + 5 子包；919 个端点）
 │   ├── core/                 # 核心：config, security, database, transaction, cache, maintenance(维护闸门)
-│   ├── models/               # SQLAlchemy 数据模型（69 个文件 / 127 张业务表（含新建 5 张）+ 9 张控制面表）
-│   ├── services/             # 业务逻辑层（135 个服务文件 = 顶层 121 + 5 个子包 14，含 ocr_service / household_service / media_service）
+│   ├── models/               # SQLAlchemy 数据模型（70 个文件 / 130 张业务表（含新建 8 张）+ 9 张控制面表）
+│   ├── services/             # 业务逻辑层（136 个服务文件 = 顶层 122 + 5 个子包 14，含 ocr_service / household_service / media_service / report_package_service）
 │   ├── middleware/           # CSRF, 审计, 请求日志, 指标, maintenance_gate(写请求闸门)
 │   └── startup/              # 启动钩子（种子/监控/恢复/环境自检 + 组织树自愈）
 ├── frontend/src/             # 前端（Vue 3 + TypeScript，376 个源文件：159 个页面 .vue / 36 个组件 .vue / 63 个 API 模块）

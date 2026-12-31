@@ -36,6 +36,8 @@ def _cfg(mapping):
     """构造 get_config 的 side_effect：按 key 命中，否则返回默认。"""
 
     def _get(key, default=None):
+        if key == "backup_tiered_retention" and key not in mapping:
+            return "false"
         return mapping.get(key, default)
 
     return _get

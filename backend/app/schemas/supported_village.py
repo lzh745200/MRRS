@@ -178,9 +178,14 @@ class ReportSubscriptionCreate(BaseModel):
 
 
 class ReportSubscriptionUpdate(BaseModel):
-    """更新报表订阅"""
+    """更新报表订阅（字段与 Create 的可编辑项及前端 updateSubscription 对齐）"""
 
     name: Optional[str] = Field(None, min_length=1, max_length=100, description="订阅名称")
+    report_type: Optional[str] = Field(None, min_length=1, max_length=50, description="报表类型")
+    format: Optional[str] = Field(None, min_length=1, max_length=10, description="导出格式")
+    year: Optional[int] = Field(None, description="年份（null=全部年份）")
+    village_ids: Optional[List[int]] = Field(None, description="帮扶村ID列表")
+    include_sections: Optional[List[str]] = Field(None, description="包含章节列表")
     is_active: Optional[bool] = None
     frequency: Optional[str] = Field(None, min_length=1, max_length=20, description="发送频率")
     send_day: Optional[int] = Field(None, ge=0, le=31, description="发送日期")
@@ -204,10 +209,19 @@ class ReportSubscriptionResponse(BaseModel):
     name: str = ""
     report_type: str = ""
     format: str = "xlsx"
+    year: Optional[int] = None
+    village_ids: Optional[List[int]] = None
+    include_sections: Optional[List[str]] = None
     frequency: str = "weekly"
+    send_day: Optional[int] = None
+    send_time: Optional[str] = None
+    email: Optional[str] = None
+    output_dir: Optional[str] = None
+    output_format: Optional[str] = None
     is_active: bool = True
     last_sent_at: Optional[datetime] = None
     next_send_at: Optional[datetime] = None
     created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)

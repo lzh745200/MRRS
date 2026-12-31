@@ -101,9 +101,11 @@
             </el-form-item>
             <el-form-item label="状态">
               <el-select v-model="filters.status" placeholder="全部状态" clearable>
-                <el-option label="待接收" value="pending" />
-                <el-option label="已接收" value="received" />
+                <el-option label="待接收" value="submitted" />
+                <el-option label="已接收" value="approved" />
                 <el-option label="已拒绝" value="rejected" />
+                <el-option label="草稿" value="draft" />
+                <el-option label="已取消" value="cancelled" />
               </el-select>
             </el-form-item>
             <el-form-item label="上报时间">
@@ -177,9 +179,7 @@
                 <el-button link type="primary" @click="handlePreview(row as DataReport)">
                   预览
                 </el-button>
-                <template
-                  v-if="isAdmin && (row.status === 'pending' || row.status === 'submitted')"
-                >
+                <template v-if="isAdmin && row.status === 'submitted'">
                   <el-button link type="success" @click="handleReceive(row as DataReport)">
                     接收
                   </el-button>
@@ -467,21 +467,23 @@ const subordinateOrgs = computed(() => orgStore.subordinateOrganizations)
 
 // 标签映射
 const statusLabels: Record<string, string> = {
+  draft: '草稿',
+  submitted: '待接收',
+  approved: '已接收',
+  rejected: '已拒绝',
+  cancelled: '已取消',
   pending: '待接收',
   received: '已接收',
-  rejected: '已拒绝',
-  submitted: '已提交',
-  validated: '已校验',
-  imported: '已导入',
 }
 
 const statusTypes: Record<string, 'info' | 'primary' | 'success' | 'warning' | 'danger'> = {
+  draft: 'info',
+  submitted: 'warning',
+  approved: 'success',
+  rejected: 'danger',
+  cancelled: 'info',
   pending: 'warning',
   received: 'success',
-  rejected: 'danger',
-  submitted: 'info',
-  validated: 'primary',
-  imported: 'success',
 }
 
 const dataTypeLabels: Record<string, string> = {
@@ -501,6 +503,13 @@ const columnLabels: Record<string, string> = {
 }
 
 // 方法
+/** 日期范围选择器的结束日期默认是当天 00:00，直接 toISOString 会把所选结束日白天的记录全部漏掉 */
+function toEndOfDayIso(value: Date): string {
+  const end = new Date(value)
+  end.setHours(23, 59, 59, 999)
+  return end.toISOString()
+}
+
 async function loadReports() {
   loading.value = true
   try {
@@ -510,8 +519,12 @@ async function loadReports() {
       source_org_id: filters.sourceOrgId || undefined,
       status: filters.status || undefined,
       start_date: filters.dateRange?.[0]?.toISOString(),
-      end_date: filters.dateRange?.[1]?.toISOString(),
+      end_date: filters.dateRange?.[1] ? toEndOfDayIso(filters.dateRange[1]) : undefined,
     })
+    // store 的 fetchReceivedReports 保留不抛错的既有契约，失败后写 error.value；页面必须据实提示
+    if (reportStore.error) {
+      ElMessage.error(reportStore.error)
+    }
   } catch (error) {
     ElMessage.error('加载数据失败')
   } finally {
@@ -543,10 +556,13 @@ function getColumnLabel(col: string): string {
   return columnLabels[col] || col
 }
 
-function parseDataTypes(types: string | string[]): string[] {
-  if (Array.isArray(types)) return types
+function parseDataTypes(types: unknown): string[] {
+  // JSON.parse('null') 返回 null；原样返回会让模板 .length 抛 TypeError，必须保证恒为字符串数组
+  if (Array.isArray(types)) return types.filter((t): t is string => typeof t === 'string')
+  if (typeof types !== 'string' || !types) return []
   try {
-    return JSON.parse(types)
+    const parsed: unknown = JSON.parse(types)
+    return Array.isArray(parsed) ? parsed.filter((t): t is string => typeof t === 'string') : []
   } catch {
     return []
   }
@@ -700,9 +716,7 @@ async function handlePreview(report: DataReport) {
   currentReport.value = report
   validationWarnings.value = [] // 列表预览无校验报告上下文
   try {
-    const data = await reportStore.previewReport(report.id)
-    // 兼容不同 API 返回格式
-    previewData.value = Array.isArray(data) ? data : (data?.data ?? [])
+    previewData.value = await reportStore.previewReport(report.id)
     showPreviewDialog.value = true
   } catch (error) {
     logger.error('[ReceivePackage] 预览失败:', error)

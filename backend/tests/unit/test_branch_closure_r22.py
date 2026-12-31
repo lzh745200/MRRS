@@ -6,7 +6,6 @@
 """
 import asyncio
 import io
-import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -15,7 +14,7 @@ import sys
 import pytest
 from fastapi import HTTPException
 
-CWD_TMP = os.path.join(os.path.dirname(os.path.abspath(__file__)), '_tmp_restore')
+# 备份上传临时目录由各测试的 tmp_path 提供（禁止在仓库 tests/ 下落盘残留）
 
 
 def _admin(**kw):
@@ -254,6 +253,11 @@ class TestEncryptedUploadCleanup:
 
 
 class TestBackupUploadCleanup:
+    @pytest.fixture(autouse=True)
+    def _backup_dir(self, tmp_path):
+        self._backup_dir = tmp_path / "_tmp_restore"
+        self._backup_dir.mkdir()
+
     @staticmethod
     def _valid_zip():
         import zipfile
@@ -273,7 +277,7 @@ class TestBackupUploadCleanup:
         if get_backup_side_effect is not None:
             monkeypatch.setattr(paths_mod, "get_backup_path", MagicMock(side_effect=get_backup_side_effect))
         else:
-            monkeypatch.setattr(paths_mod, "get_backup_path", lambda: CWD_TMP)
+            monkeypatch.setattr(paths_mod, "get_backup_path", lambda: str(self._backup_dir))
         if makedirs_side_effect is not None:
             monkeypatch.setattr(mod.os, "makedirs", MagicMock(side_effect=makedirs_side_effect))
         if exists is not None:
@@ -303,7 +307,7 @@ class TestBackupUploadCleanup:
             asyncio.run(mod_.upload_and_restore(file=upload, password=None, db=MagicMock(), current_user=_admin()))
         assert ei.value.status_code == 500
 
-    def test_value_error_with_missing_file(self, monkeypatch, tmp_path):
+    def test_value_error_with_missing_file(self, monkeypatch):
         mod_, upload = self._call(monkeypatch, restore_side_effect=ValueError("bad"), exists=False)
         with pytest.raises(HTTPException) as ei:
             asyncio.run(mod_.upload_and_restore(file=upload, password=None, db=MagicMock(), current_user=_admin()))

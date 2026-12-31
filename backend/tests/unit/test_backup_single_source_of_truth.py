@@ -23,6 +23,8 @@ def _cfg(mapping):
     """get_config 替身：按 key 命中，未命中返回调用方给的默认值。"""
 
     def _get(key, default=None):
+        if key == "backup_tiered_retention" and key not in mapping:
+            return "false"
         return mapping.get(key, default)
 
     return _get

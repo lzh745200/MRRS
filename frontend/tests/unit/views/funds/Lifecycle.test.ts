@@ -358,13 +358,30 @@ describe('阶段3-7 处理器', () => {
     expect(ElMessage.error).toHaveBeenCalledWith('加载失败')
   })
 
-  it('handleQuotaLock 成功重载与失败', async () => {
-    api.quotaLock.mockResolvedValue({ message: '额度已锁定' })
+  it('handleQuotaLock 核验未落锁时告警提示、成功锁定提示与失败', async () => {
+    api.quotaLock.mockResolvedValue({
+      message: '拨付额度核验通过；额度锁定功能尚未实现，未写入任何锁定状态',
+      data: { locked: false, lock_implemented: false },
+    })
     api.allocationPlan.mockResolvedValue({ items: [] })
     const wrapper = mountComp()
     await flushPromises()
     await wrapper.vm.handleQuotaLock(7)
     expect(api.quotaLock).toHaveBeenCalledWith(7)
+    expect(ElMessage.warning).toHaveBeenCalledWith(
+      '拨付额度核验通过；额度锁定功能尚未实现，未写入任何锁定状态'
+    )
+    expect(ElMessage.success).not.toHaveBeenCalledWith('额度已锁定')
+
+    // lock_implemented 未显式给出但 locked=false 同样走告警分支
+    api.quotaLock.mockResolvedValueOnce({ data: { locked: false } })
+    await wrapper.vm.handleQuotaLock(7)
+    expect(ElMessage.warning).toHaveBeenLastCalledWith(
+      '拨付额度核验通过（当前未启用独立额度锁定，未写入锁定状态）'
+    )
+
+    api.quotaLock.mockResolvedValueOnce({ message: '额度已锁定', data: { locked: true } })
+    await wrapper.vm.handleQuotaLock(7)
     expect(ElMessage.success).toHaveBeenCalledWith('额度已锁定')
     expect(api.allocationPlan).toHaveBeenCalled()
 
@@ -594,9 +611,20 @@ describe('补缺：各处理器可选链/detail 与 || 双侧', () => {
     await wrapper.vm.handleQuotaLock(3)
     expect(ElMessage.success).toHaveBeenCalledWith('额度已锁定')
 
+    // data 非对象 / 响应为 null / data 为 null 等形态分支
+    api.quotaLock.mockResolvedValueOnce({ data: 'raw', message: 'M' })
+    await wrapper.vm.handleQuotaLock(3)
+    expect(ElMessage.success).toHaveBeenLastCalledWith('M')
+    api.quotaLock.mockResolvedValueOnce(null)
+    await wrapper.vm.handleQuotaLock(3)
+    expect(ElMessage.success).toHaveBeenLastCalledWith('额度已锁定')
+    api.quotaLock.mockResolvedValueOnce({ data: null, message: 'N' })
+    await wrapper.vm.handleQuotaLock(3)
+    expect(ElMessage.success).toHaveBeenLastCalledWith('N')
+
     api.quotaLock.mockRejectedValue({})
     await wrapper.vm.handleQuotaLock(3)
-    expect(ElMessage.error).toHaveBeenCalledWith('锁定失败')
+    expect(ElMessage.error).toHaveBeenCalledWith('核验失败')
   })
 
   it('loadTransferLedger 失败带 detail 时展示 detail', async () => {
@@ -674,7 +702,7 @@ describe('补缺：模板内联函数与列插槽 else 分支', () => {
     expect(wrapper.vm.activeTab).toBe('phase5')
   })
 
-  it('额度锁定按钮 onClick 内联箭头调用 handleQuotaLock', async () => {
+  it('额度核验按钮 onClick 内联箭头调用 handleQuotaLock', async () => {
     api.allocationPlan.mockResolvedValue({
       items: [{ fund_id: 1, fund_name: '经费A', budget_locked: true }],
     })
@@ -683,7 +711,7 @@ describe('补缺：模板内联函数与列插槽 else 分支', () => {
     await flushPromises()
     await wrapper.vm.loadAllocationPlan()
     await nextTick()
-    const btn = wrapper.findAll('el-button-stub').find((b) => b.text().includes('额度锁定'))
+    const btn = wrapper.findAll('el-button-stub').find((b) => b.text().includes('额度核验'))
     expect(btn).toBeTruthy()
     await btn!.trigger('click')
     await flushPromises()
