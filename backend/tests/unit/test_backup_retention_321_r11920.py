@@ -414,3 +414,9 @@ class TestBackupApiTieredCleanup:
         svc.cleanup_by_tiered_retention.assert_called_once_with(
             daily_days=7, weekly_weeks=4, monthly_months=12
         )
+        # 三层清理删除数为 0（无日志分支）也返回成功
+        svc.cleanup_by_tiered_retention.reset_mock()
+        svc.cleanup_by_tiered_retention.return_value = {"deleted": 0}
+        resp2 = client.post("/api/v1/system/backup", json={"description": "手动2"})
+        assert resp2.status_code == 200, resp2.text
+        svc.cleanup_by_tiered_retention.assert_called_once()
